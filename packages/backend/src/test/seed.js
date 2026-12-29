@@ -163,9 +163,9 @@ async function seed({ admin, domain, config, hooks, quiet }) {
   const orderIds = await testAccounts.seedOrderFixtures(admin, config, extraAccounts);
   logLn(chalk.green(`✓ (${orderIds.length} orders)`));
 
-  // 5. Stand up the personas' active sessions. A session is a Realtime Database record an
-  // app writes while it is signed in, never part of the user doc, so account creation
-  // leaves even a full persona signed in nowhere.
+  // 5. Stand up the personas' active sessions. A session is a Realtime Database record a
+  // brand's own app writes while somebody is signed in, never part of the user doc, so
+  // account creation leaves even a full persona signed in nowhere.
   log(chalk.gray('  Seeding persona session fixtures... '));
   const sessionIds = await testAccounts.seedSessionFixtures(admin, extraAccounts);
   logLn(chalk.green(`✓ (${sessionIds.length} sessions)`));

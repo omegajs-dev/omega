@@ -48,7 +48,7 @@ describe('Failed webhooks retry on the frequent cron, then dead-letter', () => {
 
   test('process-a-subscription-webhook', step(async (t) => {
     const { http, firestore, config, payments } = await emulator();
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount);
 
     if (!paidProduct) {
       return t.skip('No paid product configured in this brand');

@@ -1,12 +1,13 @@
 /**
- * The framework's own route and schema trees, and the route path a request
+ * The framework's own route, schema and job trees, and the route path a request
  * names in them: a leaf every reader loads at its top, the router, the custom
- * server and the MCP tools.
+ * server, the MCP tools and the background jobs.
  */
 const path = require('path');
 
 const FRAMEWORK_ROUTES_DIR = path.resolve(__dirname, './routes');
 const FRAMEWORK_SCHEMAS_DIR = path.resolve(__dirname, './schemas');
+const FRAMEWORK_JOBS_DIR = path.resolve(__dirname, './jobs');
 
 // The framework's prefix, `/omega` or `/omega_api` (direct Cloud Function URL), as a
 // WHOLE first segment (longest alternative first, then a slash or the end of the path):
@@ -40,4 +41,4 @@ function schemasDirOf(servedPath, cwd) {
     : path.join(cwd, 'schemas');
 }
 
-module.exports = { FRAMEWORK_ROUTES_DIR, FRAMEWORK_SCHEMAS_DIR, resolveRoutePath, schemasDirOf };
+module.exports = { FRAMEWORK_ROUTES_DIR, FRAMEWORK_SCHEMAS_DIR, FRAMEWORK_JOBS_DIR, resolveRoutePath, schemasDirOf };

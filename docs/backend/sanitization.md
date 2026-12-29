@@ -49,7 +49,7 @@ export default () => ({
 
 - `trim: false` holds for every text in the field, one in a nested object or list too. A nested object's own `fields` carry it the same way.
 - On a route with `{ sanitize: true }`, the HTML strip trims each text it strips too. A field that must keep its spaces there takes both, `trim: false` and `sanitize: false`.
-- omega declares it where a whole record or file is sent: `document` of `POST /admin/firestore` and `POST /admin/database`, and `content` of `POST /admin/repo/content`.
+- omega declares it where a whole record or file is sent: `document` of `POST /admin/firestore` and `POST /admin/database`, `before` beside it on the first, `content` of `POST /admin/repo/content`, and `data` of `POST /background-jobs`, whose own schema then trims it.
 
 ## Manual Sanitization (Recommended)
 

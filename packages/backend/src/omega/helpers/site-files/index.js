@@ -8,14 +8,14 @@ const localFiles = require('./local.js');
 
 /**
  * What both makers answer. `pick` is given `{ name, list, texts }`, a branch of the repo (each once) or this
- * computer, and answers the paths to take away, the one the request names first, `[]` for none.
+ * computer, and answers the paths to take away, `[]` for none. All are asked before the first one is changed.
  * @typedef {object} SiteFiles
  * @property {true} [local] - Set when the files are this computer's.
  * @property {function} list - (folder, { nested }) => { files: [{ path, sha }], truncated }. `nested: false` leaves subfolders out.
  * @property {function} texts - (files, { topOnly }) => a Map of each text by its sha, '' for no text. `topOnly`: the front matter alone is read.
  * @property {function} read - (path) => { sha, size, bytes }, or null. No `size` is no file, no `bytes` one too big to read.
- * @property {function} write - ([{ path, bytes, sha }], message) => what the route's answer carries of it. The main file is last, `sha` the one the caller read.
- * @property {function} remove - ({ pick, message }) => whether something went.
+ * @property {function} write - ([{ path, bytes, sha }], message, { pick }) => what the route's answer carries of it. The main file is last, `sha` the one the caller read: another one there now is a 409. With no `bytes` the website has the file already, and a branch that lacks it gets that very one. `null` from `pick` leaves its place as it is.
+ * @property {function} remove - ({ pick, message }) => whether something went. Here `pick` answers the file the request names first.
  * @property {function} publish - (data) => { deploy, deployDispatched }, the website's build started, or {} where a write needs none.
  */
 
@@ -54,13 +54,13 @@ async function wholeFolder(files, folder, options) {
 /**
  * The code a route answers a failure of `files` with. GitHub's own status is never the
  * answer's: a 404 there would read as something that is not there. A path the door refused
- * is the caller's fault and stays one.
+ * is the caller's fault and stays one, and so does a post somebody else changed or has.
  *
  * @param {Error} error - What a call of `files` threw.
- * @returns {number} 400 or 500.
+ * @returns {number} 400, 409 or 500.
  */
 function failureCode(error) {
-  return error.code === 400 ? 400 : 500;
+  return [400, 409].includes(error.code) ? error.code : 500;
 }
 
 module.exports = { siteFiles, wholeFolder, failureCode };

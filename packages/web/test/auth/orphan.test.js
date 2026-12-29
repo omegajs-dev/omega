@@ -22,6 +22,7 @@ const { CORE_DIR } = require('../lib/web-target.js');
 const MODULES = {
   policy: path.join(CORE_DIR, 'js', 'core', 'auth.js'),
   oauth: path.join(CORE_DIR, 'js', 'libs', 'auth', 'oauth.js'),
+  orphan: path.join(CORE_DIR, 'js', 'libs', 'auth', 'orphan.js'),
   pages: path.join(CORE_DIR, 'js', 'libs', 'auth', 'index.js'),
   forms: require.resolve('@omega.js/client/modules/form-manager.js'),
   visit: path.join(__dirname, '..', 'lib', 'page', 'auth.js'),
@@ -102,15 +103,23 @@ async function comeBack(t, { leaves = false, routes, ...options }) {
 /** Each agreement the page sent. */
 const agreements = ({ sent }) => sent.map(({ body }) => body.consent).filter(Boolean);
 
-/** Sign in on /signin with an account Google has just made, and reverse it. */
-async function reverse(routes = {}) {
+/** /signin with an account signed in that Google has just made, its reversal under way: `reversed()` waits for its end. */
+async function reversing(routes) {
   const page = await openPage({
     href: 'https://brand.test/signin', policy: 'unauthenticated', account: CONSENTLESS_ACCOUNT, html: '<form id="auth-form"></form>', routes,
   });
-  await page.call(async ({ oauth, forms, omega }) => {
+  await page.call(({ oauth, forms, omega }) => {
     const formManager = new forms.FormManager(omega, '#auth-form', { autoReady: false });
-    await oauth.reverseAccidentalSignup({ formManager }, omega.firebaseAuth.currentUser);
+    window.reversed = oauth.reverseAccidentalSignup({ formManager }, omega.firebaseAuth.currentUser);
   });
+
+  return { ...page, reversed: () => page.call(async () => { await window.reversed; }) };
+}
+
+/** Sign in on /signin with an account Google has just made, and reverse it. */
+async function reverse(routes = {}) {
+  const page = await reversing(routes);
+  await page.reversed();
 
   return { ...await page.look(), deletes: page.requests(AUTH.delete) };
 }
@@ -251,6 +260,41 @@ describe('auth-orphan', () => {
     await page.page.waitForSelector('#auth-form[data-form-state="ready"]', { timeout: SPAWN_TIMEOUT });
   });
 
+  // The form is open while Google still answers, and whoever comes through it is not the account that goes.
+  for (const [named, answer] of [['is deleted', { json: {} }], ['cannot be deleted', { abort: true }]]) {
+    test(`orphan: somebody who signs in through the form meanwhile stays signed in once the marked account before them ${named}`, async (t) => {
+      const google = Promise.withResolvers();
+      const page = await signInPage('https://brand.test/signin', {
+        html: `<form id="auth-form"><input type="email" name="email"><input type="password" name="password">
+          <button type="submit" data-provider="email">Sign in</button></form>`,
+        routes: { [AUTH.delete]: () => google.promise },
+      });
+      await t.waitFor(() => assert.strictEqual(page.requests(AUTH.delete).length, 1, 'the delete is on its way'), { timeout: SPAWN_TIMEOUT });
+      // The clean-up that runs, so the case waits for its end
+      await page.call(({ orphan }, uid) => { window.cleaned = orphan.retryOrphanCleanup({ user: { uid }, stale: true }); }, ORPHAN_UID);
+
+      await page.page.waitForSelector('#auth-form[data-form-state="ready"]', { timeout: SPAWN_TIMEOUT });
+      await page.page.type('[name="email"]', 'b@brand.test');
+      await page.page.type('[name="password"]', 'a-test-password');
+      await page.page.click('[data-provider="email"]');
+      await t.waitFor(async () => assert.strictEqual((await page.look()).signedIn, 'b@brand.test', 'the form signs them in'), { timeout: SPAWN_TIMEOUT });
+
+      google.resolve(answer);
+      const seen = await page.call(async ({ omega, visit }) => {
+        const isHandled = await window.cleaned;
+        return {
+          isHandled,
+          signedIn: omega.firebaseAuth.currentUser?.uid ?? null,
+          shows: (await omega.auth.getUser()).uid,
+          // The form greets them, and nothing else speaks to them
+          told: visit.notifications().map(({ message }) => message).filter((message) => message !== 'Successfully signed in!'),
+        };
+      });
+
+      assert.deepStrictEqual(seen, { isHandled: true, signedIn: 'b@brand.test', shows: 'b@brand.test', told: [] });
+    });
+  }
+
   // A brand that signs its visitors in on its own host alone: this one is deleted here, and signs in there.
   test('orphan: on another host of the brand\'s, somebody whose account is deleted is moved to the sign-in page of the brand\'s own host, once', async (t) => {
     const page = await signInPage('https://www.brand.test/signin', {
@@ -278,6 +322,22 @@ describe('auth-orphan', () => {
     assert.strictEqual(seen.deletes.length, 1, 'precondition: the account was deleted');
     assert.strictEqual(seen.marker, null, 'nothing survived to clean up');
   });
+
+  // The form is shut while Google answers, and another tab of the same browser is not
+  for (const [named, answer, isMarked] of [['is deleted', { json: {} }, false], ['cannot be deleted', { abort: true }, true]]) {
+    test(`orphan: somebody another tab signs in while an accidental account goes stays signed in once it ${named}`, async (t) => {
+      const google = Promise.withResolvers();
+      const page = await reversing({ [AUTH.delete]: () => google.promise });
+      await t.waitFor(() => assert.strictEqual(page.requests(AUTH.delete).length, 1, 'the delete is on its way'), { timeout: SPAWN_TIMEOUT });
+      await page.call(({ visit }) => visit.signIn('b@brand.test'));
+
+      google.resolve(answer);
+      await page.reversed();
+
+      const { signedIn, marker } = await page.look();
+      assert.deepStrictEqual({ signedIn, isMarked: marker !== null }, { signedIn: 'b@brand.test', isMarked });
+    });
+  }
 
   test('orphan: a deliberate signup clears the markers before the account is touched', async (t) => {
     const page = await openPage({

@@ -10,6 +10,7 @@ const path = require('node:path');
 const cheerio = require('cheerio');
 const { casePage, happensWithin, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const { paintIdentity } = require('@omega.js/client/modules/identity-paint.js');
+const { scriptJson } = require('@omega.js/client/modules/script-json.js');
 
 const { consumerAliasPlugin } = require('../../dist/consumer-aliases.js');
 const { pageBundle } = require('../../dist/vendor/devkit/test/page-bundle.js');
@@ -90,7 +91,7 @@ function served(html, { script, config, prefix }) {
   $('head').append(`<script>(${paintIdentity})(window);</script>`);
   $('head').append('<style>.d-none { display: none !important; }</style>');
   $('body').append(
-    `<script>self.OMEGA_BUILD_JSON = ${JSON.stringify({ config }).replaceAll('<', '\\u003c')};</script>`,
+    `<script>self.OMEGA_BUILD_JSON = ${scriptJson({ config })};</script>`,
     `<script defer src="${script}"></script>`,
   );
   return $.html();

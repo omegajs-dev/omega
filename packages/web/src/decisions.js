@@ -138,8 +138,8 @@ function collisionMessage(collision) {
   const labels = collision.claims.map((claim) => claim.label).join(', ');
   const fix = framework
     ? `A framework default page only steps aside for the exact permalink it uses (${framework.url}) — give your page that permalink to replace it, or move your page to another URL.`
-    : 'One URL, one file: change one of the permalinks.';
-  return `Permalink collision at ${collision.url} — ${collision.claims.length} files claim it: ${labels}. ${fix}`;
+    : 'One address, one file: delete one of them, rename it, or change its permalink.';
+  return `Permalink collision at ${collision.url}. ${collision.claims.length} files claim it: ${labels}. ${fix}`;
 }
 
-module.exports = { createDecisions };
+module.exports = { createDecisions, collisionMessage };

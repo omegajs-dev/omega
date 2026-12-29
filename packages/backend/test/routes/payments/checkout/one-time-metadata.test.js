@@ -20,7 +20,7 @@ const ONE_TIME_PRODUCT = {
   id: 'credits-100',
   name: '100 Credits',
   type: 'one-time',
-  prices: { once: 9.99 },
+  unitAmount: { once: 999 },
   stripe: { productId: 'prod_test_credits' },
 };
 
@@ -28,7 +28,7 @@ const ONE_TIME_PRODUCT = {
 function sdkCapturing(captured) {
   return {
     prices: {
-      list: () => [{ id: 'price_test_once', unit_amount: 999, recurring: null, product: 'prod_test_credits' }],
+      list: () => [{ id: 'price_test_once', unit_amount: 999, currency: 'usd', recurring: null, product: 'prod_test_credits' }],
     },
     customers: {
       search: async () => ({ data: [{ id: 'cus_test_intent_metadata' }] }),

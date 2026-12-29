@@ -20,31 +20,17 @@ file_path=$(jq -r '.tool_input.file_path // ""' <<<"$input" 2>/dev/null || true)
 # path can be judged on, since there is no file to read the marker out of yet.
 content=$(jq -r 'select(.tool_name == "Write") | .tool_input.content // ""' <<<"$input" 2>/dev/null || true)
 
-skills_lib="$(dirname "${BASH_SOURCE[0]}")/../lib/omega-skills.sh"
-[ -r "$skills_lib" ] || exit 0
+lib="$(dirname "${BASH_SOURCE[0]}")/../lib"
+{ [ -r "$lib/omega-skills.sh" ] && [ -r "$lib/omega-scope.sh" ] && [ -r "$lib/omega-list.sh" ]; } || exit 0
 # shellcheck source-path=SCRIPTDIR source=../lib/omega-skills.sh
-. "$skills_lib"
+. "$lib/omega-skills.sh"
+# shellcheck source-path=SCRIPTDIR source=../lib/omega-scope.sh
+. "$lib/omega-scope.sh"
+# shellcheck source-path=SCRIPTDIR source=../lib/omega-list.sh
+. "$lib/omega-list.sh"
 
 # --- scope: a consumer brand, and never this monorepo ----------------------
-# The monorepo walk runs to the git root on its own, because a brand FIXTURE
-# under brands/ answers the brand walk long before the monorepo root is reached.
-in_monorepo() {
-  local dir="$1"
-  # `dirname` bottoms out at "." for a relative path and stays there forever,
-  # so an unanchored walk never terminates. Nothing to resolve, fail open.
-  case "$dir" in /*) ;; *) return 1 ;; esac
-  while [ -n "$dir" ] && [ "$dir" != "/" ]; do
-    if [ -f "$dir/package.json" ] && [ -d "$dir/packages" ] \
-      && [ "$(jq -r '.name // ""' "$dir/package.json" 2>/dev/null || true)" = "omega" ]; then
-      return 0
-    fi
-    [ -e "$dir/.git" ] && return 1
-    dir=$(dirname "$dir")
-  done
-  return 1
-}
-
-in_monorepo "$(dirname "$file_path")" && exit 0
+[ -z "$(omega_monorepo_root "$(dirname "$file_path")")" ] || exit 0
 
 brand=$(omega_brand_root "$(dirname "$file_path")")
 [ -n "$brand" ] || exit 0
@@ -83,32 +69,14 @@ esac
 # backend's omegaAllRulesRegex. An edit is judged on the text the file will hold:
 # true when omega's block reads otherwise there than now. A jq error is no true, so
 # the edit passes.
-# shellcheck disable=SC2016
 RULES_BLOCK_CHANGES='
-  def swap($from; $to): split($from) | join($to);
-  def straight: swap("\u2018"; "\u0027") | swap("\u2019"; "\u0027") | swap("\u201c"; "\"") | swap("\u201d"; "\"");
   def blocks: [match("// ========== OMEGA Rules \\(v.*?\\) ==========.*?// ========== End OMEGA Rules =========="; "gp").string];
 
-  # As the Edit tool reads a file: CRLF as LF, and a text not in it by its straight quotes.
-  # It refuses a text found twice with no replace_all by itself, so every match counts here.
-  def edited($old; $new):
-    if contains($old) then [., swap($old; $new)]
-    else straight | [., swap($old | straight; $new)] end;
-
-  ($disk | swap("\r\n"; "\n")) as $now
-  | .tool_name as $tool
-  | .tool_input
-  | if $tool == "Write" then [$now, .content]
-    elif .old_string == "" then [$now, .new_string]
-    else . as $edit | $now | edited($edit.old_string; $edit.new_string) end
-  | map(swap("\r\n"; "\n") | blocks)
-  | .[0] != .[1]
+  map(blocks) | .[0] != .[1]
 '
 
 if [ "${file_path##*/}" = "database.rules.json" ]; then
-  disk=/dev/null
-  if [ -f "$file_path" ]; then disk="$file_path"; fi
-  if jq -e --rawfile disk "$disk" "$RULES_BLOCK_CHANGES" <<<"$input" >/dev/null 2>&1; then
+  if omega_edit_texts <<<"$input" | jq -e "$RULES_BLOCK_CHANGES" >/dev/null 2>&1; then
     refuse <<EOF
 omega:guard: the edit adds, changes or removes omega's block in $rel.
 The text between the two OMEGA markers is omega's, and every omega verb keeps

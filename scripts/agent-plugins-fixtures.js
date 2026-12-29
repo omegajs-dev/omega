@@ -77,6 +77,36 @@ const monorepo = () => {
   return dir;
 };
 
+// Write <body> to <rel> under <dir>, its folders made, and answer the file's path.
+const write = (dir, rel, body) => {
+  const file = path.join(dir, rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, body);
+  return file;
+};
+
+// The LIVE install a hook reads: node_modules/@omega.js/<framework> under a
+// brand's root or a target's own folder, exactly where a real brand keeps it.
+const install = (dir, framework, files) => {
+  for (const [rel, body] of Object.entries(files)) {
+    write(dir, path.join('node_modules', '@omega.js', framework, rel), body);
+  }
+};
+
+// Run a PreToolUse Write|Edit <hook> on one call to <filePath>: a Write of
+// <content>, else an Edit (`edit`: its old_string, new_string and replace_all).
+const onWrite = (hook, filePath, { content, edit, env, cwd } = {}) => run(hook, [], {
+  input: JSON.stringify({
+    hook_event_name: 'PreToolUse',
+    tool_name: content === undefined ? 'Edit' : 'Write',
+    tool_input: content === undefined
+      ? { file_path: filePath, ...edit }
+      : { file_path: filePath, content },
+  }),
+  env: { ...process.env, ...(env || {}) },
+  cwd,
+});
+
 const gate = (filePath, session) => run(GATE_HOOK, [], {
   input: JSON.stringify({
     hook_event_name: 'PreToolUse',
@@ -108,6 +138,9 @@ module.exports = {
   brand,
   doneWhenBrand,
   monorepo,
+  write,
+  install,
+  onWrite,
   gate,
   binOf,
 };

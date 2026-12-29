@@ -3,13 +3,14 @@
  * Moves a live subscription onto a different item price.
  *
  * update_for_items REPLACES the subscription's items with the ones sent, so the
- * target item price is the whole payload. The item price id is the same
- * deterministic `{itemId}-{frequency}` the checkout builds, so a plan switch
- * lands on exactly the price a fresh subscription would have. Chargebee then
- * sends subscription_changed, which the existing pipeline processes into the
- * plan-changed transition.
+ * target item price is the whole payload. The item price id is the one the
+ * checkout names, so a plan switch lands on exactly the price a fresh
+ * subscription would have. Chargebee then sends subscription_changed, which the
+ * existing pipeline processes into the plan-changed transition.
  */
+const { chargebeeItemPriceId } = require('@omega.js/config');
 const { instanceEnv } = require('../../../../libraries/env.js');
+const { brandCurrency } = require('../../../../libraries/payment/money.js');
 const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
 
 module.exports = {
@@ -32,8 +33,7 @@ module.exports = {
       throw new Error(`No Chargebee item ID configured for product ${product.id}`);
     }
 
-    // Deterministic item price ID: {itemId}-{frequency} — the checkout's own convention
-    const itemPriceId = `${chargebeeItemId}-${frequency}`;
+    const itemPriceId = chargebeeItemPriceId(chargebeeItemId, frequency, brandCurrency(ctx.omega?.config));
 
     // A subscription still IN its trial keeps its end date, restated so the new item
     // price cannot reopen or close the trial. The date comes from the LIVE subscription:

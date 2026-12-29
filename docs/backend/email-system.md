@@ -162,14 +162,20 @@ Steps inside `build()`:
 6. **Assemble** — SendGrid Mail Send object with `content: [{ type: 'text/html', value: html }]`
 
 - After `build()`, `send()` delivers via SendGrid, handles scheduled sends (>71h → queue), and ends once the record in `emails/{messageId}` is written. A queue write that fails is a send that failed.
+- **A sent mail and a waiting one belong to a person** as [every document](firestore.md#the-fields-every-document-shares) does: `owner` is the account a mail goes to alone. It is `null` for a mail to several, or to an address alone. `metadata.created` is when the record was made.
+- **The record of a sent mail names no blind copy.** `request` holds the mail as it went out, without its `bcc`. So [the copy of their data](personal-data.md#the-copy) shows a person no address the mail itself hid from them.
+- **`record: false` sends a mail that leaves no copy in `emails`.** It is for a mail that names a person and belongs to nobody there, since such a copy would outlive [their account](personal-data.md#the-deletion). omega's own are the confirmation of a deleted account and the brand's mails about a dispute and a recovered payment. The brand has each in its mailbox.
+- **When the lookup of one reader fails, a direct send ends with a 503 and nobody gets the mail.** A reader whose account is gone or has no address is left out, with a warning.
 - What SendGrid says of a refused mail is filtered before it is printed or thrown, since it can quote the address it refused.
 - **Its log line names nobody**: `to=uid:<id>` for a user, `to=2 addresses` for the rest, and never the subject, which can open with a name. The address is in a `debug` line ([logging.md](../shared/logging.md#pii-and-secrets)).
 
 ### Queued emails (`cron/frequent/email-queue.js`)
 
 - The frequent cron sends each `emails-queue` email that is now inside the 71-hour window back through `send()`.
+- **The queue keeps an account by its uid alone**, whatever the caller handed over. The mailer looks it up when the mail is due, so the mail goes to the address the account has then.
+- An account that is gone gets no mail. A mail with no reader left is dropped, with one log line.
 - Each email is claimed in a transaction that writes `sendStartedAt` (a UNIX second), then sent, then removed, so an email whose removal never landed is never sent again.
-- A failed send clears the claim and counts a retry: a 4xx is dropped at once, anything else is retried up to `MAX_RETRIES` (5). A failed removal is logged and never counts as a failed send.
+- A failed send clears the claim and counts a retry: a 4xx is dropped at once, anything else, a failed lookup of a reader too, is retried up to `MAX_RETRIES` (5). A failed removal is logged and never counts as a failed send.
 - An email found already claimed is skipped while the claim is under `PROCESSING_LEASE_SECONDS` (30 min, shared with the campaigns cron) old. Past that it is dropped, and a `ctx.error` line names its id and says it may have gone out.
 - When the campaigns cron and the admin route store a campaign's send: [marketing-campaigns.md § Claim/Lease Lifecycle](marketing-campaigns.md#claimlease-lifecycle).
 
@@ -482,6 +488,11 @@ return sendOrderEmail({
 
 The order template reads `data.content` for all rendering decisions. The single `order.js` handles every event, with no template file per event.
 
+- **The money in `_computed` is finished text with its sign**, `$9.99`: `totalToday`, `firstChargeAmount`, `promoAmount`, `promoSavings` and `refundAmount`. `unified.payment` holds [the whole number and its currency](payment-system.md#what-each-record-holds), and the template writes that one.
+- Every sum is in the currency of the order the mail is about, whatever the brand sells in by now.
+- A receipt for a thing bought once names what was paid, the code taken off.
+- A refund mail names no sum when the payment service names none.
+
 ### Personalization
 
 Recipient display name in Gmail comes from the `to` field: `{ email: 'user@example.com', name: 'Taylor Trial' }`. In the email body, templates use `data.personalization.name` for greetings like "Hey Taylor".
@@ -560,7 +571,7 @@ Outside extended mode, `Transactional.send()` **records** the email instead of d
   - sending a SendGrid campaign to its audience: it goes to omega's own test address alone ([test mode](marketing-campaigns.md#test-mode));
   - the monthly prune, which does nothing ([contact pruning](marketing-campaigns.md#contact-pruning)).
 
-**The store is a file:** `<projectDir>/.temp/test-emails.jsonl`, one JSON record per line, beside `test-mode.json` and resolved the same way (the parent of `omega.cwd`). A file rather than a `_test/emails` Firestore collection because a test drives the mailer from three places and only a file serves all three: the emulator's function worker (another process from the test runner, so an in-memory array is impossible), the test-runner process itself, and a plain-node case with no emulator and therefore no Firestore to read. It also needs no rules, no index and no cleanup lane, and `.temp/` is already gitignored. Cross-process appends stay atomic by keeping every record under `PIPE_BUF` (the summary absorbs the trim).
+**The store is a file:** `<projectDir>/.temp/test-emails-<hub port>.jsonl`, one JSON record per line, [one for each local stack](test-framework.md#two-runs-at-once). A file rather than a `_test/emails` Firestore collection because a test drives the mailer from three places and only a file serves all three: the emulator's function worker (another process from the test runner, so an in-memory array is impossible), the test-runner process itself, and a plain-node case with no emulator and therefore no Firestore to read. It also needs no rules, no index and no cleanup lane, and `.temp/` is already gitignored. Cross-process appends stay atomic by keeping every record under `PIPE_BUF` (the summary absorbs the trim).
 
 **The helpers are test-only** (`src/test/utils/email-capture.js`, never a framework export, exactly like `test-mode-file.js`):
 
@@ -583,13 +594,13 @@ All email tests live under `test/email/`, mirroring the source at `src/omega/lib
 | `content/link-values.test.js` | [The values of every link](#utm-auto-tagging) in a finished mail and newsletter: the brand's own, the `utm_` ones, the names in braces | No |
 | `content/utm-config.test.js` | [The `utm` section](#the-utm-section): every kind of mail, whose value wins, the off switches, a Beehiiv post and the markdown copy | No |
 | `content/brand-color.test.js` | The color of every email's button, links and brand name, from `brand.color` or omega's own | No |
-| `testing-capture.test.js` | The [testing-mode capture](#the-testing-mode-capture-the-sendgrid-stand-in): the gate, the store, the summary, the mailer's seam | No |
-| `transactional.test.js` | Transactional email building (assertions on output shape) | No |
+| `transactional/testing-capture.test.js` | The [testing-mode capture](#the-testing-mode-capture-the-sendgrid-stand-in): the gate, the store, the summary, the mailer's seam | No |
+| `transactional/library.test.js` | Transactional email building (assertions on output shape) | No |
 | `validation/rules.test.js` | Email format/disposable/corporate/local-part/typo/dns checks | No |
-| `transactional-send.test.js` | Single transactional email send via SendGrid | Yes |
+| `transactional/send.test.js` | Single transactional email send via SendGrid | Yes |
 | `campaigns/send.test.js` | One real campaign through SendGrid, and [the clear](test-framework.md#a-live-campaign) that leaves nothing of it there. The clear's own cases run on the harness's fake | Only its two live cases |
 | `campaigns/provider-off.test.js` | A due campaign or newsletter [whose roles or whose own switch are off](marketing-campaigns.md#a-campaign-whose-roles-are-off), and one with no key | No |
-| `feedback-and-plain-send.test.js` | Feedback + plain template visual test sends | Yes |
+| `transactional/feedback-and-plain-send.test.js` | Feedback + plain template visual test sends | Yes |
 | `newsletter/templates.test.js` | Newsletter MJML rendering | No |
 | `newsletter/theme.test.js` | [The newsletter's colors](marketing-campaigns.md#the-newsletters-colors), in its pictures, links and button | No |
 | `newsletter/generate.test.js` | Full AI newsletter generation pipeline (5min timeout) | Yes |

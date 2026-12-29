@@ -152,7 +152,13 @@ const OWN_SHEETS = {
 const sites = new Map();
 const recolored = new Map();
 
-/** The answer of `make` for a key, made once in this process. */
+/**
+ * The answer of `make` for a key, made once in this process.
+ * @param {Map<string, *>} made - the answers so far
+ * @param {string} key
+ * @param {Function} make
+ * @returns {*}
+ */
 function once(made, key, make) {
   if (!made.has(key)) made.set(key, make());
   return made.get(key);
@@ -191,7 +197,11 @@ const recoloredPages = (site, color) => once(recolored, `${site.outDir} ${color}
   ...site.siteData, brand: { ...site.siteData.brand, color },
 }, { environment: 'production', assetManifest: site.manifest }, 'built-page-color'));
 
-/** Every asset of the build a page here can ask for, at its own address. */
+/**
+ * Every asset of a build that a page with no script asks for, each at its own address.
+ * @param {string} outDir - the folder the build wrote
+ * @returns {Object<string, Function>} routes, as `casePage` takes them
+ */
 function assetRoutes(outDir) {
   return Object.fromEntries(fs.readdirSync(path.join(outDir, 'assets'), { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile() && path.extname(entry.name) in TYPES)
@@ -206,17 +216,33 @@ function assetRoutes(outDir) {
 }
 
 /**
- * The page as its visitor sees it once it has loaded, in one mode: the stylesheet
- * swapped in, the loading mark off, the mode stamped as the appearance switch does it.
+ * Take Google's fonts off a page: neobrutalism asks for them, and a case asks no other host.
+ * @param {object} $ - the page, as cheerio loaded it
  */
-function asLoaded(html, mode) {
+function dropGoogleFonts($) {
+  $('link[href^="https://fonts.googleapis.com"]').remove();
+}
+
+/**
+ * The page as its visitor sees it once it has loaded, in one mode: the stylesheet
+ * swapped in, the loading mark off, the mode and the motion stamped as the page's
+ * scripts do it, and each part that comes in on scroll in its place.
+ * @param {string} html - a built page
+ * @param {string} mode - `light` or `dark`
+ * @param {object} [moment] - how far it has come, all the way unless told
+ * @param {boolean} [moment.hasSheet] - whether its main sheet is there; without it the page has the styles its head prints
+ * @param {boolean} [moment.isIn] - whether each part that comes in is in its place, not where it starts
+ * @returns {string} its styles, and no script, picture or frame
+ */
+function asLoaded(html, mode, { hasSheet = true, isIn = true } = {}) {
   const $ = cheerio.load(html);
   $('script, noscript, iframe, img, source').remove();
   $('link').not('[rel="stylesheet"], [as="style"]').remove();
+  if (!hasSheet) $('link[as="style"]').remove();
   $('link[as="style"]').attr('rel', 'stylesheet').removeAttr('as').removeAttr('onload');
-  // Neobrutalism's fonts come from Google, and a case asks no other host
-  $('link[href^="https://fonts.googleapis.com"]').remove();
-  $('html').attr('data-bs-theme', mode).removeAttr('data-page-loading');
+  dropGoogleFonts($);
+  $('html').attr({ 'data-bs-theme': mode, 'data-omega-motion': 'true' }).removeAttr('data-page-loading');
+  if (isIn) $('[data-omega-reveal]').attr('data-omega-inview', 'true');
   // A color is read where it ends up, never on the way there, and not under newsflash's paper grain, which moves each pixel by a step
   $('head').append('<style>*, *::before, *::after { transition: none !important; } body::after { content: none !important; }</style>');
 
@@ -372,4 +398,6 @@ function contrast(one, other) {
   return brandTokens.contrast(...[one, other].map(([r, g, b]) => ({ r, g, b })));
 }
 
-module.exports = { builtSite, builtPage, contrast, sameColor, OUTLINES, PLATFORMS, WITH_SHEET, WITH_RULES };
+module.exports = {
+  once, builtSite, builtPage, asLoaded, assetRoutes, dropGoogleFonts, contrast, sameColor, OUTLINES, PLATFORMS, WITH_SHEET, WITH_RULES,
+};

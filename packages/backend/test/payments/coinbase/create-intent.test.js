@@ -20,8 +20,8 @@ const ORDER_ID = '_test-order-coinbase-1';
 const CONFIRMATION_URL = 'https://example.test/payment/confirmation?orderId=_test-order-coinbase-1';
 const CANCEL_URL = 'https://example.test/payment/checkout?product=launch-kit&payment=cancelled';
 
-const ONE_TIME_PRODUCT = { id: 'launch-kit', name: 'Starter Library', type: 'one-time', prices: { once: 49.99 } };
-const SUBSCRIPTION_PRODUCT = { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10, annually: 100 } };
+const ONE_TIME_PRODUCT = { id: 'launch-kit', name: 'Starter Library', type: 'one-time', unitAmount: { once: 4999 } };
+const SUBSCRIPTION_PRODUCT = { id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { monthly: 1000, annually: 10000 } };
 
 // What Coinbase answers a POST /charges with
 const CHARGE_RESPONSE = {
@@ -89,14 +89,14 @@ describe('Coinbase Commerce createIntent()', () => {
     // or the buyer pays full price in crypto while the confirmation page
     // reports the discounted amount
     const calls = [];
-    await createIntent({ discount: { valid: true, code: 'SAVE10', percent: 10, amount: 0 } }, calls);
+    await createIntent({ discount: { valid: true, code: 'SAVE10', percent: 10, unitAmount: 0 } }, calls);
 
     assert.strictEqual(calls[0].options.body.local_price.amount, '44.99', '10% off $49.99');
   });
 
   test('a-flat-discount-comes-off-too', async () => {
     const calls = [];
-    await createIntent({ discount: { valid: true, code: 'TENOFF', percent: 0, amount: 10 } }, calls);
+    await createIntent({ discount: { valid: true, code: 'TENOFF', percent: 0, unitAmount: 1000 } }, calls);
 
     assert.strictEqual(calls[0].options.body.local_price.amount, '39.99', '$10 off $49.99');
   });
@@ -157,7 +157,7 @@ describe('Coinbase Commerce createIntent()', () => {
     let threw = false;
 
     try {
-      await createIntent({ product: { id: 'launch-kit', name: 'Starter Library', type: 'one-time', prices: {} } }, calls);
+      await createIntent({ product: { id: 'launch-kit', name: 'Starter Library', type: 'one-time', unitAmount: {} } }, calls);
     } catch (e) {
       threw = true;
       assert.match(e.message, /no one-time price/i);

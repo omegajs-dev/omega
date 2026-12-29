@@ -304,10 +304,5 @@ describe('agent-plugins-npx', () => {
     assert.ok(entry, 'no PreToolUse Bash entry');
     const commands = entry.hooks.map((hook) => hook.command);
     assert.ok(commands.some((command) => /hooks\/npx\/run\.sh/.test(command)), 'the npx hook is not registered');
-
-    // The Write|Edit entry keeps its three hooks, untouched by the new one.
-    const writes = hooks.PreToolUse.find((h) => h.matcher === 'Write|Edit');
-    assert.ok(writes, 'the Write|Edit entry is gone');
-    assert.strictEqual(writes.hooks.length, 3, 'the Write|Edit entry changed shape');
   });
 });

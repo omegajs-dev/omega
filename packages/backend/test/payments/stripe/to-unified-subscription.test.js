@@ -14,19 +14,20 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const { assertUnresolvedProduct } = require('../../lib/_unresolved-product.js');
 
-// Mock config matching the @omega.js/backend template (new flat price structure)
+// Mock config matching the @omega.js/backend template (whole numbers in the smallest unit)
 const MOCK_CONFIG = {
   payment: {
+    currency: 'USD',
     products: [
       { id: 'basic', name: 'Basic', type: 'subscription', limits: { requests: 100 } },
       {
         id: 'plus', name: 'Plus', type: 'subscription',
-        prices: { monthly: 9.99, annually: 99.99 },
+        unitAmount: { monthly: 999, annually: 9999 },
         stripe: { productId: 'prod_plus' },
       },
       {
         id: 'pro', name: 'Pro', type: 'subscription',
-        prices: { monthly: 29.99, annually: 299.99 },
+        unitAmount: { monthly: 2999, annually: 29999 },
         stripe: { productId: 'prod_pro', legacyProductIds: ['prod_pro_old'] },
       },
     ],
@@ -36,6 +37,7 @@ const MOCK_CONFIG = {
 // The real fixtures' Stripe products, sold here as plus's earlier products
 const FIXTURE_CONFIG = {
   payment: {
+    ...MOCK_CONFIG.payment,
     products: MOCK_CONFIG.payment.products.map((product) => {
       return product.id === 'plus'
         ? { ...product, stripe: { ...product.stripe, legacyProductIds: [FIXTURE_ACTIVE, FIXTURE_CANCELED, FIXTURE_TRIALING].map((fixture) => fixture.items.data[0].price.product) } }
@@ -62,14 +64,14 @@ function toUnifiedFixture(fixture) {
  * The subscription's `items`, holding one item: in the stated API version the item is
  * where a subscription's period and price live, and the subscription names neither
  */
-function item({ product = 'prod_plus', interval, start, end } = {}) {
+function item({ product = 'prod_plus', interval, start, end, unitAmount, currency } = {}) {
   return {
     items: {
       object: 'list',
       data: [{
         ...(start !== undefined ? { current_period_start: start } : {}),
         ...(end !== undefined ? { current_period_end: end } : {}),
-        price: { product: product, recurring: interval ? { interval: interval } : null },
+        price: { product: product, recurring: interval ? { interval: interval } : null, unit_amount: unitAmount, currency: currency },
       }],
     },
   };
@@ -125,6 +127,27 @@ describe('Stripe toUnifiedSubscription() transformation', () => {
     assert.strictEqual(result.expires.timestampUNIX, now + 86400 * 30, 'The end date is the item\'s period end');
     assert.strictEqual(result.payment.frequency, 'monthly', 'The frequency is the item\'s price\'s interval');
     assert.strictEqual(result.product.id, 'plus', 'The product is the item\'s price\'s product');
+  });
+
+  test('the-price-is-the-items-own-never-todays-config', async () => {
+    const result = toUnifiedSubscription(
+      { status: 'active', ...item({ interval: 'month', unitAmount: 799, currency: 'usd' }) },
+      { config: { payment: { ...MOCK_CONFIG.payment, currency: 'EUR' } } },
+    );
+
+    assert.strictEqual(result.payment.unitAmount, 799, 'What Stripe bills, not the 9.99 it is sold at now');
+    assert.strictEqual(result.payment.currency, 'USD', 'In the currency it was bought in, not the one sold in now');
+  });
+
+  test('a-price-that-names-no-single-amount-gets-the-configs', async () => {
+    // A price in tiers, made by hand at Stripe: a currency and no `unit_amount`
+    const result = toUnifiedSubscription(
+      { status: 'active', ...item({ interval: 'month', unitAmount: null, currency: 'usd' }) },
+      { config: { payment: { ...MOCK_CONFIG.payment, currency: 'EUR' } } },
+    );
+
+    assert.strictEqual(result.payment.unitAmount, 999, 'The config\'s number');
+    assert.strictEqual(result.payment.currency, 'EUR', 'With the config\'s own currency, never the other one\'s');
   });
 
   // ─── Product resolution ───

@@ -19,7 +19,7 @@ const { withPayPalRequest, requestReturning } = require('../../lib/_webhook-harn
 const SALE_ID = FIXTURE_SALE_REFUNDED.id;
 const PARENT_PAYMENT_ID = FIXTURE_SALE_REFUNDED.parent_payment;
 const CUSTOM_ID = 'uid:test-user-123,orderId:ord-test-456,productId:credits-100';
-const CONFIG = { payment: { products: [{ id: 'credits-100', name: '100 Credits', type: 'one-time', prices: { once: 9.99 } }] } };
+const CONFIG = { payment: { currency: 'USD', products: [{ id: 'credits-100', name: '100 Credits', type: 'one-time', unitAmount: { once: 999 } }] } };
 
 /** The v1 payment behind a sale — its transaction is where custom_id lives */
 function parentPayment(custom) {

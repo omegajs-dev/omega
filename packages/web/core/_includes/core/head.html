@@ -169,6 +169,42 @@
      beats first paint. -->
 <script>document.documentElement.setAttribute('data-omega-motion', 'true');</script>
 
+<!-- Appearance: marks the page dark or light (`data-bs-theme`) before anything is drawn, so
+     it never shows the other look first. The visitor's saved choice wins, else the page's
+     own `theme.appearance`; `system`, from either, is what the visitor's system says. -->
+<script type="text/javascript">
+  (function() {
+    'use strict';
+    var $html = document.documentElement;
+
+    // The page's own `theme.appearance`, which the build printed on <html>
+    var preset = $html.getAttribute('data-bs-theme');
+
+    // Try to read user's saved preference from _manager storage
+    // (same format as omega.storage uses)
+    var saved = null;
+    try {
+      var managerData = localStorage.getItem('_manager');
+      var parsedData = managerData ? JSON.parse(managerData) : null;
+      saved = parsedData && parsedData.appearance && parsedData.appearance.preference;
+    } catch (e) {}
+
+    // Use saved preference if available, otherwise fall back to preset
+    var preference = saved || preset;
+    var theme = preference;
+
+    // If preference is 'system', resolve to actual light/dark based on OS setting
+    if (preference === 'system') {
+      theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+
+    // Only update if different from preset (avoid unnecessary DOM write)
+    if (theme && theme !== preset) {
+      $html.setAttribute('data-bs-theme', theme);
+    }
+  })();
+</script>
+
 <!-- First-paint reveal starter: the first-viewport band animates once PARSED, inline on
      purpose since a fetch is the wait it removes. The guard is PER ELEMENT, never per band
      (data-omega-inview), and applyStagger is printed in from reveal-stagger.js. Why each

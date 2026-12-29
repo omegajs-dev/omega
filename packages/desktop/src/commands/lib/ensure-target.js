@@ -18,6 +18,7 @@ const { composeTargetWorkflows, renderStandaloneWorkflow } = require('@omega.js/
 const { ensureStandaloneNodePins } = require('@omega.js/devkit/node-pins');
 const { assertScaffoldable } = require('@omega.js/devkit/scaffold-guard');
 const { nudgeBareRequires } = require('@omega.js/devkit/bare-requires');
+const { nudgeFunctionAddresses } = require('@omega.js/devkit/function-addresses');
 const { scaffoldAgentsMd } = require('@omega.js/devkit/agents-md');
 const { projectScripts } = require('@omega.js/devkit/verb-scripts');
 const { writeJson, formatJson } = require('@omega.js/devkit/write-json');
@@ -239,6 +240,9 @@ async function ensureTarget(options) {
     door: (name) => `desktop.require('${name}') after import desktop from '@omega.js/desktop'`,
     warn,
   });
+
+  // Name each call to a function's raw address, which goes around Cloudflare
+  nudgeFunctionAddresses({ root: projectDir, warn });
 
   for (const [label, files] of [['Created', result.written], ['Merged', result.merged], ['Synced', result.changed]]) {
     if (files.length > 0) log(`${label} ${files.join(', ')}`);

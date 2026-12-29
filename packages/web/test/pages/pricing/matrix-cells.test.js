@@ -27,6 +27,7 @@ const FEATURES = {
 // reported one), a number, the -1 unlimited sentinel, a bare `true`, and a
 // feature the lowest tier genuinely lacks.
 const CATALOG = {
+  currency: 'USD',
   products: [
     {
       id: 'basic',
@@ -38,7 +39,7 @@ const CATALOG = {
       id: 'premium',
       name: 'Premium',
       type: 'subscription',
-      prices: { monthly: 9.99 },
+      unitAmount: { monthly: 999 },
       features: { exports: 'Included', seats: -1, support: true },
     },
   ],

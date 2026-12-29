@@ -1,7 +1,9 @@
 import path from 'path';
 import { stamp } from '@omega.js/client/modules/stamp.js';
 import { redactTextForLog } from '../../../helpers/log-redaction.js';
+import { mergeExisting } from '../../../libraries/existing-doc.js';
 import loadProvider from '../../../libraries/load-provider.js';
+import { brandCurrency, currencyOf, decimalOf } from '../../../libraries/payment/money.js';
 import winback from '../../../libraries/payment/winback.js';
 import isTrialing from '../cancel/_is-trialing.js';
 
@@ -92,6 +94,19 @@ export default async ({ ctx, user, data }) => {
     });
   }
 
+  // A flat offer is a sum in the brand's currency, and a coupon works in its own alone. One
+  // in per cent works on any plan
+  const billedIn = currencyOf(subscription.payment);
+  const soldIn = brandCurrency(ctx.omega.config);
+
+  if (offer.unitAmount > 0 && billedIn !== soldIn) {
+    ctx.log(`Winback rejected: uid=${uid}, the plan is billed in ${billedIn} and the flat offer is in ${soldIn}`);
+    return ctx.respond(`This offer is not available for a plan billed in ${billedIn}`, {
+      code: 400,
+      additional: { code: 'currency-changed' },
+    });
+  }
+
   // Load the provider module
   let providerModule;
   try {
@@ -143,7 +158,7 @@ export default async ({ ctx, user, data }) => {
   }
 
   // The offer, in the shape every downstream reader already speaks
-  const discount = winback.toDiscount(offer);
+  const discount = winback.toDiscount(offer, ctx.omega.config);
 
   try {
     await providerModule.applyOffer({ resourceId, uid, subscription, discount, ctx });
@@ -157,6 +172,7 @@ export default async ({ ctx, user, data }) => {
   // Record the claim. This is the offer's whole memory: the refusal above reads
   // it, and it is what an analysis of the experiment counts accepts from.
   await orderRef.set({
+    owner: uid,
     requests: {
       winback: {
         discount: discount,
@@ -171,19 +187,19 @@ export default async ({ ctx, user, data }) => {
   // a percent merging onto a stored amount would be read as the older, wrong number. Only
   // `source` tells it from a checkout code, and `resourceId` is what lets the webhook
   // pipeline clear it once the account's subscription is a different one.
-  await admin.firestore().doc(`users/${uid}`).set({
+  await mergeExisting(admin.firestore().doc(`users/${uid}`), {
     subscription: {
       discount: {
         valid: true,
         code: discount.code,
         percent: discount.percent || 0,
-        amount: discount.amount || 0,
+        unitAmount: discount.unitAmount || 0,
         duration: discount.duration,
         source: 'winback',
         resourceId: resourceId,
       },
     },
-  }, { merge: true });
+  });
 
   ctx.log(`Stored the applied discount on users/${uid}: code=${discount.code}, sub=${resourceId}`);
 
@@ -193,7 +209,8 @@ export default async ({ ctx, user, data }) => {
   ctx.analytics.event('payments/winback', {
     code: discount.code,
     percent: discount.percent || null,
-    amount: discount.amount || null,
+    amount: discount.unitAmount ? decimalOf({ unitAmount: discount.unitAmount, currency: billedIn }) : null,
+    currency: billedIn,
     duration: discount.duration,
     payment_provider: provider,
     product_id: subscription.product?.id || null,

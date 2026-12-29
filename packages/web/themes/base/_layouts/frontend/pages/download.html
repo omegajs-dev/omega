@@ -384,7 +384,7 @@ the masthead cluster on its first_paint switch. Later bands keep the reveal lane
         {% component "heading/section-head", superheadline: resolved.system_requirements.superheadline.text, headline: resolved.system_requirements.headline, headline_accent: resolved.system_requirements.headline_accent, sub: resolved.system_requirements.subheadline %}
       </div>
 
-      <div class="row g-5" data-omega-reveal>
+      <div class="row gx-4 gx-md-5 gy-5" data-omega-reveal>
         <div class="col-md-6">
           <span class="omega-micro d-block mb-3">{{ resolved.system_requirements.desktop.label }}</span>
           <div class="omega-rowlist">
@@ -445,7 +445,7 @@ the masthead cluster on its first_paint switch. Later bands keep the reveal lane
               <div class="step-number-badge">1</div>
                 <h5 class="step-title">Open your Downloads folder</h5>
               <!-- <p class="text-muted mb-3">Find the <strong>Downloads</strong> folder on your computer</p> -->
-              <div class="instruction-step-container p-4 d-flex align-items-center justify-content-center overflow-hidden position-relative">
+              <div class="instruction-step-container d-flex align-items-center justify-content-center overflow-hidden position-relative">
                 <div class="d-flex flex-column align-items-center gap-2 position-relative">
                   <div class="folder-icon animation-flex position-relative d-flex align-items-center justify-content-center">
                     <i class="fa-solid fa-download display-4"></i>
@@ -465,7 +465,7 @@ the masthead cluster on its first_paint switch. Later bands keep the reveal lane
               <div class="step-number-badge">2</div>
                 <h5 class="step-title">Double-click {{ resolved.config.brand.name }}-Setup.exe</h5>
               <!-- <p class="text-muted mb-3">Click <strong>"Yes"</strong> if Windows asks for permission</p> -->
-              <div class="instruction-step-container p-4 d-flex align-items-center justify-content-center overflow-hidden position-relative">
+              <div class="instruction-step-container d-flex align-items-center justify-content-center overflow-hidden position-relative">
                 <div class="d-flex flex-column align-items-center gap-2 position-relative">
                   <div class="file-to-click d-flex align-items-center justify-content-center">
                     {% iftruthy brandmark_src %}<img src="{{ site.omega.placeholder.src }}" data-lazy="@src {{ brandmark_src }}" class="brandmark" alt="{{ resolved.config.brand.name }} Logo"/>{% endiftruthy %}
@@ -485,7 +485,7 @@ the masthead cluster on its first_paint switch. Later bands keep the reveal lane
               <div class="step-number-badge">3</div>
                 <h5 class="step-title">Follow the installation setup</h5>
               <!-- <p class="text-muted mb-3">Click <strong>"Next"</strong> through the steps and accept the terms</p> -->
-              <div class="instruction-step-container p-4 d-flex align-items-center justify-content-center overflow-hidden position-relative">
+              <div class="instruction-step-container d-flex align-items-center justify-content-center overflow-hidden position-relative">
                 <div class="wizard-window overflow-hidden">
                   <div class="wizard-header d-flex align-items-center px-2 small fw-bold">
                     {{ resolved.config.brand.name }} Setup
@@ -504,7 +504,7 @@ the masthead cluster on its first_paint switch. Later bands keep the reveal lane
               <div class="step-number-badge">4</div>
                 <h5 class="step-title">Launch the app</h5>
               <!-- <p class="text-muted mb-3">Find {{ resolved.config.brand.name }} in your <strong>Start Menu</strong> or <strong>Desktop</strong> shortcut</p> -->
-              <div class="instruction-step-container p-4 d-flex align-items-center justify-content-center overflow-hidden position-relative">
+              <div class="instruction-step-container d-flex align-items-center justify-content-center overflow-hidden position-relative">
                 <div class="d-flex flex-column align-items-center gap-2">
                   <div class="app-icon animation-flex d-flex align-items-center justify-content-center">
                     {% iftruthy brandmark_src %}<img src="{{ site.omega.placeholder.src }}" data-lazy="@src {{ brandmark_src }}" class="brandmark" alt="{{ resolved.config.brand.name }} Logo"/>{% endiftruthy %}
@@ -535,7 +535,7 @@ the masthead cluster on its first_paint switch. Later bands keep the reveal lane
               <div class="step-number-badge">1</div>
                 <h5 class="step-title">Open your Downloads folder</h5>
               <!-- <p class="text-muted mb-3">Find the <strong>Downloads</strong> folder on your Mac</p> -->
-              <div class="instruction-step-container p-4 d-flex align-items-center justify-content-center overflow-hidden position-relative">
+              <div class="instruction-step-container d-flex align-items-center justify-content-center overflow-hidden position-relative">
                 <div class="d-flex flex-column align-items-center gap-2 position-relative">
                   <div class="folder-icon animation-flex position-relative d-flex align-items-center justify-content-center">
                     <i class="fa-solid fa-download display-4"></i>
@@ -555,7 +555,7 @@ the masthead cluster on its first_paint switch. Later bands keep the reveal lane
               <div class="step-number-badge">2</div>
                 <h5 class="step-title">Double-click {{ resolved.config.brand.name }}.dmg</h5>
               <!-- <p class="text-muted mb-3">This will mount the disk image</p> -->
-              <div class="instruction-step-container p-4 d-flex align-items-center justify-content-center overflow-hidden position-relative">
+              <div class="instruction-step-container d-flex align-items-center justify-content-center overflow-hidden position-relative">
                 <div class="d-flex flex-column align-items-center gap-2 position-relative">
                   <div class="file-to-click d-flex align-items-center justify-content-center">
                     {% iftruthy brandmark_src %}<img src="{{ site.omega.placeholder.src }}" data-lazy="@src {{ brandmark_src }}" class="brandmark" alt="{{ resolved.config.brand.name }} Logo"/>{% endiftruthy %}
@@ -575,7 +575,7 @@ the masthead cluster on its first_paint switch. Later bands keep the reveal lane
               <div class="step-number-badge">3</div>
                 <h5 class="step-title">Drag {{ resolved.config.brand.name }} to Applications folder</h5>
               <!-- <p class="text-muted mb-3">This installs the app for all users</p> -->
-              <div class="instruction-step-container p-4 d-flex align-items-center justify-content-center overflow-hidden position-relative">
+              <div class="instruction-step-container d-flex align-items-center justify-content-center overflow-hidden position-relative">
                 <div class="d-flex gap-5 align-items-center position-relative">
                   <div class="d-flex flex-column align-items-center gap-2 position-relative">
                     <div class="file-to-click d-flex align-items-center justify-content-center">
@@ -611,7 +611,7 @@ the masthead cluster on its first_paint switch. Later bands keep the reveal lane
               <div class="step-number-badge">4</div>
                 <h5 class="step-title">Launch the app</h5>
               <!-- <p class="text-muted mb-3">Find {{ resolved.config.brand.name }} in your <strong>Applications</strong> folder or use <strong>Spotlight</strong></p> -->
-              <div class="instruction-step-container p-4 d-flex align-items-center justify-content-center overflow-hidden position-relative">
+              <div class="instruction-step-container d-flex align-items-center justify-content-center overflow-hidden position-relative">
                 <div class="d-flex flex-column align-items-center gap-2">
                   <div class="app-icon animation-flex d-flex align-items-center justify-content-center">
                     {% iftruthy brandmark_src %}<img src="{{ site.omega.placeholder.src }}" data-lazy="@src {{ brandmark_src }}" class="brandmark" alt="{{ resolved.config.brand.name }} Logo"/>{% endiftruthy %}
@@ -642,7 +642,7 @@ the masthead cluster on its first_paint switch. Later bands keep the reveal lane
               <div class="step-number-badge">1</div>
                 <h5 class="step-title">Open terminal</h5>
               <!-- <p class="text-muted mb-3">Press <strong>Ctrl+Alt+T</strong></p> -->
-              <div class="instruction-step-container p-4 d-flex align-items-center justify-content-center overflow-hidden position-relative">
+              <div class="instruction-step-container d-flex align-items-center justify-content-center overflow-hidden position-relative">
                 <div class="d-flex flex-column align-items-center gap-2 position-relative">
                   <div class="app-icon animation-flex app-icon--terminal d-flex align-items-center justify-content-center">
                     <i class="fa-solid fa-terminal display-4"></i>
@@ -699,7 +699,7 @@ the masthead cluster on its first_paint switch. Later bands keep the reveal lane
               <div class="step-number-badge">4</div>
                 <h5 class="step-title">Launch the app</h5>
               <!-- <p class="text-muted mb-3">Find {{ resolved.config.brand.name }} in your <strong>Applications</strong> menu</p> -->
-              <div class="instruction-step-container p-4 d-flex align-items-center justify-content-center overflow-hidden position-relative">
+              <div class="instruction-step-container d-flex align-items-center justify-content-center overflow-hidden position-relative">
                 <div class="d-flex flex-column align-items-center gap-2">
                   <div class="app-icon animation-flex d-flex align-items-center justify-content-center">
                     {% iftruthy brandmark_src %}<img src="{{ site.omega.placeholder.src }}" data-lazy="@src {{ brandmark_src }}" class="brandmark" alt="{{ resolved.config.brand.name }} Logo"/>{% endiftruthy %}

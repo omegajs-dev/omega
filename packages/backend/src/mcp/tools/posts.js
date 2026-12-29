@@ -12,7 +12,7 @@ module.exports = [
   },
   {
     name: 'create_post',
-    description: 'Create a blog post. It fetches the pictures, stores them beside the post and points the text at them. On a live backend it goes into the website\'s GitHub repo; on a local one it stays on that computer, and the answer says local.',
+    description: 'Create a blog post. It fetches the pictures, stores them beside the post and points the text at them. On a live backend it goes into the website\'s GitHub repo; on a local one it stays on that computer, and the answer says local. An address that a post has already is refused, and the answer names that post.',
     role: 'admin',
     method: 'POST',
     path: '/omega/admin/posts',
@@ -20,7 +20,7 @@ module.exports = [
   },
   {
     name: 'update_post',
-    description: 'Update an existing blog post. It finds the post by its URL and saves the changes where create_post puts a new one.',
+    description: 'Change a blog post, found by its public URL: its text, title, description, author, tags, categories or header picture, each only when sent. A picture in the new text that lies on another site is downloaded into the post. One the post no longer shows is taken out of the repo. The post\'s address never changes.',
     role: 'admin',
     method: 'PUT',
     path: '/omega/admin/posts',

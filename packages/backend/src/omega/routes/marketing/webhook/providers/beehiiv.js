@@ -11,6 +11,7 @@
  */
 const { redactTextForLog } = require('../../../../helpers/log-redaction.js');
 const { isCapturing } = require('../../../../libraries/capture-gate.js');
+const { mergeExisting } = require('../../../../libraries/existing-doc.js');
 const { accountByEmail } = require('../../../../libraries/look-up.js');
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 const BeehiivLib = require('../../../../libraries/email/providers/beehiiv.js');
@@ -133,7 +134,7 @@ async function handleEvent({ omega, ctx, parsed }) {
   ctx = ctx.forUser(uid);
 
   // Write consent.marketing.status = 'revoked' (preserve grantedAt — informational audit trail)
-  await admin.firestore().doc(`users/${uid}`).set({
+  await mergeExisting(admin.firestore().doc(`users/${uid}`), {
     consent: {
       marketing: {
         status: 'revoked',
@@ -146,7 +147,7 @@ async function handleEvent({ omega, ctx, parsed }) {
       },
     },
     metadata: ctx.metadata({ tag: 'marketing/webhook:beehiiv' }),
-  }, { merge: true });
+  });
 
   ctx.log(`beehiiv webhook: revoked consent.marketing for ${uid}: event=${eventId}, eventType=${eventType}`);
 

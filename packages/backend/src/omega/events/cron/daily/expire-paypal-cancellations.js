@@ -1,4 +1,5 @@
 import { stamp } from '@omega.js/client/modules/stamp.js';
+import { mergeAllExisting } from '../../../libraries/existing-doc.js';
 import transitions from '../../firestore/payments-webhooks/transitions/index.js';
 
 /**
@@ -100,34 +101,44 @@ export default async ({ ctx: jobCtx, omega, context }) => {
       // The user doc and the order move TOGETHER, and each is written as the DELTA this
       // cron owns — never the whole map read from a snapshot, which would restore every
       // other field to the value it had at read time and undo a concurrent write.
-      const writes = admin.firestore().batch();
-
-      writes.set(doc.ref, {
-        subscription: {
-          status: 'cancelled',
-          cancellation: { pending: false },
-        },
-      }, { merge: true });
-
-      if (orderSnap?.exists) {
-        writes.set(orderSnap.ref, {
-          unified: {
+      const changes = [{
+        ref: doc.ref,
+        data: {
+          subscription: {
             status: 'cancelled',
             cancellation: { pending: false },
           },
-          metadata: {
-            updated: now,
-            updatedBy: {
-              event: {
-                name: 'cron/daily/expire-paypal-cancellations',
-                id: null,
+        },
+      }];
+
+      if (orderSnap?.exists) {
+        changes.push({
+          ref: orderSnap.ref,
+          data: {
+            unified: {
+              status: 'cancelled',
+              cancellation: { pending: false },
+            },
+            metadata: {
+              updated: now,
+              updatedBy: {
+                event: {
+                  name: 'cron/daily/expire-paypal-cancellations',
+                  id: null,
+                },
               },
             },
           },
-        }, { merge: true });
+        });
       }
 
-      await writes.commit();
+      const written = await mergeAllExisting(changes);
+
+      if (!written.includes(doc.ref.path)) {
+        ctx.log(`skip ${uid}: the account was deleted meanwhile`);
+        skipped++;
+        continue;
+      }
 
       ctx.log(`expire ${uid}: Updated status=cancelled, cancellation.pending=false${orderSnap?.exists ? ` (and payments-orders/${orderId})` : ''}`);
 

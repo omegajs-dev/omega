@@ -9,17 +9,23 @@
 
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
-const { PAYMENT_PROVIDERS, paymentProvider, clientConfig } = require('../../src/index.js');
+const { PAYMENT_PROVIDERS, paymentProvider, takesCurrency, chargebeeItemPriceId, cadenceOfItemPrice, clientConfig } = require('../../src/index.js');
 
-const CAPABILITY_KEYS = ['id', 'name', 'acceptsZeroCharge', 'refundable', 'couponsHostedByProvider', 'subscriptions', 'oneTime', 'trials'];
+const SWITCHES = ['acceptsZeroCharge', 'refundable', 'couponsHostedByProvider', 'subscriptions', 'oneTime', 'trials'];
+
+// What PayPal takes of the currencies omega sells in
+const AT_PAYPAL = [
+  'AUD', 'BRL', 'CAD', 'CHF', 'CNY', 'CZK', 'DKK', 'EUR', 'GBP', 'HKD', 'ILS',
+  'JPY', 'MXN', 'MYR', 'NOK', 'NZD', 'PHP', 'PLN', 'SEK', 'SGD', 'THB', 'USD',
+];
 
 describe('payment-providers', () => {
   test('every descriptor carries exactly the capability keys, keyed by its own id', () => {
     for (const [id, descriptor] of Object.entries(PAYMENT_PROVIDERS)) {
-      assert.deepStrictEqual(Object.keys(descriptor), CAPABILITY_KEYS, `${id} carries the one descriptor shape`);
+      assert.deepStrictEqual(Object.keys(descriptor).sort(), ['id', 'name', 'currencies', ...SWITCHES].sort(), `${id} carries the one descriptor shape`);
       assert.strictEqual(descriptor.id, id, `${id} is keyed by its own id`);
       assert.strictEqual(typeof descriptor.name, 'string');
-      CAPABILITY_KEYS.slice(2).forEach((key) => assert.strictEqual(typeof descriptor[key], 'boolean', `${id}.${key} is a boolean`));
+      SWITCHES.forEach((key) => assert.strictEqual(typeof descriptor[key], 'boolean', `${id}.${key} is a boolean`));
     }
   });
 
@@ -30,15 +36,29 @@ describe('payment-providers', () => {
     };
 
     // Hosted coupons, and a 100% code is the provider's own $0 checkout
-    assert.deepStrictEqual(row('stripe'), { id: 'stripe', acceptsZeroCharge: true, refundable: true, couponsHostedByProvider: true, subscriptions: true, oneTime: true, trials: true });
-    assert.deepStrictEqual(row('chargebee'), { id: 'chargebee', acceptsZeroCharge: true, refundable: true, couponsHostedByProvider: true, subscriptions: true, oneTime: true, trials: true });
+    assert.deepStrictEqual(row('stripe'), { id: 'stripe', acceptsZeroCharge: true, refundable: true, couponsHostedByProvider: true, subscriptions: true, oneTime: true, trials: true, currencies: null });
+    assert.deepStrictEqual(row('chargebee'), { id: 'chargebee', acceptsZeroCharge: true, refundable: true, couponsHostedByProvider: true, subscriptions: true, oneTime: true, trials: true, currencies: null });
     // A computed price, and no API here takes a zero one
-    assert.deepStrictEqual(row('paypal'), { id: 'paypal', acceptsZeroCharge: false, refundable: true, couponsHostedByProvider: false, subscriptions: true, oneTime: true, trials: true });
+    assert.deepStrictEqual(row('paypal'), { id: 'paypal', acceptsZeroCharge: false, refundable: true, couponsHostedByProvider: false, subscriptions: true, oneTime: true, trials: true, currencies: AT_PAYPAL });
     // One hosted charge: no refund API, nothing recurring
-    assert.deepStrictEqual(row('coinbase'), { id: 'coinbase', acceptsZeroCharge: false, refundable: false, couponsHostedByProvider: false, subscriptions: false, oneTime: true, trials: false });
+    assert.deepStrictEqual(row('coinbase'), { id: 'coinbase', acceptsZeroCharge: false, refundable: false, couponsHostedByProvider: false, subscriptions: false, oneTime: true, trials: false, currencies: null });
     // The fixture provider does everything, so no test is ever limited by it
-    assert.deepStrictEqual(row('test'), { id: 'test', acceptsZeroCharge: true, refundable: true, couponsHostedByProvider: true, subscriptions: true, oneTime: true, trials: true });
+    assert.deepStrictEqual(row('test'), { id: 'test', acceptsZeroCharge: true, refundable: true, couponsHostedByProvider: true, subscriptions: true, oneTime: true, trials: true, currencies: null });
     assert.deepStrictEqual(Object.keys(PAYMENT_PROVIDERS).sort(), ['chargebee', 'coinbase', 'paypal', 'stripe', 'test']);
+  });
+
+  test('PayPal takes the euro and the yen and neither the forint nor the won, and every other service takes all four', () => {
+    const taken = (id) => ['EUR', 'JPY', 'HUF', 'KRW'].filter((currency) => takesCurrency(id, currency));
+
+    assert.deepStrictEqual(taken('paypal'), ['EUR', 'JPY']);
+    for (const id of ['stripe', 'chargebee', 'coinbase', 'test']) assert.deepStrictEqual(taken(id), ['EUR', 'JPY', 'HUF', 'KRW'], id);
+  });
+
+  test('a price at Chargebee keeps its id of today in dollars and has the currency behind it in every other, and its period reads back out of both', () => {
+    const ids = [['weekly', 'USD'], ['monthly', 'USD'], ['monthly', 'EUR'], ['annually', 'JPY']].map(([frequency, currency]) => chargebeeItemPriceId('acme-plus', frequency, currency));
+
+    assert.deepStrictEqual(ids, ['acme-plus-weekly', 'acme-plus-monthly', 'acme-plus-monthly-eur', 'acme-plus-annually-jpy']);
+    assert.deepStrictEqual(ids.map((id) => cadenceOfItemPrice(id)), ['weekly', 'monthly', 'monthly', 'annually']);
   });
 
   test('the display names are the words a refusal speaks', () => {

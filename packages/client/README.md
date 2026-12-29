@@ -105,7 +105,7 @@ OMEGA Client is designed to work in multiple environments:
 - **DOM Utilities**: Dynamic script loading with retry/timeout support
 - **Service Worker Management**: Registration, messaging, and state tracking
 - **Push Notifications**: Firebase Cloud Messaging with auto-subscription
-- **Error Tracking**: Sentry integration with session replay
+- **Error Tracking**: Sentry integration with recorded visits that show no text and no picture
 - **App Check**: Optional reCAPTCHA Enterprise protection
 - **Version Checking**: Auto-reload when new version is deployed
 - **HTML Data Attributes**: Automatic `data-platform`, `data-browser`, `data-runtime`, `data-device` on `<html>`
@@ -114,7 +114,7 @@ OMEGA Client is designed to work in multiple environments:
 
 > **Local stack = local Firebase, zero flags.** When `environment` is `'development'`, or `'testing'` with a resolved `dev.ports` map (the desktop boot lane and the extension's emulator run bake one), the client auto-connects the REAL Auth + Firestore SDKs to the local emulator suite and routes the API to the local ports, never live Firebase. `omega dev` injects development automatically; a testing page with no map stays live; production builds never connect. There is deliberately no live-Firebase opt-out for dev: build production locally if you truly need live.
 >
-> **Dev ports (N7):** the client reads the port map from `config.dev.ports`, which `omega dev` bakes into the page, with `window.__OMEGA_DEV_PORTS__` under it (a test driver's, for a page that carries none). A port neither names throws, naming the build step that writes the map, before Firebase makes anything: no classic number is assumed. The emulator connects, `getFunctionsUrl()`, and `getApiUrl()` all read it, so bumped ports (a second brand's concurrent stack) reach the browser. Dev `getApiUrl()`: mapped `https` → `omega serve`'s mkcert proxy, `https://localhost:<port>`; else mapped `hosting` → plain `http://127.0.0.1:<port>` (the hosting emulator speaks http).
+> **Dev ports (N7):** the client reads the port map from `config.dev.ports`, which `omega dev` bakes into the page, with `window.__OMEGA_DEV_PORTS__` under it (a test driver's, for a page that carries none). A port neither names throws, naming the build step that writes the map, before Firebase makes anything: no classic number is assumed. The emulator connects and `getApiUrl()` read it, so bumped ports (a second brand's concurrent stack) reach the browser. Dev `getApiUrl()`: mapped `https` → `omega serve`'s mkcert proxy, `https://localhost:<port>`; else mapped `hosting` → plain `http://127.0.0.1:<port>` (the hosting emulator speaks http).
 
 ### Full Configuration Reference
 
@@ -183,8 +183,8 @@ await omega.initialize({
     providers: {
       sentry: {
         dsn: 'https://your-sentry-dsn',
-        replaysSessionSampleRate: 0.01,  // 1% of sessions
-        replaysOnErrorSampleRate: 0.01   // 1% of error sessions
+        replaysSessionSampleRate: 0.01,  // One visit in a hundred is recorded, the default. 0: none
+        replaysOnErrorSampleRate: 0.01   // The same of the visits that meet an error
       }
     }
   },
@@ -244,12 +244,13 @@ omega.storage;        // Storage API
 omega.auth;           // Firebase Auth wrapper (omega.auth.user is the current User)
 omega.bindings;       // Data binding system
 omega.firestore;      // Firestore wrapper
+omega.jobs;           // Background jobs of the backend: watch(), writeOut(), follow()
 omega.notifications;  // Push notifications
 omega.serviceWorker;  // Service worker management
 omega.sentry;         // Error tracking
 omega.dom;            // DOM utilities
 omega.utilities;      // Utility functions
-omega.verts;          // Verts (provider ladder + in-house fallback units)
+omega.verts;          // Verts (provider ladder + in-house fallback units); Google's ads wait for the visitor's yes
 omega.device;         // Local device stats
 omega.analytics;      // Runtime event tracking
 omega.triggers;       // Click-trigger registry (omega.triggers.register('name', handler))
@@ -260,8 +261,6 @@ omega.motion;         // Motion engine behind the data-omega-* attributes
 omega.request('/omega/user/token', { method: 'POST' }); // API fetch with a fresh Bearer token, sent as the person the page shows or not at all
 omega.getEnvironment();                         // 'development' | 'testing' | 'production'
 omega.isDevelopment();                          // Also isProduction(), isTesting()
-omega.getFunctionsUrl();                        // Get Firebase Functions URL
-omega.getFunctionsUrl('development');           // Force development URL
 omega.getApiUrl();                              // Get API URL (api.<brand.url host>)
 omega.isValidRedirectUrl('https://...');        // Validate redirect URL
 
@@ -576,7 +575,7 @@ snapshot.docs.forEach(doc => {
 const results = await db.collection('users')
   .where('age', '>=', 18)
   .where('active', '==', true)
-  .orderBy('createdAt', 'desc')
+  .orderBy('metadata.created.timestampUNIX', 'desc')
   .limit(20)
   .get();
 
@@ -711,6 +710,7 @@ try {
 - User context from auth state (uid, email)
 - Session duration tracking
 - Filters out Lighthouse and automated browsers (Selenium, Puppeteer)
+- Records one visit in a hundred with every text scrambled and every picture an empty box, on a website only of a visitor who allows analytics ([what a recording hides](../../docs/shared/monitoring.md#recorded-visits))
 - Loads no SDK and sends nothing on a page outside a production run (development or testing)
 - Starts once the page is idle, never on the boot path: errors before then wait in the early-error buffer (`window.__OMEGA_EARLY_ERRORS`) and are captured once when the SDK loads, and so is a `captureException()` call made before it
 
@@ -880,6 +880,7 @@ import { Omega } from '@omega.js/client';
 - `@omega.js/client/modules/auth.js` - Auth class (constructed with the instance)
 - `@omega.js/client/modules/bindings.js` - Bindings class (constructed with the instance)
 - `@omega.js/client/modules/firestore.js` - Firestore class (constructed with the instance)
+- `@omega.js/client/modules/jobs.js` - Jobs class (constructed with the instance)
 - `@omega.js/client/modules/notifications.js` - Notifications class (constructed with the instance)
 - `@omega.js/client/modules/service-worker.js` - ServiceWorker class (constructed with the instance)
 - `@omega.js/client/modules/sentry.js` - Sentry class (constructed with the instance)

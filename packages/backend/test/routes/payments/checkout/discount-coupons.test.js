@@ -29,10 +29,11 @@ const PRODUCT = {
   id: 'premium',
   name: 'Premium',
   type: 'subscription',
-  prices: { monthly: 49.99 },
+  unitAmount: { monthly: 4999 },
   stripe: { productId: 'prod_test_premium' },
   chargebee: { itemId: 'premium-item' },
 };
+const ONE_TIME_PRODUCT = { id: 'launch-kit', name: 'Launch Kit', type: 'one-time', unitAmount: { once: 4999 } };
 
 /**
  * The ctx a provider receives. `omega` is the runner's REAL one — the coupon
@@ -56,7 +57,7 @@ function expectedCurrency(config) {
 function sdkCapturing(captured, { couponExists = false, lookupError = null } = {}) {
   return {
     prices: {
-      list: () => [{ id: 'price_test_monthly', unit_amount: 4999, recurring: { interval: 'month' }, product: 'prod_test_premium' }],
+      list: () => [{ id: 'price_test_monthly', unit_amount: 4999, currency: 'usd', recurring: { interval: 'month' }, product: 'prod_test_premium' }],
     },
     customers: {
       search: async () => ({ data: [{ id: 'cus_test_intent_coupon' }] }),
@@ -107,27 +108,28 @@ async function stripeCheckout(omega, code, options, captured = {}) {
 
 // ─── Chargebee ───────────────────────────────────────────────────────────────
 
-const HOSTED_PAGE_ENDPOINT = '/hosted_pages/checkout_new_for_items';
+const HOSTED_PAGE_ENDPOINTS = { 'subscription': '/hosted_pages/checkout_new_for_items', 'one-time': '/hosted_pages/checkout_one_time_for_items' };
 
 /**
- * A Chargebee checkout of `code`, each call recorded in `calls`. Chargebee answers the
- * coupon create and the hosted page, `responses` any other endpoint, and the rest
- * (the coupon lookup) with its own 404.
+ * A Chargebee checkout of `product` with `code`, each call recorded in `calls`. Chargebee
+ * answers the coupon create and the hosted page, `responses` any other endpoint, and the
+ * rest (the coupon lookup) with its own 404.
  */
-async function chargebeeCheckout(omega, code, calls = [], responses = {}) {
+async function chargebeeCheckout(omega, code, { calls = [], responses = {}, product = PRODUCT } = {}) {
+  const page = HOSTED_PAGE_ENDPOINTS[product.type];
   const request = requestReturning({
     // Chargebee answers a create with the coupon it was sent, the call just recorded
     '/coupons': () => ({ coupon: calls[calls.length - 1].options.body }),
-    [HOSTED_PAGE_ENDPOINT]: { hosted_page: { id: 'hp_test_intent_coupon', url: 'https://chargebee.example/hp' } },
+    [page]: { hosted_page: { id: 'hp_test_intent_coupon', url: 'https://chargebee.example/hp' } },
     ...responses,
   }, calls, { provider: 'chargebee' });
 
   await withChargebeeRequest(request, () => chargebeeIntent.createIntent({
     uid: UID,
     orderId: ORDER_ID,
-    product: PRODUCT,
-    productId: PRODUCT.id,
-    frequency: 'monthly',
+    product: product,
+    productId: product.id,
+    frequency: product.type === 'subscription' ? 'monthly' : 'once',
     trial: false,
     discount: discountCodes.validate(code),
     confirmationUrl: 'https://example.com/success',
@@ -140,7 +142,7 @@ async function chargebeeCheckout(omega, code, calls = [], responses = {}) {
   return {
     retrieved: lookup?.endpoint.replace('/coupons/', ''),
     created: calls.find((call) => call.endpoint === '/coupons')?.options.body,
-    checkout: calls.find((call) => call.endpoint === HOSTED_PAGE_ENDPOINT)?.options.body,
+    checkout: calls.find((call) => call.endpoint === page)?.options.body,
   };
 }
 
@@ -156,7 +158,7 @@ describe('Payment intent: real-provider coupons for both discount shapes', () =>
     assert.strictEqual('percent_off' in created, false, 'An amount coupon must not carry percent_off at all');
     assert.strictEqual(created.duration, 'once', 'Every code is first-charge only');
     assert.strictEqual(created.id, captured.retrieved, 'The id it created is the id it looked for');
-    assert.match(created.id, /WELCOME10OFF/, 'The id names the code');
+    assert.strictEqual(created.id, 'BEM_WELCOME10OFF_1000USDOFF_ONCE', 'The id names the code, the number and its currency');
     assert.strictEqual(captured.session.discounts[0].coupon, created.id, 'The checkout session applies the coupon it just made');
   });
 
@@ -215,7 +217,17 @@ describe('Payment intent: real-provider coupons for both discount shapes', () =>
     assert.strictEqual('discount_percentage' in created, false, 'An amount coupon must not carry a percentage');
     assert.strictEqual(created.duration_type, 'one_time', 'Every code is first-charge only');
     assert.strictEqual(created.id, captured.retrieved, 'The id it created is the id it looked for');
+    assert.strictEqual(created.id, 'BEM_WELCOME10OFF_1000USDOFF_ONCE', 'The id is the one Stripe\'s coupon has');
     assert.strictEqual(captured.checkout.coupon_ids[0], created.id, 'The hosted page applies the coupon it just made');
+  });
+
+  test('chargebee-a-one-time-charge-is-the-list-price-with-the-coupon-beside-it', async () => {
+    const { omega } = await emulator();
+    const { created, checkout } = await chargebeeCheckout(omega, AMOUNT_CODE, { product: ONE_TIME_PRODUCT });
+
+    assert.deepStrictEqual(checkout.charges.amount, [4999], 'Chargebee takes the coupon off on its own page');
+    assert.strictEqual(created.discount_amount, 1000);
+    assert.deepStrictEqual(checkout.coupon_ids, [created.id]);
   });
 
   test('chargebee-a-percent-code-is-unchanged', async () => {
@@ -240,7 +252,7 @@ describe('Payment intent: real-provider coupons for both discount shapes', () =>
       throw failure;
     };
 
-    await assert.rejects(chargebeeCheckout(omega, PERCENT_CODE, calls, { [lookup]: lookupFails }), (e) => e === failure, 'The lookup\'s own error ends the checkout');
+    await assert.rejects(chargebeeCheckout(omega, PERCENT_CODE, { calls, responses: { [lookup]: lookupFails } }), (e) => e === failure, 'The lookup\'s own error ends the checkout');
 
     assert.ok(calls.some((call) => call.endpoint === lookup), 'It looked the coupon up');
     assert.strictEqual(calls.some((call) => call.endpoint === '/coupons'), false, 'A lookup that never answered creates no coupon');

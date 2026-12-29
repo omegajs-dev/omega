@@ -25,19 +25,37 @@ export default async ({ ctx, user }) => {
   - a key of nobody, and any key that is no text;
   - a token that is expired, forged, from another project, or of an account that is gone;
   - a custom token, and one whose claims cannot be read.
+- One of an account that is turned off makes no visitor: it is [a 401](#an-account-that-is-turned-off).
 - `lookUp(work)` in [src/omega/libraries/look-up.js](../../packages/backend/src/omega/libraries/look-up.js) is what each such lookup runs through.
 - `accountByEmail(admin, email)` beside it finds the account of an address. It rejects when the lookup fails, and its caller decides.
 
+### An account that is turned off
+
+- **Its API key and its sign-in are a 401 on every route, a public one too**, from the moment [an admin turns it off](#change-an-account): `This account has been disabled. Please contact support.` The route does not run, and nothing is counted. Turned on again, the same key works.
+- `auth.disabled` in the account's record says so. The backend reads that record for each caller anyway, so the check costs no read of its own.
+- On that 401 a page asks Google whether the session still lives, and signs the person out ([the session probe](../client/index.md#the-session-probe-omegaauthprobesession)).
+- **Whatever else lets somebody in by a key or by a record gives the same refusal**:
+  - an assistant sees no tools, and gets no key for a sign-in ([mcp.md](mcp.md#roles));
+  - a connect that is under way stores nothing ([connections.md](connections.md#whose-record-a-connection-is-stored-on));
+  - a background job that waits does not run ([background-jobs.md](background-jobs.md#how-a-job-ends)).
+- **The site's admin key is never refused**, so an admin can still mend or delete such an account. A key of the account beside it names the account.
+- In the database rules the account [has no role](index.md#firestore-rules-compiled-not-managed), an admin's neither. Its own records follow the sign-in token there, which ends within an hour.
+- `disabledAccountError(record)` in [src/omega/libraries/user-doc.js](../../packages/backend/src/omega/libraries/user-doc.js) is the one check, and `ACCOUNT_DISABLED` of `@omega.js/account` the one home of the sentence.
+- **On the emulator a sign-in of such an account is a visitor**, since Firebase itself refuses its token there. Its key is a 401 there as it is live.
+
 ### An account always has its record
 
-- `ensureUserDoc()` in [src/omega/libraries/user-doc.js](../../packages/backend/src/omega/libraries/user-doc.js) is the one writer of an account's base record, `users/{uid}`. Two places call it, so no single missed call leaves an account without one:
+- `ensureUserDoc()` in [src/omega/libraries/user-doc.js](../../packages/backend/src/omega/libraries/user-doc.js) is the one writer of an account's base record, `users/{uid}`. Three places call it for a person whose record may be missing, so no single missed call leaves an account without one:
   - `omega_authOnCreate`, once the account exists;
-  - `authenticate()`, on the first request of a person whose record is missing. A token this project signed proves that the account is real.
+  - `authenticate()`, on the first request of a person whose record is missing. A token this project signed proves that the account is real;
+  - `POST /user/connections`, before it [stores a connection](connections.md#whose-record-a-connection-is-stored-on).
 - **A record that is there is left as it is.** A missing one is made in one transaction, and what a document without an `auth.uid` holds already, such as the role `omega manage` gave it, wins over the defaults.
 - **A read that fails is tried again**, three times in all, and never taken as "no record".
 - The base record says "not agreed" and "not finished". The browser's part comes after it ([the steps of a sign-up](auth-hooks.md#the-steps-of-a-sign-up)).
 - **An account more than a day old whose record is missing has lost it.** The new record is finished, so nobody is welcomed twice, and the person is asked for the terms again.
-- `metadata.tag` says who wrote it: `auth:on-create`, `auth:first-request`, `account:create` or `admin/users/sync`.
+- The new record names its person as [`owner`](firestore.md#the-fields-every-document-shares), and says whether Firebase Auth has the account turned off.
+- `metadata.tag` says who wrote it: `auth:on-create`, `auth:first-request`, `account:create`, `admin/users/sync` or `user/connections`.
+- An account that is deleted while its record is being written leaves none: [the deletion](personal-data.md#how-the-deletion-runs) starts again and takes it.
 
 Two kinds of callers get no record:
 
@@ -79,7 +97,7 @@ const { uid } = await omega.createAccount({ kind: 'person', email: 'ann@example.
 
 | Field | What it takes | What changes |
 |---|---|---|
-| `disabled` | `true` or `false` | The sign-in, at Firebase Auth. `true` ends the person's sessions too |
+| `disabled` | `true` or `false` | The account, off or on. `true` ends the sign-in at Firebase Auth, the open sessions and [the API key](#an-account-that-is-turned-off), and `false` gives the sign-in and the key back |
 | `plan` | The id of a plan the brand sells by subscription, or `basic` | The plan. It counts at once, whatever ended the one before |
 | `expires` | A date with its time and offset, such as `2027-01-31T23:59:59Z` | The end date of the plan |
 | `roles` | Each role that changes, `true` or `false`: `{ blogger: true }`. The roles are `admin`, `betaTester`, `developer` and `blogger` | Those roles alone |
@@ -88,16 +106,22 @@ const { uid } = await omega.createAccount({ kind: 'person', email: 'ann@example.
 - **Everything is checked before anything is written.** One fault is a 400 that names it, and nothing changes.
 - The answer is the account, as [a read of one](#read-an-account-or-list-them) gives it, its secrets `null`.
 - `disabled` needs a sign-in, the other three a record. An account without it is a 404, `User not found`.
+  - An anonymous visitor has a sign-in and no record, so `disabled` switches the sign-in alone.
 - Nobody disables their own account, or takes the admin role from it.
 - **The record is written first, then the sign-in.** A record that cannot be written leaves the sign-in as it was.
-  - A sign-in that then cannot be switched is a 500, and the record stays changed. Send the same call again: it does no harm.
-- Each of the two is one line in the log, under the id of the changed account: `Changed by <uid>: plan basic to premium`, `Changed by <uid>: disabled false to true`.
+  - A sign-in that then cannot be switched is a 500, and the record stays changed: the key is refused already. Send the same call again: it does no harm.
+- Each of the two is one line in the log, under the id of the changed account. Turning one off is both: `Changed by <uid>: auth.disabled false to true` for the record, then `Changed by <uid>: disabled false to true` for the sign-in.
   - The admin key has no uid, so its line reads `Changed by the admin key`.
   - A plan that had ended and is given back names its status too: `status cancelled to active`.
-- **No money moves.** A person who pays goes on paying for the plan they bought, and the payment service's next event sets it back.
+- **No money moves.** A person who pays goes on paying for the plan they bought, and the payment service's next event sets it back. Turning an account off ends no payment either: cancel the plan as well.
 - **The end date ends nothing by itself.** A plan counts by its status, so take a given plan back with `plan: 'basic'`.
 - The users page of the admin pages and the tool [`update_user`](mcp.md) change an account through it. On the page, an end date that is emptied changes nothing.
 - A role of a brand's own, and every other field, goes through [`POST /omega/admin/firestore`](firestore.md#the-raw-database-routes).
+
+## Delete an account
+
+- `DELETE /omega/user` deletes the caller's own account, or for an admin the one whose `uid` it gets. An account with a paid plan is a 400: cancel the plan first.
+- Everything stored for the person goes with it, in a brand's own collections too. What stays, how it runs and how to start it again: [personal-data.md](personal-data.md#the-deletion).
 
 ## Read/Write Firestore
 
@@ -108,9 +132,14 @@ const admin = omega.firebase.admin;
 const doc = await admin.firestore().doc('users/abc123').get();
 const data = doc.data();
 
-// Write
-await admin.firestore().doc('users/abc123').set({ field: 'value' }, { merge: true });
+// Make a document of a person's
+await admin.firestore().doc('essays/essay-1').set({ owner: 'abc123', title: 'Bees' });
+
+// Change a document that is there
+await admin.firestore().doc('users/abc123').update({ field: 'value' });
 ```
+
+- `update()` fails on a document that is gone. `set()` with `merge: true` would bring one of a deleted account back, [with no `owner`](personal-data.md#how-a-collection-of-yours-joins-in).
 
 ## Handle Errors
 

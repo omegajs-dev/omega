@@ -21,6 +21,11 @@ npx omega firestore:query <collection>                  # Query a collection (de
 npx omega firestore:delete <path>                       # Delete a document (emulator; --production prompts for confirmation)
 ```
 
+- **`get` and `query` print a time, a place, a link, bytes and a vector as the raw database routes answer them** ([the form](firestore.md#a-time-a-place-and-a-link-as-json)). `set` reads the same form.
+- So a document that `get` printed keeps each kind when `set` writes it back. The document is what stands under `data`.
+- `set` writes nothing when the values of one of the five do not fit it. The error names the field: `Unreadable <type> at <the field's path>`.
+- `--where` compares a text, a number, `true`, `false` or `null`. It cannot ask for a time, a place or a link.
+
 ## Auth Commands
 
 ```bash

@@ -14,8 +14,8 @@ const HANG_UP = { hangUp: true };
  *
  * @param {import('node:test').TestContext} t - The case's context
  * @param {Object<string, number|object|Function|Array>} answers - Per URL its answer: a status,
- *   `{ status, body }` (a JSON body), `HANG_UP`, a function of the request that answers one of these,
- *   or a list, one per request and the last for good.
+ *   `{ status, body }` (a text as it stands, any other body as JSON), `HANG_UP`, a function of the
+ *   request that answers one of these, or a list, one per request and the last for good.
  *   Another path on a host named here answers 404, and another host rejects
  * @returns {Promise<typeof fetch & { calls: string[], requests: object[] }>} The fetch. `calls` holds every
  *   URL it was asked for, a refused host's too, in order and spelled as in `answers`; `requests` holds
@@ -46,9 +46,10 @@ async function liveSite(t, answers) {
         return;
       }
 
-      const { status, body } = typeof next === 'number' ? { status: next } : next;
-      response.writeHead(status, { 'Content-Type': 'application/json' });
-      response.end(body === undefined ? '' : JSON.stringify(body));
+      const { status, body = '' } = typeof next === 'number' ? { status: next } : next;
+      const isText = typeof body === 'string';
+      response.writeHead(status, { 'Content-Type': isText ? 'text/html' : 'application/json' });
+      response.end(isText ? body : JSON.stringify(body));
     });
   });
 
@@ -69,4 +70,11 @@ async function liveSite(t, answers) {
   return Object.assign(fetch, { calls, requests });
 }
 
-module.exports = { liveSite, HANG_UP };
+/** A site's fetch as Cloudflare passes its answers on, with the two headers it puts on each. */
+const throughCloudflare = (site) => async (...call) => {
+  const { body, status, headers } = await site(...call);
+
+  return new Response(body, { status, headers: { ...Object.fromEntries(headers), server: 'cloudflare', 'cf-ray': '8f0a1b2c3d4e5f60-SJC' } });
+};
+
+module.exports = { liveSite, throughCloudflare, HANG_UP };

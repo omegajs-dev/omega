@@ -14,11 +14,21 @@
 // the law) that puts them here. Lowercased, because `Intl` accepts any casing
 // (`europe/berlin`), so zone names are matched case-INSENSITIVELY.
 const OPT_IN_ZONES = new Set([
-  // EEA reach outside Europe/: Iceland, Spain's Canaries, Portugal's islands.
+  // EEA reach outside Europe/: Iceland, and the parts of EU countries that
+  // Europe's zones do not name.
   'atlantic/reykjavik', // Iceland (EEA)
   'atlantic/canary',    // Spain
+  'africa/ceuta',       // Spain
   'atlantic/madeira',   // Portugal
   'atlantic/azores',    // Portugal
+  'asia/nicosia',       // Cyprus
+  'asia/famagusta',     // Cyprus
+  'america/guadeloupe', // France
+  'america/martinique', // France
+  'america/cayenne',    // France (French Guiana)
+  'america/marigot',    // France (Saint Martin)
+  'indian/reunion',     // France
+  'indian/mayotte',     // France
 
   // Brazil — LGPD + ANPD cookie guidance: prior explicit consent for
   // non-essential cookies. All sixteen zones, because the law is national.

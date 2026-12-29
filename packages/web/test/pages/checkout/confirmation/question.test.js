@@ -18,8 +18,8 @@ const LIMIT = 30000;
 
 const RECEIPT = '/payment/confirmation';
 const receiptOf = (purchase) => `${RECEIPT}?${new URLSearchParams({ orderId: 'ORD-CASE-1', ...purchase })}`;
-const ONE_TIME = receiptOf({ productId: 'launch-kit', productName: 'Launch Kit', amount: '49', type: 'one-time', frequency: 'once' });
-const SUBSCRIPTION = receiptOf({ productId: 'premium', productName: 'Premium', amount: '99', type: 'subscription', frequency: 'annually' });
+const ONE_TIME = receiptOf({ productId: 'launch-kit', productName: 'Launch Kit', unitAmount: '4900', type: 'one-time', frequency: 'once' });
+const SUBSCRIPTION = receiptOf({ productId: 'premium', productName: 'Premium', unitAmount: '9900', type: 'subscription', frequency: 'annually' });
 
 /** The part of the page that says how the purchase stands: `processing`, `confirmed` or `timedOut`. */
 const part = (named) => `[data-omega-bind="@show confirmation.verification.${named}"]`;

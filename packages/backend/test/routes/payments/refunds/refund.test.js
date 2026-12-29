@@ -95,7 +95,7 @@ describe('Payment refund endpoint', () => {
   test('succeeds-with-test-provider', async (t) => {
     const { http, accounts, firestore, config } = await emulator();
     const uid = accounts['route-refund-success'].uid;
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices?.monthly);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount?.monthly);
     if (!paidProduct) {
       return t.skip('No paid product with monthly price configured in this brand');
     }
@@ -143,7 +143,7 @@ describe('Payment refund endpoint', () => {
     assertSuccess(refundResponse, 'Refund should succeed');
     assert.ok(refundResponse.data.success, 'Should return success: true');
     assert.ok(refundResponse.data.refund, 'Should return refund details');
-    assert.strictEqual(typeof refundResponse.data.refund.amount, 'number', 'Refund amount should be a number');
+    assert.strictEqual(refundResponse.data.refund.unitAmount, paidProduct.unitAmount.monthly, 'The whole month comes back');
     assert.strictEqual(refundResponse.data.refund.full, true, 'Should be a full refund (test provider)');
 
     // Step 4: Verify subscription is cancelled via the webhook pipeline

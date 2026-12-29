@@ -36,7 +36,7 @@ class Context {
   /**
    * @param {object} omega - the Omega instance (the environment, config and process services).
    * @param {object} [exchange] - { req, res }: the HTTP exchange, absent for events and cron.
-   * @param {object} [options] - { accept, showOptionsLog, optionsLogString, fileSavePath, functionName, functionType, environment, uid }
+   * @param {object} [options] - { accept, showOptionsLog, optionsLogString, fileSavePath, functionName, functionType, environment, uid, user, callerId }
    */
   constructor(omega, { req = null, res = null } = {}, options = {}) {
     options.accept = options.accept || 'json';
@@ -53,14 +53,17 @@ class Context {
     this.res = res;
 
     // The caller and its counter, built on first read (see the getters below) and shared
-    // with every context forUser() answers
-    this._services = {};
+    // with every context forUser() answers. A background job is given its owner as the caller
+    this._services = options.user ? { user: options.user } : {};
 
     // The services that log through this one context, so each forUser() has its own
     this._bound = {};
 
     // The account the lines name in place of the caller: an event's own, or the one forUser() gave
     this._uid = options.uid || null;
+
+    // What tells a caller apart who has neither an account nor an address here: a job's own id
+    this._callerId = options.callerId || null;
 
     // Outside a function invocation (CLI lane, internal helpers) the module is the manager core
     this.meta = {
@@ -119,6 +122,14 @@ class Context {
   }
 
   /**
+   * Who calls, for a service outside that tells callers apart: the signed-in caller's uid, else
+   * the request's address, else the id this context was given, else `unknown`.
+   */
+  get callerId() {
+    return this.user.auth.uid || this.request?.geolocation.ip || this._callerId || 'unknown';
+  }
+
+  /**
    * This context for another account: the same request, caller, usage counter and answer,
    * its lines and its mails naming that account. The one it is called on stays as it is, so
    * a job on many people at once never mixes them up.
@@ -164,6 +175,14 @@ class Context {
     this._bound.ai = this._bound.ai || new (require('./libraries/ai/index.js'))(this);
 
     return this._bound.ai;
+  }
+
+  /** Background jobs, which belong to the account this context names (services/jobs.js). */
+  get jobs() {
+    // A circle: a job runs with a context of its own
+    this._bound.jobs = this._bound.jobs || new (require('./services/jobs.js'))(this);
+
+    return this._bound.jobs;
   }
 
   /** Notifications to the brand's phone apps at Apple: the instance's own, so every request shares one signature. */

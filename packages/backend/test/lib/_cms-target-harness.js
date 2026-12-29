@@ -10,6 +10,7 @@
  * A live case hands the same helpers the real GitHub and the live brand (_live-repo.js).
  * Each runs a DEPLOYED backend unless a case names another env: no other asks GitHub.
  */
+const { createHash } = require('node:crypto');
 const path = require('node:path');
 const { mkTmp, writeTree, applyEnv, emulator } = require('@omega.js/backend/test');
 
@@ -80,12 +81,12 @@ async function cmsOmega(targets, { id, owner, name = id } = ACME, env = DEPLOYED
  * direct-call harness (_route-harness.js).
  *
  * @param {object} omega - The instance.
- * @param {object} [options] - `{ now }` the request's start timestamp.
+ * @param {object} [options] - `{ now }` the request's start timestamp, `{ body }` what the caller sent, which an edit reads for the fields it names.
  * @returns {{ ctx: object, sent: object, logs: string[] }} The ctx, `{ code, body }` as the route sent it, and each line it logged.
  */
-function routeContext(omega, { now } = {}) {
+function routeContext(omega, { now, body = {} } = {}) {
   const res = recordingResponse();
-  const { ctx, logs } = ownContext(omega, { req: { method: 'POST', headers: {}, query: {}, body: {} }, res }, { functionName: 'cms-target' });
+  const { ctx, logs } = ownContext(omega, { req: { method: 'POST', headers: {}, query: {}, body }, res }, { functionName: 'cms-target' });
 
   ctx.tmpdir = mkTmp('cms-target-tmp-');
   if (now) ctx.meta.startTime.timestamp = now;
@@ -147,7 +148,7 @@ function folderReply(blobs, folder, { recursive, truncated = false }) {
 }
 
 /**
- * GitHub's list of one folder on the default branch (`GET /git/trees/HEAD:<folder>`).
+ * GitHub's list of one folder (`GET /git/trees/<commit>:<folder>`), the same at every commit.
  *
  * @param {string} target - The URL asked.
  * @param {object} settings - githubDouble()'s options.
@@ -157,7 +158,7 @@ function folderList(target, { contents = {}, truncated, listRefusal }) {
   if (listRefusal) return jsonResponse(403, { message: listRefusal });
 
   const { pathname, searchParams } = new URL(target);
-  const [, folder] = decodeURIComponent(pathname).split('/git/trees/HEAD:');
+  const [, folder] = /\/git\/trees\/[^:]+:(.+)$/.exec(decodeURIComponent(pathname));
   const blobs = Object.fromEntries(Object.entries(contents).map(([filePath, file]) => [filePath, { sha: 'file-sha', size: Buffer.byteLength(file) }]));
 
   return folderReply(blobs, folder, { recursive: searchParams.has('recursive'), truncated });
@@ -180,16 +181,23 @@ function callOf(url, init) {
 const PICTURE_HOST = 'https://images.unsplash.com/';
 
 /**
- * The picture host's reply to the post route's download: a REAL 8x8 JPEG, so the
- * download, sharp's metadata read and the base64 encode downstream are the real ones.
+ * The picture at an address of the picture host: a REAL 8x8 JPEG, so the download, sharp's
+ * metadata read and the base64 encode downstream are the real ones. Each address has a color
+ * of its own, the same at every call.
  *
- * @returns {Promise<Response>} The reply.
+ * @param {string} address - The address, as the route asked for it.
+ * @returns {Promise<Buffer>} Its bytes.
  */
-async function imageResponse() {
+async function pictureBytes(address) {
   const sharp = require('sharp');
-  const buffer = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#ffffff' } }).jpeg().toBuffer();
+  const [r, g, b] = createHash('sha1').update(address).digest();
 
-  return new Response(buffer, { status: 200, headers: { 'content-type': 'image/jpeg' } });
+  return sharp({ create: { width: 8, height: 8, channels: 3, background: { r, g, b } } }).jpeg().toBuffer();
+}
+
+/** The picture host's reply to a download of the picture at an address. */
+async function pictureReply(address) {
+  return new Response(await pictureBytes(address), { status: 200, headers: { 'content-type': 'image/jpeg' } });
 }
 
 /**
@@ -211,7 +219,7 @@ function githubDouble(options) {
 
     if (target.startsWith(PICTURE_HOST)) {
       pictures.push(target);
-      return imageResponse();
+      return pictureReply(target);
     }
 
     calls.push(call);
@@ -220,9 +228,9 @@ function githubDouble(options) {
     if (target.includes('/git/trees/')) return folderList(target, settings);
 
     // The single-file read/write behind POST /admin/repo/content and the post
-    // body behind GET /content/posts
+    // body behind GET /content/posts, the same file at every commit
     if (target.includes('/contents/')) {
-      const filePath = decodeURIComponent(target.split('/contents/')[1]);
+      const filePath = decodeURIComponent(new URL(target).pathname.split('/contents/')[1]);
 
       if (method === 'GET') {
         const file = (settings.contents || {})[filePath];
@@ -430,10 +438,11 @@ async function createAgainst(targets, overrides, { now = NOW, user = ADMIN_USER,
  */
 async function editAgainst(existing, overrides, { user = ADMIN_USER, brand, github = githubDouble({ contents: postsAt(existing) }) } = {}) {
   const omega = await cmsOmega(ONE_WEBSITE, brand);
-  const { ctx, sent } = routeContext(omega);
+  const settings = { url: 'https://acme.com/blog/a-post', body: 'The edited body.', ...overrides };
+  const { ctx, sent } = routeContext(omega, { body: settings });
   const { fetch, asked } = withOwnRead(omega, github);
 
-  await withGithub({ fetch }, () => editPost({ ctx, omega, user, data: { url: 'https://acme.com/blog/a-post', body: 'The edited body.', ...overrides }, analytics: { event() {} } }));
+  await withGithub({ fetch }, () => editPost({ ctx, omega, user, data: settings, analytics: { event() {} } }));
 
   return { sent, calls: github.calls, asked: asked.at(-1) };
 }
@@ -462,13 +471,13 @@ async function writeAgainst(omega, settings, { user = ADMIN_USER, github = githu
  * @param {object} omega - The instance.
  * @param {string} file - The route's file, as `admin/posts/get.js`, which is its schema's too.
  * @param {object} data - The request data.
- * @param {object} options - `{ github }` the repo behind it (_github-repo.js), `{ user }` the caller.
+ * @param {object} options - `{ github }` the repo behind it (_github-repo.js), `{ user }` the caller, `{ now }` the request's start.
  * @returns {Promise<{ sent: object, calls: Array<object>, events: Array<Array>, logs: string[] }>} What it sent, what GitHub saw of this run alone, each analytics event, and each line it logged.
  */
-async function runOn(omega, file, data, { github, user = ADMIN_USER }) {
+async function runOn(omega, file, data, { github, user = ADMIN_USER, now = NOW }) {
   // Loaded here, so a suite loads no route it does not run
   const [route, schema] = ['routes', 'schemas'].map((folder) => loadHandler(require.resolve(`../../dist/omega/${folder}/${file}`)));
-  const { ctx, sent, logs } = routeContext(omega, { now: NOW });
+  const { ctx, sent, logs } = routeContext(omega, { now, body: data });
   const earlier = github.calls.length;
   const events = [];
   const { data: declared, error } = validate(schema(), data);
@@ -495,6 +504,9 @@ function deleteAgainst(targets, data, options) {
 
 module.exports = {
   STAND_IN_TOKEN,
+  PICTURE_HOST,
+  pictureBytes,
+  pictureReply,
   ADMIN_USER,
   BLOGGER_USER,
   ONE_WEBSITE,

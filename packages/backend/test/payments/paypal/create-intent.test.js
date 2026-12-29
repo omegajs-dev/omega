@@ -20,8 +20,8 @@ const ORDER_ID = '_test-order-paypal-1';
 const CONFIRMATION_URL = 'https://example.test/payment/confirmation?orderId=_test-order-paypal-1';
 const CANCEL_URL = 'https://example.test/payment/checkout?product=launch-kit&payment=cancelled';
 
-const ONE_TIME_PRODUCT = { id: 'launch-kit', name: 'Starter Library', type: 'one-time', prices: { once: 49.99 } };
-const SUBSCRIPTION_PRODUCT = { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 20, annually: 200 }, paypal: { productId: 'PROD-TEST' } };
+const ONE_TIME_PRODUCT = { id: 'launch-kit', name: 'Starter Library', type: 'one-time', unitAmount: { once: 4999 } };
+const SUBSCRIPTION_PRODUCT = { id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { monthly: 2000, annually: 20000 }, paypal: { productId: 'PROD-TEST' } };
 
 // What PayPal answers a POST /v2/checkout/orders with
 const ORDER_RESPONSE = {
@@ -100,8 +100,8 @@ function paypalAnswering(calls, { productId = SUBSCRIPTION_PRODUCT.paypal.produc
   }, calls);
 }
 
-function createIntent(options, calls) {
-  return withPayPalRequest(paypalAnswering(calls), () => {
+function createIntent({ plans, ...options }, calls) {
+  return withPayPalRequest(paypalAnswering(calls, { plans }), () => {
     return intentProvider.createIntent({
       uid: UID,
       orderId: ORDER_ID,
@@ -167,14 +167,14 @@ describe('PayPal createIntent(): what the buyer is charged today', () => {
     // The confirmation URL quotes this same number, so charging the list
     // price here sold a $49.99 order against a $44.99 receipt
     const calls = [];
-    await createIntent({ discount: { valid: true, code: 'SAVE10', percent: 10, amount: 0 } }, calls);
+    await createIntent({ discount: { valid: true, code: 'SAVE10', percent: 10, unitAmount: 0 } }, calls);
 
     assert.strictEqual(amountOf(calls[0]), '44.99', '10% off $49.99');
   });
 
   test('a-flat-discount-comes-off-too', async () => {
     const calls = [];
-    await createIntent({ discount: { valid: true, code: 'WELCOME10OFF', percent: 0, amount: 10 } }, calls);
+    await createIntent({ discount: { valid: true, code: 'WELCOME10OFF', percent: 0, unitAmount: 1000 } }, calls);
 
     assert.strictEqual(amountOf(calls[0]), '39.99', '$10 off $49.99');
   });
@@ -194,7 +194,7 @@ describe('PayPal createIntent(): what the buyer is charged today', () => {
     // The confirmation URL quotes this same number for a subscription, so a
     // full-price plan charge here sold $20.00 against an $18.00 receipt
     const calls = [];
-    await createSubscriptionIntent({ discount: { valid: true, code: 'SAVE10', percent: 10, amount: 0 } }, calls);
+    await createSubscriptionIntent({ discount: { valid: true, code: 'SAVE10', percent: 10, unitAmount: 0 } }, calls);
 
     const body = subscriptionBody(calls);
 
@@ -207,14 +207,45 @@ describe('PayPal createIntent(): what the buyer is charged today', () => {
 
   test('a-flat-code-discounts-the-subscription-too', async () => {
     const calls = [];
-    await createSubscriptionIntent({ discount: { valid: true, code: 'WELCOME10OFF', percent: 0, amount: 10 } }, calls);
+    await createSubscriptionIntent({ discount: { valid: true, code: 'WELCOME10OFF', percent: 0, unitAmount: 1000 } }, calls);
 
     assert.strictEqual(subscriptionBody(calls).plan.payment_preferences.setup_fee.value, '10.00', '$10 off $20.00');
   });
 
+  test('fifteen-percent-off-9-99-is-8-49-on-both-paths', async () => {
+    const discount = { valid: true, code: 'WELCOME15', percent: 15, duration: 'once' };
+    const plan = {
+      id: 'P-TEST-999',
+      status: 'ACTIVE',
+      billing_cycles: [
+        { tenure_type: 'REGULAR', sequence: 1, total_cycles: 0, frequency: { interval_unit: 'MONTH', interval_count: 1 }, pricing_scheme: { fixed_price: { value: '9.99', currency_code: 'USD' } } },
+      ],
+    };
+    const orderCalls = [];
+    const subscriptionCalls = [];
+
+    await createIntent({ product: { ...ONE_TIME_PRODUCT, unitAmount: { once: 999 } }, discount }, orderCalls);
+    await createSubscriptionIntent({ product: { ...SUBSCRIPTION_PRODUCT, unitAmount: { monthly: 999 } }, plans: { plans: [plan] }, discount }, subscriptionCalls);
+
+    const body = subscriptionBody(subscriptionCalls);
+
+    assert.strictEqual(amountOf(orderCalls[0]), '8.49', 'The one-time order');
+    assert.strictEqual(body.plan.payment_preferences.setup_fee.value, '8.49', 'The first period of the plan');
+    assert.strictEqual(body.plan_id, 'P-TEST-999', 'The plan at 9.99, which every renewal is charged by');
+    assert.strictEqual(body.plan.billing_cycles, undefined, 'And its cycles stand');
+  });
+
+  test('half-of-19-99-is-10-00-since-half-a-cent-goes-up', async () => {
+    // The page and the address after it work out the same 10.00
+    const calls = [];
+    await createIntent({ product: { ...ONE_TIME_PRODUCT, unitAmount: { once: 1999 } }, discount: { valid: true, code: 'HALF', percent: 50, duration: 'once' } }, calls);
+
+    assert.strictEqual(amountOf(calls[0]), '10.00');
+  });
+
   test('an-annual-code-defers-billing-a-year', async () => {
     const calls = [];
-    await createSubscriptionIntent({ frequency: 'annually', discount: { valid: true, code: 'SAVE10', percent: 10, amount: 0 } }, calls);
+    await createSubscriptionIntent({ frequency: 'annually', discount: { valid: true, code: 'SAVE10', percent: 10, unitAmount: 0 } }, calls);
 
     const body = subscriptionBody(calls);
 
@@ -230,7 +261,7 @@ describe('PayPal createIntent(): what the buyer is charged today', () => {
     t.after(applyEnv({ TZ: 'America/Los_Angeles' }));
     t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-02-20T07:30:00.000Z') });
     const calls = [];
-    await createSubscriptionIntent({ discount: { valid: true, code: 'SAVE10', percent: 10, amount: 0 } }, calls);
+    await createSubscriptionIntent({ discount: { valid: true, code: 'SAVE10', percent: 10, unitAmount: 0 } }, calls);
 
     assert.strictEqual(subscriptionBody(calls).start_time, '2026-03-20T07:30:00.000Z', 'one UTC month after now, not an hour early from a local-time step');
   });
@@ -239,7 +270,7 @@ describe('PayPal createIntent(): what the buyer is charged today', () => {
     // The confirmation URL quotes $0 for a trial, and a setup fee would be a
     // real charge on day zero against that quote
     const calls = [];
-    await createSubscriptionIntent({ product: TRIAL_PRODUCT, trial: true, discount: { valid: true, code: 'SAVE10', percent: 10, amount: 0 } }, calls);
+    await createSubscriptionIntent({ product: TRIAL_PRODUCT, trial: true, discount: { valid: true, code: 'SAVE10', percent: 10, unitAmount: 0 } }, calls);
 
     const body = subscriptionBody(calls);
 
@@ -266,7 +297,7 @@ describe('PayPal createIntent(): what the buyer is charged today', () => {
     // A trial product carries no discount carve-out: the winback codes
     // target exactly this buyer, and the confirmation page quotes $16.00
     const calls = [];
-    await createSubscriptionIntent({ product: TRIAL_PRODUCT, trial: false, discount: { valid: true, code: 'COMEBACK20', percent: 20, amount: 0 } }, calls);
+    await createSubscriptionIntent({ product: TRIAL_PRODUCT, trial: false, discount: { valid: true, code: 'COMEBACK20', percent: 20, unitAmount: 0 } }, calls);
 
     const body = subscriptionBody(calls);
 

@@ -24,8 +24,12 @@ const GRACE = 'person-grace';
 
 const accountOf = (uid, data) => ({ [`users/${uid}`]: { auth: { uid, email: `${uid}@example.com` }, ...data } });
 
-/** A request for one's data, made this many days ago. */
-const dataRequest = (uid, status, days) => ({ [`data-requests/${uid}-request`]: { status, owner: uid, metadata: { created: stamp(now() - Math.round(days * DAY)) } } });
+/** A request for one's data, made this many days ago, its file ready since the first night past its 14 days. */
+const dataRequest = (uid, status, days) => ({
+  [`data-requests/${uid}-request`]: {
+    status, owner: uid, metadata: { created: stamp(now() - (days * DAY)), completed: status === 'completed' ? stamp(now() - ((days - 15) * DAY)) : { timestamp: null, timestampUNIX: 0 } },
+  },
+});
 
 /** A job of the collection that failed this often. */
 const stoppedJob = (collection, uid, retryCount) => ({
@@ -48,13 +52,13 @@ const paypalPlan = (uid) => accountOf(uid, {
     status: 'active',
     expires: stamp(now() - DAY),
     cancellation: { pending: true, date: stamp(now() - DAY) },
-    payment: { provider: 'paypal', orderId: null, resourceId: `sub-of-${uid}`, frequency: 'monthly', price: 4.99 },
+    payment: { provider: 'paypal', orderId: null, resourceId: `sub-of-${uid}`, frequency: 'monthly', unitAmount: 499, currency: 'USD' },
   },
 });
 
 // Each job, the records that have it do something for both, and how many mails that is
 const JOBS = {
-  'two data requests that end': { job: 'daily/data-requests', docs: { ...dataRequest(ADA, 'pending', 15), ...dataRequest(GRACE, 'completed', 44.5) } },
+  'two data requests, one whose copy is started and one that is over': { job: 'daily/data-requests', docs: { ...accountOf(ADA), ...dataRequest(ADA, 'pending', 15), ...dataRequest(GRACE, 'completed', 46) } },
   'two stopped jobs, one started again and one given up': { job: 'frequent/sweep-jobs', docs: { ...stoppedJob('payments-webhooks', ADA, 1), ...stoppedJob('payments-webhooks', GRACE, 5) } },
   'two unfinished carts': { job: 'frequent/abandoned-carts', docs: { ...cart(ADA), ...cart(GRACE) }, mails: 2 },
   'two ended trials': { job: 'daily/trial-lapse-sweep', docs: { ...trial(ADA), ...trial(GRACE) } },
@@ -63,8 +67,9 @@ const JOBS = {
 
 /** One run of a job over `docs`, waited for until its mails are made: every line it wrote. */
 async function run(t, { job, docs, mails = 0 }) {
-  const { admin } = await ownFirestore({ docs, authUids: [ADA, GRACE] });
-  const { omega, ctx, calls, sent, statuses } = ownMailer({ config: CONFIG, admin });
+  const { projectId, admin } = await ownFirestore({ docs, authUids: [ADA, GRACE] });
+  const cloud = { provider: 'firebase', config: { projectId, storageBucket: admin.storage().bucket().name } };
+  const { omega, ctx, calls, sent, statuses } = ownMailer({ config: { ...CONFIG, cloud }, admin });
   const handler = loadHandler(require.resolve(`../../dist/omega/events/cron/${job}.js`));
 
   await handler({ ctx, omega, context: {} });

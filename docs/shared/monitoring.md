@@ -43,8 +43,8 @@ monitoring: {
       environment:      null,     // null = the host's gate names it ('production' / 'development')
       sampleRate:       1,        // error events kept, 0..1 — the sampling knob
       tracesSampleRate: 0.1,
-      replaysSessionSampleRate: 0,  // browser only — session replay is opt-IN (0 = off, and off is the default)
-      replaysOnErrorSampleRate: 0,  // browser only — replay of an ERRORING session; either rate above 0 loads the integration
+      replaysSessionSampleRate: 0.01,  // browser only: the share of visits recorded (Recorded visits, below); 0 = off
+      replaysOnErrorSampleRate: 0.01,  // browser only: the share of visits with an error recorded; 0 = off
       scrubEmail:       true,     // set false to opt IN to sending emails
       attachScreenshot: false,    // desktop only
       bundlePatterns:   ['/assets/js/'],  // browser only — the URLs that identify our bundles
@@ -62,7 +62,7 @@ Full schema: [config.md](config.md).
 | `./core` | everything | Pure policy: config resolution, release tag, user scrub, the bundle filter. No `process`, no SDK, no DOM — it is safe inside a page bundle. |
 | `./env` | Node/Electron hosts | The `process.env` half of core's gate seam: the four switches below. |
 | `./node` | `@omega.js/backend` | Boots `@sentry/node` and hands the module back (or `null`). `privateHeaders` names the request headers no report may hold ([What a backend's report leaves out](#what-a-backends-report-leaves-out)). |
-| `./browser` | `@omega.js/client`, `@omega.js/web`'s head | The page half of core's gate seam (`readGates`, [The switches](#the-switches)), the `@sentry/browser` init options (integrations plus the ONE `beforeSend` that decides what leaves a page), and the early-error buffer ([When Sentry starts](#when-sentry-starts)). |
+| `./browser` | `@omega.js/client`, `@omega.js/web`'s head | `readGates`, the page half of core's gate seam ([The switches](#the-switches)), the `@sentry/browser` init options with the ONE `beforeSend` that decides what leaves a page, the early-error buffer ([When Sentry starts](#when-sentry-starts)), and `createRecorder({ Sentry, config })` ([Recorded visits](#recorded-visits)). |
 | `./main` `./renderer` `./preload` | `@omega.js/desktop` | The `@sentry/electron` per-context wrappers. |
 | `.` | `@omega.js/desktop` | The Electron context delegator: `process.type === 'renderer'` picks the renderer module, anything else the main one. |
 
@@ -185,6 +185,50 @@ from `event.request.url` (which `httpContext` attaches at capture time). A modul
 config: a page never opts its own credentials back into an event ([#661](https://github.com/omegajs-dev/omega/issues/661)).
 
 - An error report takes the page's last console lines along. So a line in a browser follows the rule on people too: a user id, and never an address or a name ([logging.md](logging.md#pii-and-secrets)).
+- Everything else in an address stays in an error report, since it can be what broke.
+
+## Recorded visits
+
+- **Sentry records one visit in a hundred, on purpose**, on a website, on an extension's pages and in a desktop app's windows: which page it was, the layout, the clicks and the scrolling. Of the visits that meet an error one in a hundred is recorded too, with the minute before the error.
+- The two rates are `replaysSessionSampleRate` and `replaysOnErrorSampleRate`, `0.01` each. Their one home is `DEFAULTS` in `packages/monitoring/src/core.js`. A brand's own rate wins, else its company's, and `0` turns that one off.
+- **Sentry draws once for each tab**, and keeps the answer while the visitor goes from page to page. After 15 quiet minutes it draws anew.
+- In a visit that is not drawn it keeps the last minute in the tab and sends nothing. At an error it draws again, by the second rate.
+- An extension's background, a content script and a browser that no person sits at (a test run, Google's speed test) record nothing.
+
+### What a recording hides
+
+- **No text and no picture of any page can be read**, and no key of the config changes that. Each letter is a random one and each digit a random digit, so the layout stays. A picture and a video are empty boxes of their size. What is typed into a field, and the label and the tooltip of a button, are hidden too.
+- **What goes along is cleaned.** Each address in it ends before its `?` or `#`. A text that starts with an address loses everything from its `?` on. No console line, no list of loaded files and no label (`aria-label`, `title`, `alt`) is kept.
+  - After a click that changes nothing Sentry adds a second line 7 seconds later, with the page's address. That one is cut the same way.
+- **A brand opens one part of a page with a mark of Sentry's own**, in its markup:
+
+| Mark | What it does |
+|---|---|
+| `data-sentry-unmask` | The text in this part is safe to read |
+| `data-sentry-unblock` | This picture or video is safe to show |
+| `data-sentry-mask` | Scrambled again, inside a safe part |
+| `data-sentry-block` | Never recorded: an empty box of the same size |
+
+- Of two marks the nearer one wins. A field, an editable text and each element with `data-omega-bind` stay scrambled inside a safe part.
+- **A page that is never recorded** sets both rates to `0` in its own `config:` block, under `monitoring.providers.sentry`, as omega's `/token` does.
+- **Keep private data out of `data-` attributes**: any attribute but the labels is recorded as it is. The address the page shows in its address bar is recorded in the first picture, a search word in it too.
+- A recording that is in Sentry already stays as it was made. Delete it there by hand.
+
+### When it runs
+
+- **On a website it waits for the visitor's yes to analytics**, wherever the banner waits for one ([analytics.md § Consent](analytics.md#consent)). A later yes starts it with no reload.
+- **A no stops it at once, and nothing starts it again on that page.** Sentry still sends the part up to that moment.
+- A no in another tab, or on a page the visitor comes Back from, stops it too.
+- An app and an extension have no banner, so it runs there without a question, as the counting of events does. The Chrome Web Store asks an extension to get a yes on a screen of its own before it collects a person's data. A brand that has none writes `0` for both rates under its extension target.
+- Error reports and timings wait for no yes: they keep the site working and hold no picture of it.
+- The brand's privacy page says that visits are recorded, while the brand has a DSN and one of the two rates is above `0`.
+
+## Timings
+
+- One page load in ten sends its timings to Sentry, and one request in ten of a backend (`tracesSampleRate`).
+- **A timing holds no address's query**, from a page, an app or a backend: each address in it ends before its `?` or `#`.
+- **One from a page or an app's window holds no label either** (`aria-label`, `title`, `alt`) of what was clicked, painted or moved.
+- An error report keeps both, apart from omega's own sign-in values ([The browser filter](#the-browser-filter)).
 
 ## How the config reaches a browser
 
@@ -195,7 +239,7 @@ canonical section into `OMEGA_BUILD_JSON.config` and `_canonicalConfiguration()`
 `packages/client/src/index.js` turns a DSN's presence into the switch: no DSN, no reporting.
 
 - Its `{ enabled, config }` replaces any `sentry` block the config holds, in the `client` section or at the top level, so no key of one reaches the SDK.
-- The client's own defaults fill what `monitoring.providers.sentry` leaves unsaid.
+- What `monitoring.providers.sentry` leaves unsaid is filled by `DEFAULTS` in `packages/monitoring/src/core.js`, the same on every host.
 
 | Framework | Where the section is baked |
 |---|---|

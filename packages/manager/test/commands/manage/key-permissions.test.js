@@ -100,9 +100,12 @@ const CALLS = {
     ['identify:read', { getScopes: [] }],
   ],
   SENTRY_AUTH_TOKEN: [
-    ['org:read', { getOrganizations: [], getTeams: ['fixture-org'], getProjects: ['fixture-org'] }],
-    ['team:write', { createTeam: ['fixture-org', 'fixture-brand'] }],
-    ['project:write', { createProject: ['fixture-org', 'fixture-brand', { name: 'Web', slug: 'fixture-web', platform: 'javascript' }] }],
+    ['org:read', { getOrganizations: [], getTeams: ['fixture-org', ['fixture-brand']], getProjects: ['fixture-org', ['fixture-web']] }],
+    ['team:write', { createTeam: ['fixture-org', { slug: 'fixture-brand', name: 'Fixture' }], updateTeam: ['fixture-org', 'fixture-brand', { name: 'Fixture' }] }],
+    ['project:write', {
+      createProject: ['fixture-org', 'fixture-brand', { name: 'Web', slug: 'fixture-web', platform: 'javascript' }],
+      updateProject: ['fixture-org', 'fixture-web', { name: 'Web' }],
+    }],
     ['project:read', { getProjectKeys: ['fixture-org', 'fixture-web'] }],
   ],
   META_ACCESS_TOKEN: [

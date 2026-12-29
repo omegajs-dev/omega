@@ -45,7 +45,7 @@ const ENV_SCHEMA = [
     delivery:    { backend: 'env' },
     label:       'Omega admin key',
     url:         null,
-    description: 'Grants admin on the brand backend: the header every privileged call carries, and the seed the connection state cipher derives from.',
+    description: 'Grants admin on the brand backend: the header every privileged call carries, the seed the connection state cipher derives from, and what makes each visitor\'s code for the AI service. A new key gives every visitor a new code.',
   },
   {
     name:        'OMEGA_WEBHOOK_KEY',

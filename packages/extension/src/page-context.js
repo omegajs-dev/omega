@@ -114,7 +114,7 @@ class Omega extends ClientOmega {
     }
   }
 
-  // The extension's own beside the client's environment four, getFunctionsUrl and getApiUrl:
+  // The extension's own beside the client's environment four and getApiUrl:
   // the same plain function the other contexts call
   getWebsiteUrl(environment, options) {
     return getWebsiteUrl(this, environment, options);

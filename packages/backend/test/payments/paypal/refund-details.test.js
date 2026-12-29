@@ -46,7 +46,7 @@ describe('PayPal getRefundDetails() reads the refund PayPal answered for', () =>
 
     assert.strictEqual(calls.length, 1, 'The refund is read once');
     assert.strictEqual(calls[0].endpoint, V2_ENDPOINT, 'A v2 capture refund reads at the v2 refunds endpoint');
-    assert.strictEqual(details.amount, '9.99', 'The amount is PayPal\'s record of the refund');
+    assert.strictEqual(details.unitAmount, 999, 'The amount is PayPal\'s record of the refund');
     assert.strictEqual(details.currency, 'USD', 'And so is the currency');
   });
 
@@ -65,7 +65,7 @@ describe('PayPal getRefundDetails() reads the refund PayPal answered for', () =>
     });
 
     assert.strictEqual(calls[0].endpoint, V1_ENDPOINT, 'A v1 sale refund reads at the v1 refund endpoint');
-    assert.strictEqual(details.amount, '4.99', 'The v1 `total` spelling still resolves');
+    assert.strictEqual(details.unitAmount, 499, 'The v1 `total` spelling still resolves');
     assert.strictEqual(details.currency, 'EUR', 'And the v1 `currency` spelling with it');
     assert.strictEqual(details.reason, 'REFUND', 'The reason comes off the refund record');
   });
@@ -81,7 +81,7 @@ describe('PayPal getRefundDetails() reads the refund PayPal answered for', () =>
       return PayPal.getRefundDetails(SALE_RESOURCE, { refundId: REFUND_ID, eventType: 'PAYMENT.SALE.REFUNDED' });
     });
 
-    assert.strictEqual(details.amount, '4.99', 'A partial refund reports what came back, not what was paid');
+    assert.strictEqual(details.unitAmount, 499, 'A partial refund reports what came back, not what was paid');
   });
 
   test('falls-back-to-the-refund-id-the-envelope-carries', async () => {
@@ -113,7 +113,7 @@ describe('PayPal getRefundDetails() reads the refund PayPal answered for', () =>
     });
 
     assert.strictEqual(calls.length, 0, 'There is nothing to ask PayPal about');
-    assert.strictEqual(details.amount, null, 'The refund is recorded with no amount rather than with the payload\'s');
+    assert.strictEqual(details.unitAmount, null, 'The refund is recorded with no amount rather than with the payload\'s');
     assert.deepStrictEqual(written.map(({ level }) => level), ['warn'], 'And the gap is said out loud');
   });
 

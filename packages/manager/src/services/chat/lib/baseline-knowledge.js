@@ -11,7 +11,7 @@
  */
 const { join } = require('node:path');
 const fs = require('node:fs');
-const { INTERVAL_PER_CADENCE } = require('@omega.js/config');
+const { INTERVAL_PER_CADENCE, moneyText } = require('@omega.js/config');
 
 const BASELINE_KNOWLEDGE = fs.readFileSync(join(__dirname, '..', 'data', 'baseline-knowledge.md'), 'utf8').trimEnd();
 
@@ -48,18 +48,15 @@ function formatFeatures(values, catalog) {
 /**
  * Format a product's prices as a human-readable string
  *
- * @param {Object} prices - e.g., { monthly: 9, annually: 90 }
+ * @param {Object} unitAmount - the product's own, e.g. { monthly: 900, annually: 9000 }
+ * @param {string} currency - the one the brand sells in
  * @returns {string} - e.g., "$9/month or $90/year"
  */
-function formatPrices(prices) {
-  if (!prices) {
-    return '';
-  }
-
+function formatPrices(unitAmount, currency) {
   const labels = { ...INTERVAL_PER_CADENCE, once: 'one-time' };
 
-  return Object.entries(prices)
-    .map(([interval, amount]) => `$${amount}/${labels[interval] || interval}`)
+  return Object.entries(unitAmount)
+    .map(([interval, amount]) => `${moneyText(amount, currency, { isShort: true })}/${labels[interval] || interval}`)
     .join(' or ');
 }
 
@@ -82,8 +79,8 @@ function generatePricing(brandConfig) {
 
     const parts = [`- ${product.name}`];
 
-    if (product.prices && Object.keys(product.prices).length > 0) {
-      parts.push(`(${formatPrices(product.prices)})`);
+    if (product.unitAmount && Object.keys(product.unitAmount).length > 0) {
+      parts.push(`(${formatPrices(product.unitAmount, brandConfig.payment.currency)})`);
     } else {
       parts.push('(free)');
     }

@@ -7,7 +7,8 @@
  * conventions: docs/backend/ai-library.md.
  */
 const { parseJsonReply } = require('@omega.js/devkit/parse-json-reply');
-const { normalizePrompt, loadContent } = require('../prompt.js');
+const { wholeInTime } = require('../parts.js');
+const { normalizePrompt } = require('../prompt.js');
 const { parseToolArguments } = require('../tool-arguments.js');
 
 const DEFAULT_MAX_TOKENS = 2048;
@@ -21,10 +22,6 @@ const DEFAULT_TIMEOUT = 600000;
 // answer alone, and the most the SDK counts on an unstreamed call to finish in its default
 const THINKING_ROOM = 8000;
 const MAX_UNSTREAMED_TOKENS = 21333;
-
-// loadContent logs each prompt-file read through the caller's logger; the
-// formatters are pure and carry none
-function noopLog() {}
 
 /**
  * Map normalized function-tool definitions to Anthropic tool definitions.
@@ -173,25 +170,14 @@ function buildMessages(options, provider) {
 /**
  * Build { system, messages } from the prompt/message form.
  *
- * The prompt resolves through the SAME segment loader the OpenAI provider uses,
- * so both forms behave identically here: a prompt-file `path` is read and
- * templated, the array form keeps every segment, and the object form is the
- * single implicit 'system' segment. system + developer segments become the
+ * Each segment's text is sent as it comes: normalizeOptions() has read its file and
+ * filled its placeholders. The array form keeps every segment, and the object form is
+ * the single implicit 'system' segment. system + developer segments become the
  * system prompt (Anthropic has no developer role); user + assistant segments
  * become turns ahead of the user message.
  */
 function buildFromPrompt(options) {
-  const segments = normalizePrompt(options.prompt).map((segment) => {
-    // Content blocks flatten before loading — loadContent templates strings
-    const input = segment.path ? segment : { ...segment, content: stringifyContent(segment.content) };
-    const content = loadContent(input, noopLog);
-
-    if (content instanceof Error) {
-      throw new Error(`Error loading prompt[${segment.role}]: ${content.message}`);
-    }
-
-    return { role: segment.role, content: content };
-  });
+  const segments = normalizePrompt(options.prompt);
 
   const system = segments
     .filter((s) => s.role === 'system' || s.role === 'developer')
@@ -335,6 +321,35 @@ function jsonInstruction(schema) {
 }
 
 /**
+ * Send a call, for either Claude provider: as a stream when somebody hears the reply grow.
+ *
+ * @param {object} client - The provider's own SDK client.
+ * @param {object} body - The Messages API body.
+ * @param {object} options - `{ onText, timeout }`: hears the text so far, and how long the reply may take.
+ * @param {string} provider - The calling provider's name, for the errors.
+ * @returns {Promise<object>} The whole reply, the same either way.
+ */
+async function sendMessage(client, body, { onText, timeout }, provider) {
+  if (!onText) {
+    return client.messages.create(body);
+  }
+
+  const stream = client.messages.stream(body);
+  stream.on('text', () => onText(textOf(stream.currentMessage.content)));
+
+  return wholeInTime(stream.finalMessage(), { timeout, provider, stop: () => stream.abort() });
+}
+
+// The text of a reply, whole or not
+function textOf(content) {
+  return content
+    .filter((c) => c.type === 'text')
+    .map((c) => c.text.trim())
+    .join('\n')
+    .trim();
+}
+
+/**
  * A Messages API reply in the unified shape, the token report aside.
  *
  * @param {object} raw - The reply.
@@ -350,11 +365,7 @@ function readReply(raw, { model, response }, provider) {
   }
 
   const output = raw.content || [];
-  const text = output
-    .filter((c) => c.type === 'text')
-    .map((c) => c.text.trim())
-    .join('\n')
-    .trim();
+  const text = textOf(output);
   const toolCalls = extractToolCalls(output);
 
   return {
@@ -374,6 +385,7 @@ module.exports = {
   buildToolChoice,
   buildMessages,
   buildRequestBody,
+  sendMessage,
   readReply,
   extractToolCalls,
   mapStopReason,

@@ -9,6 +9,7 @@ Routes live at `src/routes/{path}/{method}.js` (staged to `dist/` by `omega buil
 A route is an **ES module whose one default export is an async function receiving one object**, which the request pipeline builds (`src/omega/pipeline.js`):
 
 - Every handler file (routes, schemas, events, cron jobs, auth hooks, payment transitions) loads through ONE loader, `loadHandler(filePath)` (`src/omega/libraries/load-handler.js`), which reads the default export. A route goes through `loadRoute(filePath)` beside it, which also reads what the route says of [its body](#a-route-whose-body-is-somebody-elses-words).
+- A [background job](background-jobs.md#the-jobs-file) goes through `loadJob(filePath)`, which also reads its `failed` and its `fromPage`.
 - A file still in the CommonJS form (`module.exports = ...`) is refused by name: `<file> must be an ES module with one default export (export default async (...) => {})`. There is no second read.
 - The consumer `mcp.js` is read by the same devkit check with the array kind (`src/mcp/utils.js`); its refusal: [mcp.md](mcp.md#consumer-mcp-tools).
 - Inside a handler, packages and helpers come in with `import`, and the file's own folder is `import.meta.dirname`. A helper module beside it may stay CommonJS; the handler imports it.
@@ -108,6 +109,7 @@ Immutable fields (`id`, `owner`, `stats`, `metadata.created`) should NOT be edit
 - The cursor is the last record's id. So a list whose last page is full has one empty page after it.
 - A `startAfter` that names no record is a 400, `startAfter names no record: <id>`, and never the first page again. One whose record lacks the field the list is sorted by is the same 400.
 - An admin's route answers nobody with the 401 `Authentication required`, and anybody else with the 403 `Admin access required`.
+- Every route, a public one and a brand's own too, answers the key or the sign-in of [an account that is turned off](common-operations.md#an-account-that-is-turned-off) with a 401. The route's file does not run.
 - Deleting a document leaves its subcollections.
 
 ### A list in your own route
@@ -181,7 +183,7 @@ export default async ({ ctx, omega, user, data }) => {
   ```
 
 - Its log lines then hold the names of the body's fields and the event's id and type, never a value.
-- omega's own webhooks, `POST /admin/emails`, `POST /user/feedback` and the admin's Firestore query say it already. A webhook of your own needs the line.
+- omega's own webhooks, `POST /admin/emails`, `POST /user/feedback`, `POST /background-jobs`, and an admin's writes and queries of the database say it already (`POST` on `/admin/firestore`, `/admin/firestore/query` and `/admin/database`). A webhook of your own needs the line.
 - A route that does not exist, or does not load, is logged the same way.
 
 ### The `test/` route folder is development-only
@@ -211,6 +213,7 @@ Both the gate and the module loader read the route path **normalized** (`path.po
 ```
 
 - **An admin's answer has one field more**, `edgeKey`: how the backend and this request stand to the brand's [edge key](../manager/edge.md#the-edge-key), as `none`, `missing` or `valid`. `omega manage` asks for it.
+  - Where [the API answers at one address](#the-api-answers-at-one-address) a request without the key gets the 403, so nobody reads `missing` there. A server of the brand's own does answer it.
 
 - `omega manage`'s live API check reads it on a real host (`@omega.js/manager`'s testing service), and the test runner reads it to confirm the emulator's project and mode.
 
@@ -243,7 +246,7 @@ const { https } = omega.firebase.functions;
  * @method DELETE /items/:itemId    - Delete an item
  */
 omega.functions.items = https.onRequest(
-  { timeoutSeconds: 120 },
+  { timeoutSeconds: 30 },
   (req, res) => omega.routes.run('items', { req, res }),
 );
 
@@ -253,6 +256,12 @@ module.exports = omega.functions;
 - `omega.firebase.functions` is the `firebase-functions/v2` SDK: `https`, `firestore`, `scheduler`, `pubsub`, `identity`, `tasks` and the rest.
 - `omega.routes.run(name, { req, res }, options)` runs the request through the same pipeline `omega_api` does, against the consumer's `routes/<name>/`. The schema defaults to the route name (`omega.routes.run('items', { req, res })` loads `src/schemas/items/`).
 - A consumer route is reachable ONLY through its own function and its own rewrite, at its own path (`/items`, never `/omega/items`): `omega_api` and `/omega/*` serve the framework's routes and the MCP endpoint, nothing else.
+
+### A route has 60 seconds
+
+- **Firebase Hosting serves `api.<brand>`, and it ends every request at 60 seconds**, a cold start included. The caller gets a 504 then, "even if you configure your HTTPS function with a longer request timeout" ([Google's words](https://firebase.google.com/docs/hosting/functions)).
+- So a higher `timeoutSeconds` changes nothing for a caller. The work goes on, is stored and costs what it costs, and nobody hears of it.
+- **Work that may take longer is a [background job](background-jobs.md)**: the route answers its id at once, and the page shows how far it is.
 
 ### What omega sets for every function
 
@@ -288,8 +297,29 @@ The third argument of `omega.routes.run()` tunes the pipeline for that function.
 | `parseMultipart` | `true` | Parse a `multipart/form-data` body (the `json` field whole, else the fields) |
 | `routesDir` | `<cwd>/routes` | Where the route module is loaded from |
 | `schemasDir` | `<cwd>/schemas` | Where the schema module is loaded from |
+| `anyAddress` | `false` | `true` answers at every address of the function ([below](#the-api-answers-at-one-address)) |
 
 - An action that none of the four methods says (`/items/:itemId/export`) is a sub-path that ends on its verb. The same Cloud Function handles it, read from the request path, or one of its own where its needs differ much.
+
+### The API answers at one address
+
+- **A deployed backend that holds [the brand's edge key](../manager/edge.md#the-edge-key) answers at `api.<domain>` alone.** The brand's Cloudflare zone sends the key with every request to that address, and a request without it is turned away.
+- It is the first thing after the browser's cross-site check (CORS), so a page on any site can read the answer. No route is loaded and no account is looked up.
+- **The answer is a 403**: `Not at this address: call https://api.<domain>`, with the request's tag behind it, `(<function>/<id>)`. Code that reads it matches the first words.
+- It holds for omega's routes, for each function of yours that calls `omega.routes.run()`, and for the assistant's endpoint (MCP) and its sign-in.
+- **It is not asked** on a backend that holds no key, on `localhost`, in a test, on a server of the brand's own (`projectType: 'custom'`), and for a brand that can have no key.
+- A schedule, a trigger of a document or an account, and a task function are started by Google itself. They run as ever.
+- **A service that can reach a function in no other way** gets an option on that one function, with the reason beside it. Nothing else opens one:
+
+```javascript
+// <the service> takes no other address than the function's own
+omega.functions.inbox = https.onRequest(
+  { timeoutSeconds: 30 },
+  (req, res) => omega.routes.run('inbox', { req, res }, { anyAddress: true }),
+);
+```
+
+- **A function that never calls `omega.routes.run()` is not covered.** omega does not see its requests, so it checks its caller itself.
 
 ### firebase.json routing
 
@@ -336,20 +366,22 @@ Order: most specific → least specific → catch-all.
 | Vert, `verts` | `POST /verts` | `GET /verts` | `GET /verts` | `PUT /verts` | `DELETE /verts` | [verts.md](verts.md) |
 | Campaign, `marketing-campaigns` | `POST /marketing/campaigns` | `GET` | `GET` | `PUT` | `DELETE` | [marketing-campaigns.md](marketing-campaigns.md) |
 | Marketing contact, SendGrid and Beehiiv | `POST /marketing/contacts` | `GET` | - | the same `POST`; `PUT` sends an account's fields again | `DELETE` | SendGrid gives its 50 newest or an export file, never pages |
-| Account, `users` and Firebase Auth | `POST /admin/users` | `GET /admin/users` | `GET /admin/users` | `PUT /admin/users` | `DELETE /user` with `uid` | [Sign-in, plan, end date and roles](common-operations.md#change-an-account). Its other fields: db. omega changes an address nowhere, since the lists and the payment service hold it too |
+| Account, `users` and Firebase Auth | `POST /admin/users` | `GET /admin/users` | `GET /admin/users` | `PUT /admin/users` | `DELETE /user` with `uid`, [their data with it](personal-data.md#the-deletion) | [Off or on, plan, end date and roles](common-operations.md#change-an-account). Its other fields: db. omega changes an address nowhere, since the lists and the payment service hold it too |
 | Subscription, in the account | the checkout | `GET /user/subscription` | - | `payments/plan`, `cancel`, `uncancel`, `winback` | - | It is money: these routes and the payment service change it. An admin gives a plan with `PUT /admin/users`, and no money moves |
 | Order, `payments-orders` | - | `GET /payments/orders` | `GET /payments/orders`; the buyer's own: `GET /user/orders` | - | - | The payment service's events write it. A refund and the check for a free trial read it |
 | Checkout, payment event, dispute, cart: `payments-intents`, `-webhooks`, `-disputes`, `-carts` | the checkout | db | db | - | db | omega's own books of a payment |
 | Push subscriber, `notifications` | the browser | db | db | the browser | db | A list would answer push tokens, and a token reaches a device |
 | Feedback, `feedback` | `POST /user/feedback` | db | db | - | db | A person's own words are not edited |
-| Data request, `data-requests` | `POST /user/data-request` | `GET` | db | - | `DELETE`, while it waits | The daily job finishes it, and `GET /user/data-request/download` answers the data |
-| Session, Realtime Database | the app | - | `GET /user/sessions` | - | `DELETE /user/sessions`, all at once | One alone is of no use to anybody |
+| Data request, `data-requests` | `POST /user/data-request` | `GET` | db | - | `DELETE`, while it waits | After 14 days a background job makes the copy, and `GET /user/data-request/download` answers a link to it ([personal-data.md](personal-data.md#how-the-copy-is-made-kept-and-handed-out)) |
+| Session, Realtime Database | a brand's own app | - | `GET /user/sessions` | - | `DELETE /user/sessions`, all at once: in `sessions/app`, `sessions/online` and the room asked for | One alone is of no use to anybody |
 | Connected account, in the account | `POST /user/connections` | `GET` | `GET` | `POST /user/connections/refresh` | `DELETE` | [connections.md](connections.md) |
 | API key, in the account | with the account | `GET /user`, the person's own | - | `POST /user/api-keys` | - | A new key takes the place of the old |
 | Yes or no to mails, in the account | `POST /user/activity` | `GET /marketing/contacts` | - | `POST /marketing/email-preferences` | - | A "no" is kept for good |
 | Use counters, `usage` | omega counts | db | db | db | db | [usage-rate-limiting.md](usage-rate-limiting.md) |
+| Background job, `background-jobs` | `POST /background-jobs`, for a job a page may start | its owner's page listens to it | db | - | db | omega runs it, and removes it after 7 days ([background-jobs.md](background-jobs.md)) |
 | Statistics, `meta/stats` | - | `GET /admin/stats` | - | the same, with `update` | - | One document that omega counts |
 | Mail sent or waiting, `emails`, `emails-queue` | `POST /admin/emails` | db | db | - | db | Deleting a waiting one stops it |
+| Job of a deleted account, `users-deletions` | `DELETE /user` | db | db | db, to [start it again](personal-data.md#start-one-again-by-hand) | - | It removes itself once nothing is left |
 | omega's own notes: `content-sources`, `users-signups`, `marketing-prune-logs` | omega | db | db | - | db | |
 | Brand of a company, `brands` | `omega manage` | db | db | `omega manage` | db | |
 | Backup, Google's storage | `POST /admin/backups` | - | - | - | - | Google's console lists and restores them |

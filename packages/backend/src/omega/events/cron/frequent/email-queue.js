@@ -1,6 +1,7 @@
 import moment from 'moment';
 import { PROCESSING_LEASE_SECONDS } from '../helpers/marketing-campaigns.js';
 import { SEND_AT_LIMIT } from '../../../libraries/email/constants.js';
+import { mergeExisting } from '../../../libraries/existing-doc.js';
 import Transactional from '../../../libraries/email/transactional/index.js';
 // firebase-admin v13 dropped the admin.firestore.FieldValue static: import
 // the modular way (same pattern as admin/send-email.js).
@@ -70,6 +71,14 @@ export default async ({ ctx, omega, context }) => {
     const retries = claim.data.retries || 0;
     let result;
 
+    // What the deletion of its last reader's account leaves behind
+    if (!Transactional.hasRecipients(settings.to)) {
+      ctx.log(`Dropping queued email ${named}: it has no reader left`);
+      await ref.delete();
+      dropped++;
+      return;
+    }
+
     try {
       result = await email.send(settings);
     } catch (e) {
@@ -81,8 +90,14 @@ export default async ({ ctx, omega, context }) => {
         dropped++;
       } else {
         ctx.warn(`Queued email ${named} failed (retry ${retries + 1}/${MAX_RETRIES}): ${e.message}`);
-        await ref.set({ retries: retries + 1, lastError: e.message, sendStartedAt: FieldValue.delete() }, { merge: true });
-        retried++;
+
+        // One that went with its reader's account meanwhile is not tried again
+        if (await mergeExisting(ref, { retries: retries + 1, lastError: e.message, sendStartedAt: FieldValue.delete() })) {
+          retried++;
+        } else {
+          ctx.log(`Queued email ${named} is gone, so it is not tried again`);
+          dropped++;
+        }
       }
 
       return;

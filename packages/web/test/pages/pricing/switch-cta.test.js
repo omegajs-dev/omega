@@ -13,7 +13,8 @@
 const assert = require('node:assert/strict');
 const { describe, test, before, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const path = require('node:path');
-const { brandPage } = require('../../lib/brand-page.js');
+const cheerio = require('cheerio');
+const { brandPage }= require('../../lib/brand-page.js');
 const { User, savedAccount } = require('../../../dist/vendor/account/index.js');
 const { buildWith, miniData } = require('../../lib/build.js');
 const { builtBody } = require('../../lib/built-body.js');
@@ -35,10 +36,10 @@ const HOUR_FROM_NOW = Math.floor(Date.now() / 1000) + 3600;
 
 const PRODUCTS = [
   { id: 'basic', name: 'Basic', type: 'subscription' },
-  { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10, annually: 100 } },
-  { id: 'weekly', name: 'Weekly', type: 'subscription', prices: { weekly: 3 } },
-  { id: 'pro', name: 'Pro', type: 'subscription', prices: { monthly: 25, annually: 250 } },
-  { id: 'credits', name: 'Credits', type: 'one-time', prices: { once: 5 } },
+  { id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { monthly: 19900, annually: 199000 } },
+  { id: 'weekly', name: 'Weekly', type: 'subscription', unitAmount: { weekly: 300 } },
+  { id: 'pro', name: 'Pro', type: 'subscription', unitAmount: { monthly: 2550, annually: 25500 } },
+  { id: 'credits', name: 'Credits', type: 'one-time', unitAmount: { once: 500 } },
 ];
 
 /** An account on the premium plan, live. */
@@ -46,7 +47,7 @@ const SUBSCRIBER = {
   subscription: {
     product: { id: 'premium', name: 'Premium' },
     status: 'active',
-    payment: { frequency: 'monthly', price: 10, provider: 'stripe' },
+    payment: { frequency: 'monthly', unitAmount: 19900, currency: 'USD', provider: 'stripe' },
     expires: { timestampUNIX: HOUR_FROM_NOW },
   },
 };
@@ -74,17 +75,17 @@ let pricingBody;
  * @param {object} t - the case's context
  * @param {object|null} account - the account's stored document, null for nobody signed in
  * @param {object} [options] - `isSaved`: the browser knows the person and has saved this account, and the answer
- *   about their record never comes
+ *   about their record never comes; `currency`: what the brand sells in; `html`: the page, where the case has one of its own
  * @returns {Promise<object>} `button(id)`, `buttons()`, `navigate(id)` and `cadence(frequency)` over it, and what
  *   happens to its person while it is open: `signsIn(account, email)`, `changes(account)` and `signsOut()`
  */
-async function loadPricingPage(t, account, { isSaved = false } = {}) {
+async function loadPricingPage(t, account, { isSaved = false, currency = 'USD', html = pricingBody } = {}) {
   const person = { uid: 'u1', email: 'a@brand.test' };
   const browser = keptSession(person);
   const { call, requests } = await brandPage({
     modules: MODULES,
     url: 'https://brand.test/pricing',
-    html: pricingBody,
+    html,
     routes: {
       ...googleAuth(),
       ...(isSaved ? browser.routes : {}),
@@ -106,7 +107,7 @@ async function loadPricingPage(t, account, { isSaved = false } = {}) {
     document.getElementById('monthly').click();
     // Last, so they count the case's own clicks alone
     pixels.install();
-  }, { ...PAGE_CONFIG, environment: 'production', cloud: CLOUD }, isSaved ? { unread: true } : { account });
+  }, { ...PAGE_CONFIG, environment: 'production', cloud: CLOUD, payment: { currency, products: PRODUCTS } }, isSaved ? { unread: true } : { account });
 
   return {
     requests,
@@ -188,6 +189,46 @@ describe('pricing-switch-cta', () => {
     const [item] = counted[0][3].items;
     assert.strictEqual(item.item_category, 'one-time', 'categorized by what it is');
     assert.strictEqual(item.item_variant, 'once', 'and it names no cadence it will never be billed on');
+  });
+
+  test('pricing CTA: a brand in euros has a product added to the cart in euros', async (t) => {
+    const page = await loadPricingPage(t, VISITOR, { currency: 'EUR' });
+    const { counted } = await page.navigate('credits');
+
+    assert.deepStrictEqual(counted.map(([, , , params]) => params.currency), ['EUR', 'EUR', 'EUR']);
+  });
+
+  /** The page of a brand that wrote one plan's card its own way: `change` is handed the card and its button. */
+  function withOwnCard(planId, change) {
+    const $ = cheerio.load(pricingBody, null, false);
+    const $button = $(`button[data-plan-id="${planId}"]`);
+    change($button.closest('.card'), $button);
+    return $.html();
+  }
+
+  const aWordForItsAmount = ($card) => $card.find('.amount').attr({ 'data-monthly': 'Custom', 'data-annually': 'Custom' }).text('Custom');
+
+  // The button, the toggle's side, what the config prices it at there, and where the press leads
+  for (const [what, planId, side, price, query, pageOf] of [
+    ['a one-time product', 'credits', 'monthly', 5, 'product=credits'],
+    ['a plan on its yearly side', 'premium', 'annually', 1990, 'product=premium&frequency=annually'],
+    ['a plan whose card says a word for its amount', 'pro', 'monthly', 25.5, 'product=pro&frequency=monthly', () => withOwnCard('pro', aWordForItsAmount)],
+  ]) {
+    test(`pricing CTA: ${what} is added to the cart at the price the config names, and the visitor reaches the checkout`, async (t) => {
+      const page = await loadPricingPage(t, VISITOR, { html: pageOf?.() });
+      await page.cadence(side);
+      const { url, counted } = await page.navigate(planId);
+
+      assert.strictEqual(url, `https://brand.test/payment/checkout?${query}`);
+      assert.deepStrictEqual([counted[0][3].value, counted[0][3].items[0].price], [price, price]);
+    });
+  }
+
+  test('pricing CTA: a card whose product the config does not sell still leads to the checkout, added to the cart at 0', async (t) => {
+    const page = await loadPricingPage(t, VISITOR, { html: withOwnCard('credits', ($card, $button) => $button.attr('data-plan-id', 'retired')) });
+    const { url, counted } = await page.navigate('retired');
+
+    assert.deepStrictEqual([url, counted[0][3].value], ['https://brand.test/payment/checkout?product=retired', 0]);
   });
 
   test('pricing CTA: a visitor with no subscription checks out, and the page warmed the backend for it', async (t) => {

@@ -398,8 +398,8 @@ class Omega extends ClientOmega {
     await this.desktop.ipc.invoke('desktop:auth:sign-out');
   }
 
-  // Desktop's own helpers beside the client's environment four and
-  // getFunctionsUrl/getApiUrl: the same plain functions main and preload call
+  // Desktop's own helpers beside the client's environment four and getApiUrl:
+  // the same plain functions main and preload call
   getVersion() {
     return getVersion();
   }

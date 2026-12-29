@@ -80,6 +80,7 @@ function stageFanoutBrand() {
   jetpack.write(path.join(pkgDir, 'package.json'), JSON.stringify({ name: '@omega.js/web', bin: { omega: './bin.js' } }));
   jetpack.write(path.join(pkgDir, 'bin.js'), '#!/usr/bin/env node\n');
   jetpack.write(path.join(pkgDir, 'ensure-target.js'),'exports.ensureTarget = async () => ({ written: [], merged: [], changed: [] });\n');
+  jetpack.write(path.join(pkgDir, 'deploy.js'), 'exports.refuseSharedAddresses = () => {};\n');
 
   return root;
 }

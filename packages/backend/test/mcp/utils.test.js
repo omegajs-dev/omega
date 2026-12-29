@@ -444,6 +444,22 @@ export default [
     assert.strictEqual('status' in properties, false, 'the route never reads a status');
   });
 
+  // An assistant that lost an answer sends the post again, and has only these words to go by
+  test('create_post says that a taken address is refused, and its id that a retry sends the same one', async () => {
+    const { description, inputSchema: { properties } } = builtTool('create_post');
+
+    assert.match(description, /address that a post has already is refused/);
+    assert.match(properties.id.description, /same id when you send the same post again/);
+  });
+
+  test('update_post offers each field of a post, asks for the url alone and gives no field of the post a default', async () => {
+    const { properties, required } = builtTool('update_post').inputSchema;
+
+    assert.deepStrictEqual(required, ['url']);
+    assert.deepStrictEqual(Object.keys(properties).sort(), ['author', 'body', 'categories', 'deploy', 'description', 'headerImageURL', 'tags', 'target', 'title', 'url']);
+    assert.deepStrictEqual(Object.keys(properties).filter((key) => 'default' in properties[key]), ['deploy']);
+  });
+
   test('delete_post is an admin\'s, asks for a path alone and says that it destroys', async () => {
     const { role, method, path: address, annotations, inputSchema } = builtTool('delete_post');
 
@@ -485,6 +501,13 @@ export default [
     }
 
     assert.deepStrictEqual(builtTool('create_backup').inputSchema.properties, {}, 'create_backup offers no field');
+  });
+
+  test('firestore_write offers the document as it was read, and says what it is for', async () => {
+    const { before } = builtTool('firestore_write').inputSchema.properties;
+
+    assert.strictEqual(before?.description, 'The document as you read it, whole. The write is refused with a 409 when the stored one is another by now, or gone. Without it nothing is compared');
+    assert.ok([].concat(before.type).includes('object'), `it takes a document: ${before.type}`);
   });
 
   test('list_users offers its page size with the default the route takes', async () => {

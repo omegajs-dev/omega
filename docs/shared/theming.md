@@ -337,6 +337,15 @@ theme is silent, pinned in `test/themes/tiers.test.js` ("fall-through guard").
 Rule for classy authors: app/auth vocabulary partials MUST stay token-pure
 — a Sass config dependency there breaks every sibling theme's floor.
 
+### What a theme of your own keeps to
+
+- **Write a dark rule the plain way**: `[data-bs-theme='dark'] .thing`. The build puts it into the styles of the first paint when `.thing` is painted first ([web/index.md](../web/index.md)), so a dark page is dark at once.
+- **No page is wider than a phone's screen.** omega's own suite opens every default page at 320, 360 and 390 pixels on its three themes. A long word, such as an address written out, breaks by itself. A theme of your own keeps to three rules:
+  - The gaps of a row are no wider than `gx-4` on a phone: `row gx-4 gx-md-5 gy-5`, never `g-5`.
+  - A grid or flex item that holds a cut-off text (`text-truncate`) or a long word has `min-width: 0`, or the text pushes the page wide.
+  - A row's second text may wrap: give `.omega-rowlist__meta` no `flex-shrink: 0`.
+- **A home page that opens with a colored band of its own** marks that `<section>` with `data-omega-first-paint`. Its rules are then in the first paint, and its reveals start as the page is read.
+
 ## Content-page vocabulary (default pages + blueprints)
 
 Every classy frontend default page composes from one shared set
@@ -469,11 +478,11 @@ exactly like icon-renderer.
 
 | Surface | Use |
 |---|---|
-| `data-omega-reveal="up\|fade\|left\|right\|scale"` | reveal once on scroll-in |
+| `data-omega-reveal="up\|fade\|left\|right\|scale"` | reveal once on scroll-in. Below 576 pixels `left` and `right` come from below, like `up`: a part that waits beyond the edge makes the page wider |
 | `data-omega-reveal-stagger="60"` (parent) | staggers child reveals (ms step, 60 when the value is empty): child N gets `--omega-reveal-delay: N × step`. The default and the formula live ONCE, in `applyStagger` (`@omega.js/client/modules/reveal-stagger.js`): the engine imports it, and head.html's inline starter runs the same function, printed in at build time (below) |
 | `data-omega-first-paint` (band) | the band IS the first viewport: its reveals are started at PARSE time by head.html's inline starter (no fetch), and a rotator inside it opens on its first word (css) |
 | `data-omega-countup` | counts to the number already in the markup |
-| `data-omega-rotate="2600"` | children cycle (hero word rotator, quotes) |
+| `data-omega-rotate="2600"` | children cycle (hero word rotator, quotes). Below 576 pixels a phrase breaks between its words |
 | `data-omega-marquee` + `.omega-marquee__track/__item` | seamless loop — the set is cloned until half the track covers the container (never runs dry), constant px/s (attr value overrides); clones are `aria-hidden` with focusables detabbed (`tabindex=-1`, still mouse-clickable) so interactive sets (newsflash ticker headlines) stay accessible |
 | `data-omega-scroll-watch="24"` | stamps `data-omega-scrolled` (glassy nav) |
 | `data-omega-segmented` | gliding-thumb segmented control: engine injects `.omega-segmented__thumb` and tracks the checked/`.active` segment ([button groups](#sliders-and-button-groups), billing toggle, footer appearance) |

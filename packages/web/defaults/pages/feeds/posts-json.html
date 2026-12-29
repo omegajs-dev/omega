@@ -22,9 +22,10 @@ meta:
       "title": "{{ post.data.post.title | omega_strip_html | omega_json_escape }}",
       "date_published": "{{ post.date | date: "%Y-%m-%dT%H:%M:%S" }}.000Z",
       {%- if post.data.post.image %}
-      "image": "{{ post.data.post.image }}",
+      {%- capture post-image %}{% omega_external post.data.post.image %}{% endcapture %}
+      "image": "{{ post-image | omega_json_escape }}",
       "attachments": [
-        { "url": "{{ post.data.post.image }}" }
+        { "url": "{{ post-image | omega_json_escape }}" }
       ],
       {%- endif %}
       "content_text": "{{ post.templateContent | omega_strip_html | omega_json_escape }}",

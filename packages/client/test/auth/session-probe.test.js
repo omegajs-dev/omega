@@ -64,6 +64,23 @@ describe('auth-probe', { skip: needs('firebase', 'java') }, () => {
     });
   }
 
+  test('Auth Module: the session probe > should keep somebody who signed in while the verdict on the person before them was on its way', async (t) => {
+    const verdict = Promise.withResolvers();
+    const { call, refreshes } = await signedIn(() => verdict.promise);
+    const next = await firebase.account();
+    await call(({ omega }) => { window.probed = omega.auth.probeSession(); });
+    await t.waitFor(() => assert.strictEqual(refreshes(), 1, 'the first person is asked about'), { timeout: SPAWN_TIMEOUT });
+
+    await call(({ omega, auth }, given) => auth.signIn(omega, given), next);
+    verdict.resolve(refusal('TOKEN_EXPIRED'));
+    const uid = await call(async ({ omega }) => {
+      await window.probed;
+      return omega.firebaseAuth.currentUser?.uid ?? null;
+    });
+
+    assert.strictEqual(uid, next.uid);
+  });
+
   for (const [named, answer] of [
     ['a network failure, because a bad connection is not a dead session', { abort: true }],
     ['auth/too-many-requests, a throttle and not a verdict on the session', refusal('TOO_MANY_ATTEMPTS_TRY_LATER')],

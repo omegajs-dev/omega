@@ -100,6 +100,7 @@ Pacing by day is the **default**. `usage: { pace: false }` on the catalog entry 
 
 - On an account such a limit is for a month, and starts anew on the UTC 1st for everybody. Nothing has to be listed or declared for it.
 - **A negative `amount` gives uses back**, and is never refused.
+- **A [background job](background-jobs.md#starting-one) counts its use by itself**: `feature` at its start counts it, and a job that fails gives it back, once. After midnight UTC a use given back counts for the new day.
 
 Every derivation — the effective limit, the day share, what is left — lives in `@omega.js/account`'s features module, the SAME one the browser's account page reads through `@omega.js/client/modules/features.js`. The number that refuses a request and the number a usage card draws can never be two different numbers.
 
@@ -114,6 +115,7 @@ await ctx.usage.forKey(ctx.request.geolocation.ip).consume('marketing-subscribe'
 - **Count a visitor by `ctx.request.geolocation.ip`**, the address the platform names for the request ([the edge key](../manager/edge.md#the-edge-key)). A brand's code reads no address header itself.
 - **An address is counted by its network.** `forKey()` counts an IPv6 address by its first 64 bits and an IPv4 one whole, so the people of one home network are one caller. Any other key counts as it is written.
 - **Keyed counters are day-only in practice**: the nightly job deletes the visitors' records, so an anonymous monthly limit cannot exist.
+- A visitor's record belongs to nobody, so it holds `owner: null` beside its counters ([the fields every document shares](firestore.md#the-fields-every-document-shares)). No counter is read from that field.
 
 ### The day's number for all visitors together
 
@@ -134,7 +136,7 @@ targets: {
 - When the number is reached, a visitor gets a 429: `Today's uses for visitors who are not signed in are all taken. Sign in to go on, or try again tomorrow.` Whoever is signed in goes on.
 - A page or a route that answers in words of its own shows the error's message, so the visitor reads that signing in helps.
 - **The first refusal of a day is one error report** for the brand. It names the number and its key.
-- The count stands in one record for each day, `usage/signed-out-<YYYY-MM-DD>` with `{ daily, told }`, so a new day starts by itself. It is written in one batch with the visitor's own counter.
+- The count stands in one record for each day, `usage/signed-out-<YYYY-MM-DD>` with `{ owner: null, daily, told }`, so a new day starts by itself. It is written in one batch with the visitor's own counter.
 
 **`ctx.usage` refuses a signed-out caller.** `consume`/`read` on a request with no uid throws `usage: no signed-in account to count against; use usage.forKey(<key>) for anonymous callers`. It does not fall back to the anonymous store: routing there silently would be the very bug `forKey` exists to remove, and counting on the user doc would write `users/null` — one document every anonymous caller on earth would share.
 
@@ -164,6 +166,7 @@ teams/{teamId}       ← the same
 ```
 
 - It writes **that feature's counters only**, never the whole usage object. A record that `owns` names twice is written once.
+- **A use changes only records that are there, and makes none.** A team that `owns` names and that has no document gets none, and the account and the other teams get theirs. An account that is deleted while a job of its person's still runs stays gone, and the use is no error.
 - **A mirror record counts the uses since the account owns it.** One it comes to own in the middle of a month lacks the uses before that. From the next month on it shows the account's month.
 - There is no call-site mirror API: nothing to re-derive per route.
 

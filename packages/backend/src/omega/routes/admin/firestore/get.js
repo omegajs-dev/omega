@@ -2,6 +2,7 @@
  * GET /admin/firestore - Read Firestore document
  * Admin-only endpoint to read any document
  */
+import { toJson } from '../../../helpers/firestore-json.js';
 import { requireAdmin } from '../../../helpers/guards.js';
 
 export default async ({ ctx, omega, user, data }) => {
@@ -26,5 +27,5 @@ export default async ({ ctx, omega, user, data }) => {
 
   // Return empty object if document doesn't exist (doc.data() returns undefined).
   // Never printed: a document can be a person's whole record
-  return ctx.respond(doc.data() || {}, { log: false });
+  return ctx.respond(toJson(doc.data() || {}), { log: false });
 };

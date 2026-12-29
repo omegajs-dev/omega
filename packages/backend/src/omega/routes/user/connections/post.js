@@ -1,8 +1,15 @@
 import { FieldPath, FieldValue } from 'firebase-admin/firestore';
+import { disabledAccountError, ensureUserDoc } from '../../../libraries/user-doc.js';
 import { connectionRecords, droppedUidError, missingClientId } from './_context.js';
 import { loadProvider, disabledProviderError, connectionLimitError } from './_providers.js';
 import { decryptState, pkceChallenge, STATE_TTL_MINUTES } from './_state.js';
 import { buildGrantContext, runStep } from './_grant.js';
+
+// metadata.tag of every document this route writes
+const TAG = 'user/connections';
+
+// What a connect of an account with no record is answered, once it can get none: it is gone
+const NO_RECORD = { message: 'User not found', code: 404 };
 
 /**
  * POST /user/connections - Store a connected account
@@ -206,10 +213,10 @@ export default async ({ ctx, data }) => {
     updated: ctx.meta.startTime,
   };
 
-  const overLimit = await storeConnection({ ctx, omega, admin, uid: stateData.uid, provider: stateData.provider, record });
+  const refusal = await storeConnection({ ctx, omega, admin, uid: stateData.uid, provider: stateData.provider, record });
 
-  if (overLimit) {
-    return ctx.respond(overLimit.message, { code: overLimit.code });
+  if (refusal) {
+    return ctx.respond(refusal.message, { code: refusal.code });
   }
 
   ctx.log('Connections POST complete');
@@ -224,40 +231,59 @@ export default async ({ ctx, data }) => {
 };
 
 /**
- * Store one account's record at `connections.<provider>.<identityId>`, counted
- * against the brand's `max` in the SAME transaction as the write, so two
- * simultaneous connects cannot both pass the cap. The record REPLACES what sat
- * at that id: a reconnect leaves none of an older identity's fields behind.
+ * Store one account's record at `connections.<provider>.<identityId>`. A person whose own
+ * record is missing gets it first, the way everybody does.
  *
  * @param {object} options - `ctx`, `omega`, `admin`, the `uid`, the `provider` key and the full `record`
- * @returns {Promise<object|null>} The limit error, or null once stored
+ * @returns {Promise<{ message: string, code: number }|null>} Why it was not stored, or null once it is
  */
-async function storeConnection({ ctx, omega, admin, uid, provider, record }) {
+async function storeConnection(options) {
+  const { ctx, admin, uid } = options;
+  const refusal = await writeConnection(options);
+
+  if (refusal !== NO_RECORD) {
+    return refusal;
+  }
+
+  const { doc } = await ensureUserDoc({ ctx, admin, uid, tag: TAG });
+
+  return doc ? writeConnection(options) : NO_RECORD;
+}
+
+/**
+ * The transaction of storeConnection(): it asks whether the account is on, and counts against
+ * the brand's `max`, in the SAME transaction as the write, so two simultaneous connects cannot
+ * both pass the cap. The record REPLACES what sat at that id: a reconnect leaves none of an
+ * older identity's fields behind.
+ */
+async function writeConnection({ ctx, omega, admin, uid, provider, record }) {
   const firestore = admin.firestore();
   const docRef = firestore.doc(`users/${uid}`);
-  const metadata = ctx.metadata({ tag: 'user/connections' });
+  const metadata = ctx.metadata({ tag: TAG });
 
   return firestore.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(docRef);
-    const records = connectionRecords(snapshot.data(), provider);
-    const overLimit = connectionLimitError(provider, omega, records, record.identity.id);
 
-    if (overLimit) {
-      return overLimit;
+    if (!snapshot.exists) {
+      return NO_RECORD;
+    }
+
+    const records = connectionRecords(snapshot.data(), provider);
+    const refusal = disabledAccountError(snapshot.data())
+      || connectionLimitError(provider, omega, records, record.identity.id);
+
+    if (refusal) {
+      return refusal;
     }
 
     // An update at the record's own path replaces it whole (a FieldPath: the id
     // may carry a `.`). Metadata goes key by key so `metadata.created` stays
-    if (snapshot.exists) {
-      transaction.update(
-        docRef,
-        new FieldPath('connections', provider, record.identity.id), record,
-        new FieldPath('metadata', 'updated'), metadata.updated,
-        new FieldPath('metadata', 'tag'), metadata.tag,
-      );
-    } else {
-      transaction.set(docRef, { connections: { [provider]: { [record.identity.id]: record } }, metadata });
-    }
+    transaction.update(
+      docRef,
+      new FieldPath('connections', provider, record.identity.id), record,
+      new FieldPath('metadata', 'updated'), metadata.updated,
+      new FieldPath('metadata', 'tag'), metadata.tag,
+    );
 
     return null;
   });

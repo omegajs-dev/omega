@@ -3,8 +3,10 @@
  * Creates PayPal subscriptions (Billing API) and one-time orders (Orders API v2)
  */
 const { intervalFor, addInterval } = require('@omega.js/config');
+const { toDecimal, moneyText } = require('@omega.js/config/amounts');
 const { instanceEnv } = require('../../../../libraries/env.js');
 const { chargeableAmount } = require('../../../../libraries/payment/discount-codes.js');
+const { brandCurrency } = require('../../../../libraries/payment/money.js');
 const PayPalLib = require('../../../../libraries/payment/providers/paypal.js');
 
 module.exports = {
@@ -36,6 +38,7 @@ module.exports = {
  */
 async function createSubscriptionIntent({ uid, orderId, product, productId, frequency, trial, discount, confirmationUrl, cancelUrl, ctx }) {
   const env = instanceEnv(ctx.omega);
+  const currency = brandCurrency(ctx.omega?.config);
 
   // Whether this buyer is actually granted the trial, by the same rule the
   // confirmation URL quotes the total with in routes/payments/intent/post.js
@@ -43,16 +46,16 @@ async function createSubscriptionIntent({ uid, orderId, product, productId, freq
 
   // What the customer is charged TODAY. Computed FIRST, so a code that covers the whole
   // period (PayPal takes no $0.00 setup fee) is refused before PayPal is called at all.
-  const listPrice = product.prices?.[frequency];
+  const listPrice = product.unitAmount?.[frequency];
   const firstCharge = takingTrial
     ? 0
-    : chargeableAmount(listPrice, discount, { provider: 'paypal' });
+    : chargeableAmount(listPrice, discount, { provider: 'paypal', currency });
 
-  // Resolve the PayPal plan ID at runtime (fetches this product's plans and
-  // matches by interval + amount + trial-cycle presence). A trial is a property
-  // of the PLAN on PayPal, so which TWIN this resolves to is what grants or
-  // withholds the free cycle.
-  const planId = await PayPalLib.resolvePlanId(product, frequency, takingTrial, { env });
+  // Resolve the PayPal plan ID at runtime (fetches this product's plans and matches by
+  // interval, amount, currency and trial-cycle presence). A trial is a property of the
+  // PLAN on PayPal, so which TWIN this resolves to is what grants or withholds the free
+  // cycle.
+  const planId = await PayPalLib.resolvePlanId(product, frequency, takingTrial, { currency, env });
 
   ctx.log(`PayPal subscription: planId=${planId}, uid=${uid}, trial=${takingTrial}, trialDays=${product.trial?.days || 'none'}`);
 
@@ -81,8 +84,8 @@ async function createSubscriptionIntent({ uid, orderId, product, productId, freq
     subscriptionParams.plan = {
       payment_preferences: {
         setup_fee: {
-          currency_code: 'USD',
-          value: firstCharge.toFixed(2),
+          currency_code: currency,
+          value: toDecimal(firstCharge, currency),
         },
         // The plan's own dunning settings, repeated so a partial override can
         // never leave a discounted subscriber with different retry behavior
@@ -92,7 +95,7 @@ async function createSubscriptionIntent({ uid, orderId, product, productId, freq
       },
     };
 
-    ctx.log(`PayPal subscription discount: code=${discount.code}, today=${firstCharge.toFixed(2)}, renewals=${listPrice}, billingStarts=${subscriptionParams.start_time}`);
+    ctx.log(`PayPal subscription discount: code=${discount.code}, today=${moneyText(firstCharge, currency)}, renewals=${moneyText(listPrice, currency)}, billingStarts=${subscriptionParams.start_time}`);
   } else if (takingTrial) {
     // Let the plan's trial cycle handle it
     // PayPal trials are configured on the plan, not at subscription creation
@@ -141,7 +144,7 @@ async function createOneTimeIntent({ uid, orderId, product, productId, discount,
     throw new Error(`Product ${product.id} is archived`);
   }
 
-  const listPrice = product.prices?.once;
+  const listPrice = product.unitAmount?.once;
 
   if (!listPrice) {
     throw new Error(`No one-time price configured for ${product.id}`);
@@ -150,7 +153,8 @@ async function createOneTimeIntent({ uid, orderId, product, productId, discount,
   // A v2 Order has no coupon object, so a validated code has to come off the price here,
   // or the buyer pays in full while the confirmation page quotes the discounted amount.
   // A code that covers the whole price is refused: a v2 Order has no zero amount.
-  const amount = chargeableAmount(listPrice, discount, { provider: 'paypal' });
+  const currency = brandCurrency(ctx.omega?.config);
+  const unitAmount = chargeableAmount(listPrice, discount, { provider: 'paypal', currency });
 
   const brandName = ctx.omega?.config?.brand?.name || product.name || productId;
 
@@ -158,8 +162,8 @@ async function createOneTimeIntent({ uid, orderId, product, productId, discount,
     intent: 'CAPTURE',
     purchase_units: [{
       amount: {
-        currency_code: 'USD',
-        value: amount.toFixed(2),
+        currency_code: currency,
+        value: toDecimal(unitAmount, currency),
       },
       description: product.name || productId,
       custom_id: PayPalLib.buildCustomId(uid, orderId, productId),

@@ -2,12 +2,14 @@ import { REMINDER_DELAYS, COLLECTION, STATUS } from '@omega.js/client/modules/ab
 import { stamp } from '@omega.js/client/modules/stamp.js';
 import { onUnlessOff } from '@omega.js/config/env-when';
 import account from '../../../helpers/account.js';
+import { mergeExisting } from '../../../libraries/existing-doc.js';
+import { brandCurrency } from '../../../libraries/payment/money.js';
 import products from '../../../libraries/payment/products.js';
 import { sendOrderEmail } from '../../firestore/payments-webhooks/transitions/send-email.js';
 import { updateUnmoved } from '../helpers/job-sweep.js';
 
 const { User } = account;
-const { productById, resolvePrice } = products;
+const { productById, resolveUnitAmount } = products;
 
 // How long after it was due a reminder whose send fails is tried again, by every run. After
 // that it is left out, and the shopper gets the next one.
@@ -120,23 +122,33 @@ export default async ({ ctx: jobCtx, omega, context }) => {
       const nextIndex = reminderIndex + 1;
       const isLast = nextIndex >= REMINDER_DELAYS.length;
       let moved;
+      let done;
 
       // The last reminder leaves the cart exhausted, a status no browser write restarts
       if (isLast) {
         moved = await closeCart(ref, STATUS.EXHAUSTED);
-        ctx.log(`Last reminder due for uid=${uid}, cart marked exhausted`);
+        done = `Last reminder due for uid=${uid}, cart marked exhausted`;
       } else {
         const updated = stamp();
         const nextReminderAt = updated.timestampUNIX + REMINDER_DELAYS[nextIndex];
 
-        moved = await ref.set({
+        moved = await mergeExisting(ref, {
           reminderIndex: nextIndex,
           nextReminderAt: nextReminderAt,
           metadata: { updated },
-        }, { merge: true });
+        });
 
-        ctx.log(`Advanced uid=${uid} to reminder index ${nextIndex}, next at ${nextReminderAt}`);
+        done = `Advanced uid=${uid} to reminder index ${nextIndex}, next at ${nextReminderAt}`;
       }
+
+      // It went with its owner's account since it was read
+      if (!moved) {
+        ctx.log(`The cart of uid=${uid} is gone, so no reminder goes out`);
+        skipped++;
+        continue;
+      }
+
+      ctx.log(done);
 
       // Send reminder email
       ctx.log(`Sending abandoned cart reminder #${reminderIndex + 1} to uid=${uid}, product=${data.productId}`);
@@ -158,8 +170,9 @@ export default async ({ ctx: jobCtx, omega, context }) => {
                 product,
                 payment: {
                   frequency: data.frequency,
-                  // resolvePrice() answers 0 for a term the product has no price for: none is shown
-                  price: resolvePrice(product.id, data.frequency, omega.config) || null,
+                  // resolveUnitAmount() answers 0 for a term the product has no price for: none is shown
+                  unitAmount: resolveUnitAmount(product.id, data.frequency, omega.config) || null,
+                  currency: brandCurrency(omega.config),
                 },
               },
               _computed: {
@@ -208,22 +221,22 @@ export default async ({ ctx: jobCtx, omega, context }) => {
  * @param {number} nextReminderAt - The second the reminder becomes due again
  */
 async function deferTo(ref, nextReminderAt) {
-  await ref.set({
+  await mergeExisting(ref, {
     nextReminderAt: nextReminderAt,
     metadata: { updated: stamp() },
-  }, { merge: true });
+  });
 }
 
 /**
  * Close a cart's reminders at `status`: COMPLETED or EXHAUSTED (@omega.js/client/modules/abandoned-cart.js)
  *
- * @returns {Promise<{ writeTime: object }>} The write
+ * @returns {Promise<{ writeTime: object }|null>} The write, null for a cart that is gone
  */
 function closeCart(ref, status) {
-  return ref.set({
+  return mergeExisting(ref, {
     status: status,
     metadata: { updated: stamp() },
-  }, { merge: true });
+  });
 }
 
 /**
@@ -239,8 +252,7 @@ async function closeDueCarts(docs, jobCtx) {
 
   for (const doc of docs) {
     try {
-      await closeCart(doc.ref, STATUS.COMPLETED);
-      closed++;
+      closed += await closeCart(doc.ref, STATUS.COMPLETED) ? 1 : 0;
     } catch (e) {
       const uid = doc.data().owner;
 

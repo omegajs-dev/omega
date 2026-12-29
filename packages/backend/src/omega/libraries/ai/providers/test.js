@@ -4,15 +4,19 @@
  *
  * Directives in the LAST user message script it, as a SEQUENCE consumed across the
  * turns of a tool loop: `[[tool:name {json}]]`, `[[tools:[...]]]`, `[[reply:...]]`,
- * `[[delay:ms]]`, `[[error:msg]]`. With none left it echoes the message back.
+ * `[[delay:ms]]`, `[[pace:ms]]`, `[[error:msg]]`. With none left it echoes the message back.
  * The table and the rules: docs/backend/ai-library.md.
  */
 const JSON5 = require('json5');
 const { isTesting } = require('@omega.js/config/environment');
 const { isPlainObject } = require('@omega.js/config/merge');
 const { parseJsonReply } = require('@omega.js/devkit/parse-json-reply');
+const { createParts } = require('../parts.js');
 const { emptyTokens, buildTokens, addTokens } = require('../tokens.js');
 const { parseToolArguments, unreadableArguments } = require('../tool-arguments.js');
+
+// The longest a scripted reply waits, and the longest its words take together, in milliseconds
+const LONGEST_WAIT = 30000;
 
 // The test provider bills nothing — counts are simulated, prices stay zero
 const MODEL_CONFIG = { input: 0, output: 0 };
@@ -20,7 +24,7 @@ const MODEL_CONFIG = { input: 0, output: 0 };
 // The closing `]]` must not be followed by another `]` so directive values may
 // END with a JSON `]` (e.g. [[tools:[...]]]); `]]` strictly INSIDE a value is
 // still unsupported
-const DIRECTIVE_REGEX = /\[\[(tool|tools|reply|delay|error)(?::([\s\S]*?))?\]\](?!\])/g;
+const DIRECTIVE_REGEX = /\[\[(tool|tools|reply|delay|pace|error)(?::([\s\S]*?))?\]\](?!\])/g;
 
 // A tool's name where a call of a [[tools:[...]]] list opens with it
 const TOOL_NAME_REGEX = /(?:^|[[,])\s*\{\s*["']?name["']?\s*:\s*["']([\w-]+)["']/g;
@@ -48,8 +52,8 @@ TestProvider.prototype.request = async function (options) {
 
   const messages = Array.isArray(options.messages) ? options.messages : [];
   const lastUserMessage = [...messages].reverse().find((m) => m.role === 'user' && typeof m.content === 'string');
-  // Path-based messages ({ path, settings }) are rendered inside the real
-  // providers, so directives arrive via the settings values — read them too.
+  // ai.request() has read a message's file and filled it, so the content holds the
+  // directives. A provider built directly gets the `path` unread: there the settings do.
   const scriptSource = lastUserMessage?.content
     || stringifyLoose(options.message?.content)
     || stringifyLoose(options.message?.settings)
@@ -70,7 +74,7 @@ TestProvider.prototype.request = async function (options) {
   const inputCount = Math.ceil(inputChars / 4);
 
   if (step.delay) {
-    await new Promise((resolve) => setTimeout(resolve, Math.min(step.delay, 30000)));
+    await wait(Math.min(step.delay, LONGEST_WAIT));
   }
 
   if (step.type === 'error') {
@@ -115,8 +119,17 @@ TestProvider.prototype.request = async function (options) {
 
   addTokens(self.tokens, tokens);
 
+  const parts = options.onPart ? createParts(options) : null;
+
+  if (parts) {
+    await handOver(text, parts, step.pace);
+  }
+
+  const content = options.response === 'json' ? parseJsonReply(text, 'test') : text;
+  parts?.end(content);
+
   return {
-    content: options.response === 'json' ? parseJsonReply(text, 'test') : text,
+    content,
     output: [{ type: 'text', text }],
     tokens: tokens,
     raw: { provider: 'test', step: stepIndex },
@@ -124,6 +137,24 @@ TestProvider.prototype.request = async function (options) {
     stopReason: 'end',
   };
 };
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Hand a scripted reply over word by word: all at once, or `pace` milliseconds apart.
+ */
+async function handOver(text, parts, pace = 0) {
+  const words = [...text.matchAll(/\S+/g)];
+  const between = Math.min(pace, LONGEST_WAIT / Math.max(1, words.length - 1));
+
+  for (const [index, word] of words.entries()) {
+    if (index > 0 && between > 0) {
+      await wait(between);
+    }
+
+    parts.text(text.slice(0, word.index + word[0].length));
+  }
+}
 
 /**
  * Parse the directive script out of a message. Returns the ordered steps and
@@ -135,7 +166,8 @@ function parseScript(rawSource) {
   const source = String(rawSource || '').replace(/\\([\\`*_{}[\]()#+\-.!~|>])/g, '$1');
 
   const steps = [];
-  let pendingDelay = 0;
+  // What [[delay]] and [[pace]] say of the directive after them
+  let pending = { delay: 0 };
   let match;
 
   DIRECTIVE_REGEX.lastIndex = 0;
@@ -143,21 +175,18 @@ function parseScript(rawSource) {
   while ((match = DIRECTIVE_REGEX.exec(source)) !== null) {
     const [, type, value] = match;
 
-    if (type === 'delay') {
-      pendingDelay = parseInt(value, 10) || 0;
+    if (type === 'delay' || type === 'pace') {
+      pending[type] = parseInt(value, 10) || 0;
       continue;
     }
 
-    const step = buildStep(type, value);
-    step.delay = pendingDelay;
-    pendingDelay = 0;
-
-    steps.push(step);
+    steps.push({ ...buildStep(type, value), ...pending });
+    pending = { delay: 0 };
   }
 
-  // Trailing delay with no following directive → delay the default echo
-  if (pendingDelay) {
-    steps.push({ type: 'echo', delay: pendingDelay });
+  // With no directive after them they are about the default echo
+  if (pending.delay || pending.pace) {
+    steps.push({ type: 'echo', ...pending });
   }
 
   const cleanText = source.replace(DIRECTIVE_REGEX, '').trim();

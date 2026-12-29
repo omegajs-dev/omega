@@ -1,6 +1,7 @@
 import { v4 as uuid4 } from 'uuid';
 import UIDGenerator from 'uid-generator';
 import powertools from 'node-powertools';
+import { mergeExisting } from '../../../libraries/existing-doc.js';
 const uidgen = new UIDGenerator(256);
 
 /**
@@ -39,15 +40,18 @@ export default async ({ ctx, omega, user, data }) => {
   });
 
   // Update user document
-  const write = await ref
-    .set({
-      api: newKeys,
-      metadata: ctx.metadata({ tag: 'user/api-keys' }),
-    }, { merge: true })
-    .catch((e) => e);
+  const write = await mergeExisting(ref, {
+    api: newKeys,
+    metadata: ctx.metadata({ tag: 'user/api-keys' }),
+  }).catch((e) => e);
 
   if (write instanceof Error) {
     return ctx.respond(`Failed to generate keys: ${write}`, { code: 500 });
+  }
+
+  // Deleted since it was read: keys that are stored nowhere open nothing
+  if (!write) {
+    return ctx.respond('User not found', { code: 404 });
   }
 
   return ctx.respond(newKeys);

@@ -6,7 +6,8 @@
  * the instance's cwd at a scratch folder holding the consumer's `mcp.js`, and
  * sends one `tools/list` request. A refused file answers a JSON-RPC 500 naming
  * it; an ES module file answers its tools. A program that cannot be looked up is told to
- * try again, by the endpoint and by the exchange of its sign-in.
+ * try again, and one of an account that is turned off is refused, each by the endpoint and by
+ * the exchange of its sign-in.
  */
 const path = require('node:path');
 const { dispatch } = require('../../dist/omega/router.js');
@@ -94,28 +95,32 @@ describe('MCP HTTP endpoint: the consumer mcp.js', () => {
   });
 });
 
+const KEY = 'key-of-ada';
+const ADA = person('ada');
+const RECORD = 'users/ada';
+
+/**
+ * An instance over a project of the case's own that holds Ada, and every error it reported.
+ * @param {object} [stored] - The parts of her record the case is about
+ */
+async function withAda(stored) {
+  const { admin, projectId, changed } = await ownFirestore({
+    docs: { [RECORD]: { auth: { uid: ADA.uid, email: ADA.email }, api: { clientId: 'client-of-ada', privateKey: KEY }, ...stored } },
+    authUsers: [ADA],
+  });
+  const omega = ownOmega({ admin });
+  const reports = [];
+  // The error reports go to a cloud, so they are kept here
+  omega.sentry = { captureException: ({ message, cause }) => reports.push([message, cause?.message]) };
+
+  return { admin, projectId, changed, omega, reports };
+}
+
+/** The exchange of a program's sign-in: `code` for a key. */
+const signIn = (omega, code) => serveOnce((req, res) => dispatch(omega, req, res), { path: '/omega/mcp/token', method: 'POST', body: { code } });
+
 describe('MCP over HTTP: a program that cannot be looked up', () => {
   const TRY_AGAIN = 'Something went wrong on our side. Try again in a moment.';
-  const KEY = 'key-of-ada';
-  const ADA = person('ada');
-  const RECORD = 'users/ada';
-
-  /** An instance over a project of the case's own that holds Ada, and every error it reported. */
-  async function withAda() {
-    const { admin, projectId } = await ownFirestore({
-      docs: { [RECORD]: { auth: { uid: ADA.uid, email: ADA.email }, api: { clientId: 'client-of-ada', privateKey: KEY } } },
-      authUsers: [ADA],
-    });
-    const omega = ownOmega({ admin });
-    const reports = [];
-    // The error reports go to a cloud, so they are kept here
-    omega.sentry = { captureException: ({ message, cause }) => reports.push([message, cause?.message]) };
-
-    return { admin, projectId, omega, reports };
-  }
-
-  /** The exchange of a program's sign-in: `code` for a key. */
-  const signIn = (omega, code) => serveOnce((req, res) => dispatch(omega, req, res), { path: '/omega/mcp/token', method: 'POST', body: { code } });
 
   test('its-key-that-cannot-be-searched-for-answers-a-json-rpc-503-and-one-report', async () => {
     const { admin, omega, reports } = await withAda();
@@ -159,4 +164,33 @@ describe('MCP over HTTP: a program that cannot be looked up', () => {
     assert.deepStrictEqual([status, JSON.parse(text).error], [401, 'invalid_grant'], text);
     assert.deepStrictEqual(reports, []);
   });
+});
+
+describe('MCP over HTTP: a program of an account that is turned off', () => {
+  const TURNED_OFF = 'This account has been disabled. Please contact support.';
+  // Her sign-in at Auth stays on: the emulator asks Auth about each token, which production does not
+  const OFF = { auth: { uid: ADA.uid, email: ADA.email, disabled: true } };
+
+  test('its-key-gets-no-tools-but-a-json-rpc-401-that-says-so-and-no-report', async () => {
+    const { omega, reports } = await withAda(OFF);
+
+    const { status, text } = await listTools(omega, KEY);
+
+    assert.strictEqual(status, 401, text);
+    const { jsonrpc, error } = message(text);
+    assert.deepStrictEqual([jsonrpc, error?.message], ['2.0', TURNED_OFF]);
+    assert.deepStrictEqual(reports, []);
+  });
+
+  for (const [which, stored] of [['the-key-it-has', OFF], ['a-new-key', { ...OFF, api: { clientId: 'client-of-ada' } }]]) {
+    test(`its-sign-in-is-an-invalid-grant-that-says-so-and-never-gets-${which}`, async () => {
+      const { projectId, omega, changed } = await withAda(stored);
+
+      const { status, text } = await signIn(omega, idTokenOf(ADA, projectId));
+
+      assert.strictEqual(status, 401, text);
+      assert.deepStrictEqual(JSON.parse(text), { error: 'invalid_grant', error_description: TURNED_OFF });
+      assert.deepStrictEqual(await changed(), []);
+    });
+  }
 });

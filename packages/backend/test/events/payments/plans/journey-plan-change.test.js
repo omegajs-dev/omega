@@ -19,7 +19,7 @@ describe('Payment journey: paid product A → plan-changed → paid product B', 
 
     // Resolve two distinct paid subscription products from config. If the brand
     // has fewer than two, skip the journey: this is a config-gap, not a code failure.
-    const paidProducts = config.payment.products.filter(p => p.id !== 'basic' && p.type === 'subscription' && p.prices);
+    const paidProducts = config.payment.products.filter(p => p.id !== 'basic' && p.type === 'subscription' && p.unitAmount);
     if (paidProducts.length < 2) {
       return t.skip('Fewer than two paid subscription products configured in this brand');
     }

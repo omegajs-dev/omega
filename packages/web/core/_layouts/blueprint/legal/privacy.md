@@ -42,7 +42,9 @@ We collect some or all of this information in the following cases:
 * You fill out fields on your profile.
 
 We may collect non-personally identifiable information about you in the course of your interaction with our site. This information may include technical information about the browser or type of device you're using. This information will be used purely for the purposes of analytics and tracking the number of visitors to our site.
-
+{% assign monitor = resolved.config.monitoring.providers.sentry %}{% iftruthy monitor.dsn %}{% if monitor.replaysSessionSampleRate != 0 or monitor.replaysOnErrorSampleRate != 0 %}
+On a small share of visits, {{ brand }} records how the page is used, with all text and pictures hidden, to find and mend faults.
+{% endif %}{% endiftruthy %}
 By voluntarily providing us with Personal Data, you are consenting to our use of it in accordance with this Privacy Policy.
 
 ## How We Use Your Information:
@@ -82,7 +84,8 @@ Under applicable data protection regulations including the General Data Protecti
 
 To request deletion, visit your account page here: [{{ resolved.config.url }}/account]({{ resolved.config.url }}/dashboard/account#delete). Please read the following important information before proceeding:
 
-* **Permanent and irreversible:** Once your account is deleted, all personal data associated with your account will be permanently removed from our systems. This includes your profile information, subscription and billing history, activity logs, API keys, OAuth2 connections, referral data, and all other stored information. There is no mechanism to recover any data after deletion.
+* **Permanent and irreversible:** Once your account is deleted, what we stored for you is deleted too, which takes up to two hours. This includes your profile information, your content, activity logs, API keys, OAuth2 connections, referral data, and any open data request. There is no mechanism to recover any data after deletion.
+* **What stays:** Records of your payments stay for our books, with the amount, the date and the payment service's number. Your account, address and name are taken out of them. What somebody else still needs stays too, without you in it.
 * **Active subscriptions:** You must cancel any active paid subscriptions before deleting your account. Accounts with active or suspended paid subscriptions cannot be deleted until the subscription is cancelled or expires.
 * **Pending data requests:** If you have a pending data request (Subject Access Request), it will be permanently cancelled upon account deletion. We will not be able to fulfill data requests after your account has been deleted. If you wish to obtain a copy of your data, you must complete the data request and download process **before** initiating account deletion.
 * **Immediate effect:** Account deletion takes effect immediately. You will be signed out of all active sessions and will no longer be able to access any services associated with your account.
@@ -95,7 +98,7 @@ To submit a data request, visit your account page here: [{{ resolved.config.url 
 
 * **Processing time:** Data requests may take up to **14 business days** to process. The compilation and verification of your data is performed manually by our data processing team to ensure accuracy, completeness, and security.
 * **Download only, no email delivery:** For security purposes, your data will **not** be sent via email or any other communication channel. You must return to your account page to download your data once it is ready. We do not consider email to be a sufficiently secure medium for the transmission of personally identifiable information.
-* **Data unavailable after account deletion:** If you delete your account before downloading your data, all personal information will be permanently and irreversibly removed from our systems. We will not be able to fulfill any pending data requests after account deletion. If you wish to both request your data and delete your account, you must download your data **before** initiating account deletion.
+* **Data unavailable after account deletion:** If you delete your account before downloading your data, what we stored for you is permanently and irreversibly deleted with it. We will not be able to fulfill any pending data requests after account deletion. If you wish to both request your data and delete your account, you must download your data **before** initiating account deletion.
 * **Download expiration:** Completed data requests will be available for download for 30 days after processing is complete. After this period, the request will expire and you will need to submit a new request.
 * **Request limits:** You are limited to one active data request at a time. After a completed request, there is a 30-day cooldown period before a new request can be submitted.
 * **Data format:** Your data will be provided as a downloadable JSON file containing your account information, authentication records, subscription history, activity data, and other personally identifiable information associated with your account.

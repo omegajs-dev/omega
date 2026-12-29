@@ -350,7 +350,7 @@ function resultOf(answer, changes) {
  * @param {Function} [options.enabled] - The service's on/off switch, a config rule (its `SERVICE_SWITCHES` entry,
  *   carrying `.path`), read against context.brandConfig before setup: off skips. Omit it for no switch.
  * @param {Function} [options.setup] - (context) => { skip?, reason?, ...merged into context }, run before operations.
- *   Its changes land on the same list, as `setup`. After a refused one no operation runs.
+ *   Its changes land on the same list, as `setup`. After a refused one, or its own `{ status: 'error', error }`, no operation runs.
  * @param {boolean} [options.logOperations=true] - Whether to log each operation
  * @param {boolean} [options.stopOnError=true] - Whether to stop on the first error (a refused change is none, nor a read refused for a missing permission)
  * @returns {Function} - (context) => { status, error, state, output, warned?, failed?, goOn?, changes? }:
@@ -419,6 +419,7 @@ function createServiceRunner(options = {}) {
       let answer = { status: 'continue' };
       try {
         setupResult = await setup({ ...context, changes: setupChanges });
+        if (setupResult?.status === 'error') answer = setupResult;
       } catch (error) {
         // What it made before it threw stays on the record; with nothing made the run judges the error
         if (setupChanges.length === 0 || error?.stopped || error?.code === CONSENT_REQUIRED) throw error;

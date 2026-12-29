@@ -574,7 +574,8 @@ badge (computed from real prices), and the feature-comparison matrix (tiers
 inherit earlier plans' features) — and it surfaces as `resolved.pricing` in
 every theme's pricing layout.
 
-- A plan with no prices is the free plan.
+- A price is a whole number in the smallest unit of `payment.currency`, `unitAmount: { monthly: 999 }` for $9.99
+  ([config.md § Amounts of money](../../docs/shared/config.md#amounts-of-money)). A plan with none is the free plan.
 - An empty catalog (bare, or every product `hidden`) renders an explicit
   `#pricing-empty` state and an `omega build` warning, never fictional plans.
 - A product's `features` is a map of `<catalog id>: value`
@@ -589,7 +590,11 @@ Consumer page frontmatter still overrides presentation per-page (hero copy,
 fictional defaults (the dispersal-era `### ALL PAGES ###` marker convention
 is dead — pinned by a contract test).
 
-`pricing.price_per_unit` divides the amount each toggle side shows by the plan's value for its feature, so the annual side divides the FLOORED monthly equivalent: $99 a year over 10 units reads $0.80, not $0.83.
+- **A yearly plan shows what it really costs per month**, rounded up to the cent: $90 a year reads $7.50, $120 reads $10, and $79 reads $6.59, never less than is paid. The card says the full amount under it, "Billed $90 annually".
+- The price card, the home page's cards, the hidden search data and the checkout take that amount from one function, `pricePerMonth()`. Every price is written in `payment.currency`.
+- Somebody whose plan is billed in another currency than the brand sells in gets no "Switch to This Plan" on the pricing page ([why](../../docs/backend/payment-system.md#a-plan-in-another-currency-than-the-brands)).
+- `pricing.price_per_unit` divides the amount each toggle side shows by the plan's value for its feature: $99 a year over 10 units reads $0.83.
+- How a text of your own takes a price, a limit or the trial from the plans: [frontmatter.md § Your plans in your own text](../../docs/web/frontmatter.md#your-plans-in-your-own-text).
 
 Trial and refund claims are GATED — the framework states neither on its own
 ([#273](https://github.com/omegajs-dev/omega/issues/273)). A trial is

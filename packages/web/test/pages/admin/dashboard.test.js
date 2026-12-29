@@ -28,11 +28,11 @@ describe('admin-dashboard', { skip: RULES_SKIP || needs('firebase', 'java') }, (
   let projects = 0;
 
   /**
-   * The dashboard for an admin of the case's own, over a brand selling `products`, its
-   * subscribers seeded as `<product>:<cadence>` to how many are active on it.
+   * The dashboard for an admin of the case's own, over a brand selling `products` in `currency`,
+   * its subscribers seeded as `<product>:<cadence>` to how many are active on it.
    * @returns {Promise<{mrr: string, count: string}>} the stat card once it is filled
    */
-  async function dashboard(t, products, subscribers) {
+  async function dashboard(t, products, subscribers, currency = 'USD') {
     projects += 1;
     // The stat counts the whole users collection, so each case holds a project of its own
     const firebase = await startFirebase({ projectId: `demo-omega-web-admin-dashboard-${projects}`, prefix: 'omega-web-admin-dashboard-', rules: frameworkRules() });
@@ -65,7 +65,7 @@ describe('admin-dashboard', { skip: RULES_SKIP || needs('firebase', 'java') }, (
       await page.default();
     }, {
       ...PAGE_CONFIG,
-      ...clientConfig({ payment: { providers: { stripe: { publishableKey: 'pk_test_123' } }, products } }),
+      ...clientConfig({ payment: { currency, providers: { stripe: { publishableKey: 'pk_test_123' } }, products } }),
       ...firebase.config,
     }, { email: admin.email, password: admin.password });
 
@@ -80,8 +80,8 @@ describe('admin-dashboard', { skip: RULES_SKIP || needs('firebase', 'java') }, (
     // Premium sells monthly only now; one subscriber still bills annually on it,
     // a cadence Pro prices.
     const products = [
-      { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10 } },
-      { id: 'pro', name: 'Pro', type: 'subscription', prices: { annually: 120 } },
+      { id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { monthly: 1000 } },
+      { id: 'pro', name: 'Pro', type: 'subscription', unitAmount: { annually: 12000 } },
     ];
 
     const card = await dashboard(t, products, { 'premium:monthly': 2, 'premium:annually': 1, 'pro:annually': 1 });
@@ -93,14 +93,24 @@ describe('admin-dashboard', { skip: RULES_SKIP || needs('firebase', 'java') }, (
   test('a subscriber on a cadence no product prices is counted, with no revenue', async (t) => {
     // Neither product sells weekly; one subscriber still bills weekly on Premium.
     const products = [
-      { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10 } },
-      { id: 'pro', name: 'Pro', type: 'subscription', prices: { annually: 120 } },
+      { id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { monthly: 1000 } },
+      { id: 'pro', name: 'Pro', type: 'subscription', unitAmount: { annually: 12000 } },
     ];
 
     const card = await dashboard(t, products, { 'premium:monthly': 1, 'premium:weekly': 1 });
 
     assert.strictEqual(card.count, '2 subscribers', 'the weekly subscriber is counted');
     assert.strictEqual(card.mrr, '$10', 'and adds nothing: only the $10 monthly subscriber pays');
+  });
+
+  test('a brand in euros reads its monthly revenue in euros, with no cents', async (t) => {
+    const products = [
+      { id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { monthly: 1000, annually: 10000 } },
+    ];
+
+    const card = await dashboard(t, products, { 'premium:monthly': 1, 'premium:annually': 1 }, 'EUR');
+
+    assert.strictEqual(card.mrr, '€18', '10 a month plus 100 a year over 12 months, 18.33');
   });
 });
 

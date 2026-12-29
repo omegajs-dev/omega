@@ -6,7 +6,7 @@ const path = require('path');
 const fs = require('fs');
 const jetpack = require('fs-jetpack');
 const assert = require('node:assert/strict');
-const { describe, before, after, inApp, applyEnv, ownEnv } = require('@omega.js/desktop/test');
+const { describe, before, after, inApp, applyEnv, ownEnv, mkTmp } = require('@omega.js/desktop/test');
 const { RUN_FACTS_ENV, writeRunFacts } = require('../../../dist/vendor/devkit/test/run-facts.js');
 const { bootFacts } = require('../../../dist/test/runners/boot-app.js');
 const { copyDefaults } = require('../../../dist/commands/lib/ensure-target.js');
@@ -29,7 +29,8 @@ function aboutWorld(parent) {
     fs.mkdirSync(path.join(FRAMEWORK_ROOT, '.temp'), { recursive: true });
     world.root = fs.mkdtempSync(path.join(FRAMEWORK_ROOT, '.temp', 'about-view-'));
     const projectRoot = path.join(world.root, 'app');
-    const home = path.join(world.root, 'home');
+    // The brand list lies in the temp folder: one outside of it holds no folder of a package
+    const home = mkTmp('omega-about-view-home-');
 
     jetpack.copy(FIXTURE, projectRoot, { matching: ['package.json', 'src/**'] });
     jetpack.write(path.join(projectRoot, 'config', 'omega.json5'), JSON.stringify({

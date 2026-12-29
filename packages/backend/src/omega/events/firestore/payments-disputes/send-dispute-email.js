@@ -4,6 +4,7 @@
  */
 const { redactTextForLog } = require('../../../helpers/log-redaction.js');
 const { escapeHtml, safeUrl } = require('../../../libraries/email/constants.js');
+const { moneyOf } = require('../../../libraries/payment/money.js');
 const registry = require('../../../libraries/payment/providers/index.js');
 
 /**
@@ -31,7 +32,8 @@ function sendDisputeEmail({ alert, match, result, reason, alertId, ctx }) {
   const matched = match ? 'Matched' : 'Unmatched';
   const outcome = reason ? 'Failed' : matched;
   const errors = [...(result?.errors || []), ...(reason ? [reason] : [])];
-  const subject = `Dispute Alert: ${outcome}, $${alert.amount} on ****${alert.card.last4} [${alertId}]`;
+  const headline = `Dispute Alert: ${outcome}, ${moneyOf(alert)} on ****${alert.card.last4}`;
+  const subject = `${headline} [${alertId}]`;
 
   // The alert body is hand-built markup (trustedContent below), so every value that
   // came off the dispute webhook or the provider match gets escaped on the way in.
@@ -57,7 +59,7 @@ function sendDisputeEmail({ alert, match, result, reason, alertId, ctx }) {
   messageLines.push(`<li><strong>Alert ID:</strong> ${escapeHtml(alertId)}</li>`);
   messageLines.push(`<li><strong>Type:</strong> ${escapeHtml(alert.alertType || 'N/A')}</li>`);
   messageLines.push(`<li><strong>Card:</strong> ****${escapeHtml(alert.card.last4)} (${escapeHtml(alert.card.brand || 'unknown')})</li>`);
-  messageLines.push(`<li><strong>Amount:</strong> $${escapeHtml(alert.amount)}</li>`);
+  messageLines.push(`<li><strong>Amount:</strong> ${escapeHtml(moneyOf(alert))}</li>`);
   messageLines.push(`<li><strong>Transaction Date:</strong> ${escapeHtml(alert.transactionDate)}</li>`);
   messageLines.push(`<li><strong>Provider:</strong> ${escapeHtml(alert.provider)}</li>`);
   messageLines.push(`<li><strong>Reason:</strong> ${escapeHtml(alert.reasonCode || 'N/A')}</li>`);
@@ -82,7 +84,7 @@ function sendDisputeEmail({ alert, match, result, reason, alertId, ctx }) {
     if (result) {
       messageLines.push('<strong>Actions Taken:</strong>');
       messageLines.push('<ul>');
-      messageLines.push(`<li><strong>Refund:</strong> ${escapeHtml(result.refundStatus)}${result.refundId ? ` (${escapeHtml(result.refundId)})` : ''}${result.amountRefunded ? `, $${(result.amountRefunded / 100).toFixed(2)} ${escapeHtml(result.currency || '')}` : ''}</li>`);
+      messageLines.push(`<li><strong>Refund:</strong> ${escapeHtml(result.refundStatus)}${result.refundId ? ` (${escapeHtml(result.refundId)})` : ''}${result.amountRefunded ? `, ${escapeHtml(moneyOf({ unitAmount: result.amountRefunded, currency: result.currency }))}` : ''}</li>`);
       messageLines.push(`<li><strong>Cancel Subscription:</strong> ${escapeHtml(result.cancelStatus)}</li>`);
       messageLines.push('</ul>');
     }
@@ -111,11 +113,13 @@ function sendDisputeEmail({ alert, match, result, reason, alertId, ctx }) {
     template: 'card',
     categories: ['order/dispute-alert'],
     copy: true,
+    // The brand has it in its mailbox, and a copy in the database would name the person for good
+    record: false,
     // Body is first-party markup built above; its third-party values are escaped.
     trustedContent: true,
     data: {
       email: {
-        preview: `Dispute Alert: ${outcome}, $${alert.amount} on ****${alert.card.last4}`,
+        preview: headline,
       },
       content: {
         title: `Dispute Alert: ${outcome}`,

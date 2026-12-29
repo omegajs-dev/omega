@@ -20,9 +20,10 @@ const { assertUnresolvedProduct } = require('../../lib/_unresolved-product.js');
 
 const MOCK_CONFIG = {
   payment: {
+    currency: 'USD',
     products: [
       { id: 'basic', name: 'Basic', type: 'subscription', limits: { requests: 100 } },
-      { id: 'launch-kit', name: 'Starter Library', type: 'one-time', prices: { once: 49.99 } },
+      { id: 'launch-kit', name: 'Starter Library', type: 'one-time', unitAmount: { once: 4999 } },
     ],
   },
 };
@@ -96,9 +97,10 @@ describe('Coinbase Commerce toUnifiedOneTime() transformation', () => {
   test('prices-from-config-not-from-the-charge', async () => {
     // The catalog is the price of record, the way every sibling reads it:
     // a charge's local amount can carry a discount off it
-    const result = toUnifiedOneTime(CHARGE_CONFIRMED);
+    const result = toUnifiedOneTime({ ...CHARGE_CONFIRMED, pricing: { local: { amount: '44.99', currency: 'USD' } } });
 
-    assert.strictEqual(result.payment.price, 49.99);
+    assert.strictEqual(result.payment.unitAmount, 4999);
+    assert.strictEqual(result.payment.currency, 'USD');
   });
 
   test('a-charge-naming-a-product-the-config-lacks-is-refused', async () => {

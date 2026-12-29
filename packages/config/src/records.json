@@ -1,0 +1,104 @@
+{
+  "fields": {
+    "owner": {
+      "holds": "The id of the person the document belongs to, or null when it belongs to nobody.",
+      "person": "one",
+      "insteadOf": ["uid", "userId", "userID", "userUid", "userUID", "user_id", "ownerId", "ownerID", "ownerUid", "ownerUID", "owner_id"],
+      "insteadOfId": ["user", "account", "accountId", "account_id", "author", "authorId", "creator", "createdBy"]
+    },
+    "seller": {
+      "holds": "The id of the person on the other side of a sale, whose buyer is the owner.",
+      "person": "one"
+    },
+    "members": {
+      "holds": "The ids of the other people who share the document, as a list.",
+      "person": "list"
+    },
+    "id": {
+      "holds": "The id the document stands under in its collection.",
+      "insteadOfId": ["_id", "docId", "doc_id"]
+    },
+    "usage": {
+      "holds": "The counters of the counted features, which omega alone writes.",
+      "insteadOf": ["usages"]
+    },
+    "unitAmount": {
+      "holds": "A sum of money, as a whole number in the smallest unit of its currency."
+    },
+    "metadata.created": {
+      "holds": "The moment the document was made, as { timestamp, timestampUNIX }.",
+      "insteadOf": ["created", "createdAt", "created_at", "createdOn", "dateCreated"]
+    },
+    "metadata.updated": {
+      "holds": "The moment the document was last changed, as { timestamp, timestampUNIX }.",
+      "insteadOf": ["updated", "updatedAt", "updated_at", "updatedOn", "lastUpdated"]
+    }
+  },
+  "collections": {
+    "marketing-campaigns": {
+      "owner": false,
+      "ids": ["settings._testUid", "settings.filters.owner", "settings.data"],
+      "scan": true,
+      "nobody": "(deleted)",
+      "reason": "The brand's own mails to all its readers. A test goes to the admin who saved it, a push can go to one person and with no id goes to everybody, and its texts are the admin's own words."
+    },
+    "content-sources": {
+      "owner": false,
+      "reason": "The articles of other sites that the newsletter and the blog have used."
+    },
+    "verts": {
+      "owner": false,
+      "reason": "The brand's own ads."
+    },
+    "brands": {
+      "owner": false,
+      "reason": "The list of a company's brands."
+    },
+    "meta": {
+      "owner": false,
+      "ids": ["syncUsers.lastPageToken"],
+      "nobody": "(deleted)",
+      "reason": "The numbers of the whole project. The place where the sync of the accounts stopped is a person's id in the emulator, and Firebase refuses to go on from none."
+    },
+    "emails-queue": {
+      "ids": ["settings.to", "settings.cc", "settings.bcc", "settings.data"],
+      "scan": true,
+      "reason": "A waiting mail keeps what it was asked for with, and its readers are ids there."
+    },
+    "background-jobs": {
+      "files": true,
+      "reason": "What is too big for a job's document stands in the project's storage, under the job's own id."
+    },
+    "usage": {
+      "download": false,
+      "reason": "It is emptied each night, and can hold the one-time secret of a connection being made."
+    },
+    "payments-intents": {
+      "keep": true,
+      "remove": ["request", "attribution", "trackingConsent", "supplemental"],
+      "ids": ["raw", "supplemental"],
+      "reason": "It stays for the brand's books. The payment service sends our own id back in its answer, and the page sends along what it likes."
+    },
+    "payments-orders": {
+      "keep": true,
+      "remove": ["request", "attribution", "trackingConsent", "supplemental", "requests.cancellation.reason", "requests.cancellation.feedback", "requests.refund.reason", "requests.refund.feedback"],
+      "ids": ["supplemental"],
+      "reason": "It stays for the brand's books. It keeps what the page sent along with the checkout."
+    },
+    "payments-webhooks": {
+      "keep": true,
+      "ids": ["raw", "refusal.payloadUid", "refusal.providerUid"],
+      "reason": "It stays for the brand's books. The payment service sends our own id back, and a refused event keeps the two ids that did not match."
+    },
+    "payments-disputes": {
+      "keep": true,
+      "remove": ["match.email", "alert.customerEmail", "alert.card"],
+      "ids": ["raw"],
+      "reason": "It stays for the brand's books. The alert service sends back what the payment held, our own id too."
+    },
+    "users": {
+      "ids": ["affiliate.referrals"],
+      "reason": "Each entry holds the id and the date of a person who came by this one's link. forgetReferral() takes the id out when that person's account goes."
+    }
+  }
+}

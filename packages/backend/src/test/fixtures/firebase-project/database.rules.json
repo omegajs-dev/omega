@@ -1,6 +1,6 @@
 {
   "rules": {
-    // ========== OMEGA Rules (v4.0.0) ==========
+    // ========== OMEGA Rules (v5.0.0) ==========
     ".read": false,
     ".write": false
     // ========== End OMEGA Rules ==========

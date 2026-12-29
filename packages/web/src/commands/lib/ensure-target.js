@@ -15,6 +15,7 @@ const jetpack = require('fs-jetpack');
 const { scaffoldDefaults } = require('../../scaffold.js');
 const { ensureStandaloneNodePins } = require('@omega.js/devkit/node-pins');
 const { assertScaffoldable } = require('@omega.js/devkit/scaffold-guard');
+const { nudgeFunctionAddresses } = require('@omega.js/devkit/function-addresses');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const { projectScripts } = require('@omega.js/devkit/verb-scripts');
 const { PACKAGE_JSON } = require('../../utils/package-root.js');
@@ -98,6 +99,9 @@ function ensureTarget(options) {
 
   // ---- Pin the toolchain Node at a project root of its own
   ensureStandaloneNodePins(projectDir, { type: 'web', changed: result.changed, env });
+
+  // ---- Name each call to a function's raw address, which goes around Cloudflare
+  nudgeFunctionAddresses({ root: projectDir, warn });
 
   for (const [label, files] of [['Created', result.written], ['Merged', result.merged], ['Synced', result.changed]]) {
     if (files.length > 0) log(`${label} ${files.join(', ')}`);

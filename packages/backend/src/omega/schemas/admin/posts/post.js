@@ -13,7 +13,7 @@ export default() => ({
   categories: { type: 'array', of: { type: 'string' }, default: [], description: 'Post categories' },
   layout: { type: 'string', default: 'blueprint/blog/post', description: 'Layout the post renders with' },
   date: { type: 'string', description: 'Publish date; the post file is dated the day before it, yesterday when omitted' },
-  id: { type: 'number', description: 'Post id, naming its image folder (post-<id>); the current unix second when omitted' },
+  id: { type: 'number', description: 'Post id, naming its image folder (post-<id>); the current unix second when omitted. Send the same id when you send the same post again: a post that is there already is then answered as made, and never made twice. The answer says existed then, and holds the words that are stored, which may be others than were sent' },
   postPath: { type: 'string', default: 'guest', description: 'Folder under the year\'s _posts the post is written to' },
   // Which web target the post belongs to: optional for a brand with one
   // web target, required when it runs several

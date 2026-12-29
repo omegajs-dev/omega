@@ -135,7 +135,7 @@ export default async ({ ctx: jobCtx, omega, context }) => {
 
       // No resource, or one with no status, is the provider saying it is gone
       const gone = !live || !live.status;
-      const liveStatus = gone ? null : library.toUnifiedSubscription(live, { config: omega.config }).status;
+      const liveStatus = gone ? null : library.toUnifiedSubscription(live, { config: omega.config, ctx }).status;
 
       let outcome;
 
@@ -233,7 +233,7 @@ export default async ({ ctx: jobCtx, omega, context }) => {
  */
 async function trackOutcome({ outcome, uid, userData, order, sub, omega, ctx }) {
   try {
-    const conversion = resolveTrialOutcomeConversion(sub, outcome, omega.config.payment?.currency || 'USD');
+    const conversion = resolveTrialOutcomeConversion(sub, outcome);
 
     if (!conversion) {
       ctx.log(`skip analytics ${uid}: the term has moved past the trial end (expires=${sub.expires?.timestampUNIX || 'null'}, trial.expires=${sub.trial?.expires?.timestampUNIX || 'null'})`);

@@ -24,7 +24,7 @@ const CANONICAL_TOP_LEVEL_ORDER = [
   'edge', 'cloud', 'captcha', 'analytics',
   'monitoring', 'advertising', 'features', 'payment', 'auth', 'connections', 'sponsorships',
   'marketing', 'blog', 'devlog', 'reviews', 'seo', 'search',
-  'dataRequest', 'forms', 'inbound',
+  'forms', 'inbound',
   'server', 'assets', 'directory',
   'certificates', 'publishing', 'theme', 'ai', 'translation', 'client', 'migrations', 'targets',
 ];

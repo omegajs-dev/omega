@@ -8,7 +8,7 @@ Auth hooks let a consumer project add its own logic to an account's life. omega 
 | `before-signin` | `hooks/auth/before-signin.js` | On every sign-in Google calls it for. omega does nothing else there | An `HttpsError` blocks the sign-in |
 | `on-create` | `hooks/auth/on-create.js` | Once the account exists and has its record. The person has not agreed to anything yet | Logged, and nothing fails |
 | `on-signup` | `hooks/auth/on-signup.js` | Once per account, last of all: the person has agreed, the record is finished, and every other part of [the sign-up's slow work](#the-steps-of-a-sign-up) is done | It is run again, up to five tries |
-| `on-delete` | `hooks/auth/on-delete.js` | After the account's record is deleted | Logged, and nothing fails |
+| `on-delete` | `hooks/auth/on-delete.js` | Once the account is gone from Firebase, before anything of the person's is deleted. The hook can read their record and every document of theirs | Logged, and nothing fails |
 
 - **Google waits 7 seconds for a blocking hook** (`before-create`, `before-signin`), the start of the function included. Keep it short: a slow one loses the sign-up.
 - **`before-create` always runs its hook**, for a call that names no IP address and for one Google has given up on too. The daily cap counts neither.
@@ -17,7 +17,9 @@ Auth hooks let a consumer project add its own logic to an account's life. omega 
 - **`on-signup` is the hook for work on a new customer**, such as a partner's reward. A second run after a failure has to do no harm.
   - It does not run for an account of the kind `service` ([common-operations.md](common-operations.md#make-an-account-from-code)).
   - It runs for a brand with no mail provider too. A provider that refuses holds it back until the mail goes out.
-- **An anonymous visitor** gets no record, and no `on-create`.
+- **`on-delete` is the hook for what omega cannot reach**: a customer at a service outside, or a tree of your own in the Realtime Database. The person's documents need no line there, since [omega deletes them](personal-data.md#the-deletion) after it.
+- **`on-delete` may run twice.** Google can deliver the event twice within seconds. Where Google's function died half way, or Google never told of the deletion, [the deletion's job](personal-data.md#how-the-deletion-runs) runs the hook.
+- **An anonymous visitor** gets no record, no `on-create` and no `on-delete`.
 
 ## The steps of a sign-up
 
@@ -53,6 +55,7 @@ export default async ({ ctx, omega, user, context }) => {
 |---|---|---|
 | `before-create`, `before-signin` | `AuthUserRecord` | `AuthEventContext` |
 | `on-create`, `on-delete` | firebase-admin's `UserRecord` | `EventContext`: no `ipAddress`, `userAgent` or `locale` |
+| `on-delete`, called by the deletion's job | `uid` and `email` alone, from the person's record | The `EventContext` of the job's write, `params.uid` in it |
 | `on-signup` | The account's `User`, built from the finished record: `user.uid`, `user.plan`, `user.attribution`, `user.personal` | The `EventContext` of the job's write, `params.uid` in it |
 
 ### The fields of `user`
@@ -100,7 +103,7 @@ export default async ({ ctx, omega, user }) => {
 
   ctx.log(`hook/on-signup: Deleting ${user.uid}, its referral is blocked`);
 
-  // omega_authOnDelete then removes the record and takes the address off the lists
+  // omega then takes the address off the lists and deletes all that is stored for them
   await omega.firebase.admin.auth().deleteUser(user.uid);
 };
 ```

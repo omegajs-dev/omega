@@ -20,8 +20,8 @@ const UID = 'buyer-1';
 const EMAIL = 'quentin.featherstone@example.com';
 const NAMED = ['quentin', 'featherstone'];
 
-const KIT = { id: 'launch-kit', name: 'Starter Library', type: 'one-time', prices: { once: 49.99 } };
-const CONFIG = { payment: { products: [{ id: 'basic', name: 'Basic', type: 'subscription' }, KIT] } };
+const KIT = { id: 'launch-kit', name: 'Starter Library', type: 'one-time', unitAmount: { once: 4999 } };
+const CONFIG = { payment: { currency: 'USD', products: [{ id: 'basic', name: 'Basic', type: 'subscription' }, KIT] } };
 
 /** One request of the buyer, `account` laid on their record: what the route answered, and its normal lines. */
 async function ask(route, { data = {}, account = {} } = {}) {

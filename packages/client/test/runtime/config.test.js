@@ -42,23 +42,16 @@ describe('config', () => {
       });
 
       assert.strictEqual(sentry.enabled, true);
-      assert.deepStrictEqual(sentry.config, {
-        dsn: 'https://key@sentry.io/1',
-        release: '',
-        replaysSessionSampleRate: 0.01,
-        replaysOnErrorSampleRate: 0.01,
-      });
+      assert.deepStrictEqual(sentry.config, { dsn: 'https://key@sentry.io/1', release: '' });
     });
   }
 
-  test('Configuration & Initialization > a rate at monitoring.providers.sentry lands beside the client\'s replay defaults', async () => {
+  test('Configuration & Initialization > a rate at monitoring.providers.sentry reaches the reporter alone, its defaults being the monitoring package\'s', async () => {
     const { sentry } = (await bareClient())._processConfiguration({
       monitoring: { providers: { sentry: { dsn: 'https://key@sentry.io/1', sampleRate: 0.5 } } },
     });
 
-    assert.strictEqual(sentry.config.sampleRate, 0.5);
-    assert.strictEqual(sentry.config.replaysSessionSampleRate, 0.01);
-    assert.strictEqual(sentry.config.replaysOnErrorSampleRate, 0.01);
+    assert.deepStrictEqual(sentry.config, { dsn: 'https://key@sentry.io/1', release: '', sampleRate: 0.5 });
   });
 
   test('Configuration & Initialization > no canonical dsn means reporting OFF', async () => {

@@ -1,8 +1,8 @@
 /**
  * Test: a code that covers the WHOLE price never reaches PayPal or Coinbase.
  *
- * Their prices are computed here and SENT, and `applyToAmount()` floors at zero,
- * a $0.00 order neither API accepts. `chargeableAmount()` (libraries/payment/
+ * Their prices are computed here and SENT, and a code takes a price down to zero at
+ * most, a $0.00 order neither API accepts. `chargeableAmount()` (libraries/payment/
  * discount-codes.js) is the ONE place that refuses it, for both providers, its
  * Error coded 400 so the checkout names the code and the price. This suite
  * proves the refusal, its message, its 400, and that no provider call was made;
@@ -25,10 +25,10 @@ const CANCEL_URL = 'https://example.test/payment/checkout?product=pocket-guide&p
 
 // The shipped flat-dollar code, and the two prices it can swallow whole: a
 // cheap one-time buy and a cheap monthly plan. $9.99 is the interesting one:
-// the code is worth MORE than the charge, so applyToAmount() floors it at zero.
+// the code is worth MORE than the charge, so nothing is left of it.
 const AMOUNT_CODE = 'WELCOME10OFF';
-const CHEAP_ONE_TIME = { id: 'pocket-guide', name: 'Pocket Guide', type: 'one-time', prices: { once: 9.99 } };
-const CHEAP_PLAN = { id: 'pocket-plan', name: 'Pocket Plan', type: 'subscription', prices: { monthly: 10 }, paypal: { productId: 'PROD-TEST' } };
+const CHEAP_ONE_TIME = { id: 'pocket-guide', name: 'Pocket Guide', type: 'one-time', unitAmount: { once: 999 } };
+const CHEAP_PLAN = { id: 'pocket-plan', name: 'Pocket Plan', type: 'subscription', unitAmount: { monthly: 1000 }, paypal: { productId: 'PROD-TEST' } };
 const TRIAL_PLAN = { ...CHEAP_PLAN, trial: { days: 7 } };
 
 // What PayPal answers each endpoint with, if it is ever reached at all
@@ -110,9 +110,7 @@ describe('A fully discounted checkout is refused before PayPal or Coinbase is ca
   test('the-code-really-does-cover-these-prices', async () => {
     // Pinned against the discount-codes SSOT, so a repriced code fails here
     // rather than quietly making every case below prove nothing
-    assert.strictEqual(discountCodes.DISCOUNT_CODES[AMOUNT_CODE].amount, 10, `${AMOUNT_CODE} should be $10 off`);
-    assert.strictEqual(discountCodes.applyToAmount(CHEAP_ONE_TIME.prices.once, discountCodes.validate(AMOUNT_CODE)), 0, '$10 off $9.99 floors at $0');
-    assert.strictEqual(discountCodes.applyToAmount(CHEAP_PLAN.prices.monthly, discountCodes.validate(AMOUNT_CODE)), 0, '$10 off $10.00 is exactly $0');
+    assert.strictEqual(discountCodes.DISCOUNT_CODES[AMOUNT_CODE].unitAmount, 1000, `${AMOUNT_CODE} should be $10 off, which covers $9.99 and exactly $10.00`);
   });
 
   test('paypal-one-time-refuses-and-creates-no-order', async () => {
@@ -155,7 +153,7 @@ describe('A fully discounted checkout is refused before PayPal or Coinbase is ca
 
     for (const descriptor of Object.values(registry.PAYMENT_PROVIDERS)) {
       if (descriptor.acceptsZeroCharge) {
-        assert.strictEqual(discountCodes.chargeableAmount(CHEAP_ONE_TIME.prices.once, code, { provider: descriptor.id }), 0, `${descriptor.name} takes the $0 checkout`);
+        assert.strictEqual(discountCodes.chargeableAmount(CHEAP_ONE_TIME.unitAmount.once, code, { provider: descriptor.id, currency: 'USD' }), 0, `${descriptor.name} takes the $0 checkout`);
         continue;
       }
 
@@ -209,8 +207,8 @@ describe('A fully discounted checkout is refused before PayPal or Coinbase is ca
     // A product configured at no price is a CONFIG hole, not a discounted
     // checkout: every provider already refuses it in its own words, and
     // this guard must not take that sentence over
-    const free = { ...CHEAP_ONE_TIME, prices: { once: 0 } };
-    const freePlan = { ...CHEAP_PLAN, prices: { monthly: 0 } };
+    const free = { ...CHEAP_ONE_TIME, unitAmount: { once: 0 } };
+    const freePlan = { ...CHEAP_PLAN, unitAmount: { monthly: 0 } };
 
     const order = await checkout(paypalIntent, { product: free, discount: null });
     assert.match(order.error.message, /No one-time price configured/, 'PayPal says what is actually wrong');

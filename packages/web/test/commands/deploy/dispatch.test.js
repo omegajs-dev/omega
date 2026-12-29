@@ -173,6 +173,23 @@ describe('deploy-dispatch', () => {
     });
   }
 
+  // The kinds of files with one address are test/pages/routing/document-addresses.test.js's
+  for (const [lane, options] of [['bare', {}], ['--dry-run', { dryRun: true }], ['--direct', { direct: true }], ['--local', { local: true }]]) {
+    test(`deploy (${lane}): two posts of one address stop it by name: no key sent, nothing built or dispatched`, async () => {
+      const targetDir = stageBrand();
+      const posts = ['2026/guest/2026-01-10-one-title.md', '2026/tech/2026-01-12-one-title.md'].map((file) => path.join('_posts', file));
+      for (const file of posts) {
+        fs.mkdirSync(path.dirname(path.join(targetDir, 'src', file)), { recursive: true });
+        fs.writeFileSync(path.join(targetDir, 'src', file), '---\npost:\n  title: "One title"\n---\n\nIts words.\n');
+      }
+      const { ran, error } = await runDeploy(ends, options, targetDir);
+
+      assert.match(String(error && error.message), /Permalink collision at \/blog\/one-title/);
+      assert.deepStrictEqual(posts.filter((file) => !error.message.includes(file)), [], error.message);
+      assert.deepStrictEqual(ran, ['scaffold']);
+    });
+  }
+
   test('deploy: a bad line in the production overlay alone stops it the same way', async () => {
     const { ran, error } = await runDeploy(ends, {}, stageBrand({}, BAD));
 

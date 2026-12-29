@@ -842,7 +842,7 @@ describe('migrate-platforms', () => {
 
     const parsed = JSON5.parse(readConfig(brand));
     assert.deepStrictEqual(parsed.seo.github.content, [{ name: 'first-tool', owner: 'First-Org' }, { name: 'second-tool', owner: 'Second-Org' }], text);
-    assert.deepStrictEqual(parsed.payment.products[0].prices, { once: 9.99 }, text);
+    assert.deepStrictEqual(parsed.payment.products[0].unitAmount, { once: 999 }, text);
   });
 });
 

@@ -295,6 +295,7 @@ Per-brand subusers provide full contact/segment/field isolation under one billin
 
 Both lanes DELETE the contact/subscription and never unsubscribe it (an unsubscribe revokes marketing consent in Firestore permanently), and both log the deleted emails to `marketing-prune-logs/{brandId}/runs/{YYYY-MM}` (the Beehiiv lane under `{YYYY-MM}-newsletter`) for recoverability.
 
+- The address of somebody who deletes their account goes out of every month's log. The month's count stays ([personal-data.md](personal-data.md#the-deletion)).
 - The prune's log lines, and the consent and validation skips of `add()` and `sync()`, name an address at the debug level only.
   - A `log` or `error` line (a subscriber already gone, a failed delete, a user doc that did not load, the kept count) says what happened.
   - A skip's `warn` line says what happened and carries no part of the address; a validation skip also names each failed check and its reason.

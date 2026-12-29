@@ -1,7 +1,7 @@
 /**
  * providers/payment-cadences.test.js: the one lookup of a cadence's billing unit
- * and length, PayPal's upper-case name for that unit both ways, and the one UTC
- * step that moves a date by billing units.
+ * and length, PayPal's upper-case name for that unit both ways, the one UTC step
+ * that moves a date by billing units, and what a cadence's price is worth a month.
  *
  * This file runs under a zone far from UTC, with a daylight saving change, so a
  * local-time setter would land on another instant than the UTC one asserted here.
@@ -10,6 +10,7 @@
 const assert = require('node:assert/strict');
 const { describe, test, applyEnv } = require('@omega.js/devkit/test');
 const { intervalFor, cadenceFor, daysFor, addInterval, paypalIntervalFor, intervalFromPaypal } = require('../../src/index.js');
+const { pricePerMonth, annualSavingsPercent } = require('../../src/payment-cadences.js');
 
 // For the whole file: the process sits in Los Angeles, so a local setter shows.
 applyEnv({ TZ: 'America/Los_Angeles' });
@@ -28,6 +29,29 @@ describe('payment-cadences', () => {
       assert.throws(() => daysFor(cadence), { message: `Unknown cadence "${cadence}"` });
       assert.throws(() => paypalIntervalFor(cadence), { message: `Unknown cadence "${cadence}"` });
     }
+  });
+
+  test('a price on a cadence the list lacks has no price per month: it throws', () => {
+    for (const cadence of ['fortnightly', undefined, 'constructor']) {
+      assert.throws(() => pricePerMonth(9000, cadence), { message: `Unknown cadence "${cadence}"` });
+    }
+  });
+
+  test('a yearly price per month is its real twelfth, rounded up to the smallest unit, never down', () => {
+    assert.deepStrictEqual([9000, 12000, 79000, 7900, 9999].map((unitAmount) => pricePerMonth(unitAmount, 'annually')), [750, 1000, 6584, 659, 834]);
+  });
+
+  test('a price on a shorter cadence is worth what its month costs', () => {
+    assert.deepStrictEqual([pricePerMonth(999, 'monthly'), pricePerMonth(300, 'weekly'), pricePerMonth(100, 'daily')], [999, 1200, 3000]);
+  });
+
+  test('a year saves what it takes off twelve months, in whole per cent, and nothing where it takes nothing off or one of the two is not sold', () => {
+    const saved = [
+      { monthly: 999, annually: 9999 }, { monthly: 1000, annually: 9000 }, { monthly: 1000, annually: 12000 },
+      { monthly: 1000 }, { annually: 9000 }, { monthly: 0, annually: 9000 }, undefined,
+    ].map((unitAmount) => annualSavingsPercent(unitAmount));
+
+    assert.deepStrictEqual(saved, [17, 25, 0, 0, 0, 0, 0]);
   });
 
   test('every unit a cadence renews on steps a date and reads back from its PayPal name', () => {

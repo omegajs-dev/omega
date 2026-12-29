@@ -199,9 +199,9 @@ async function signupLane(t, { people = [person('ada')], docs = {}, files = {} }
     /** The subject of the mail that welcomes a new account. */
     welcome: `Welcome to ${omega.config.brand.name}!`,
 
-    /** Google tells the backend that the account exists. */
-    async created(uid) {
-      await omega.functions.omega_authOnCreate(accountEvent('created', await admin.auth().getUser(uid), projectId));
+    /** Google tells the backend that the account exists, as `user` has it: the account now, or for a call that comes late as it was. */
+    async created(uid, user) {
+      await omega.functions.omega_authOnCreate(accountEvent('created', user || await admin.auth().getUser(uid), projectId));
     },
 
     /** The account is deleted, and Google tells the backend. */
@@ -209,6 +209,13 @@ async function signupLane(t, { people = [person('ada')], docs = {}, files = {} }
       const user = await admin.auth().getUser(uid);
       await admin.auth().deleteUser(uid);
       await omega.functions.omega_authOnDelete(accountEvent('deleted', user, projectId));
+    },
+
+    /** The event of the job that removes a deleted account's documents, as it stands. With no job Google tells nothing. */
+    async erase(uid) {
+      const docPath = `users-deletions/${uid}`;
+      const job = await read(docPath);
+      if (job) await omega.functions.omega_usersDeletionOnWrite(writtenEvent(docPath, job, projectId));
     },
 
     /** The browser's one request, answered 200: what it answered. */

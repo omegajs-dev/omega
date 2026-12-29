@@ -29,7 +29,7 @@ describe('Payment journey: plan endpoint → plan-changed → paid product B', (
 
   test('setup-paid-subscription', step(async (t) => {
     const { accounts, firestore, config } = await emulator();
-    const paidProducts = (config.payment?.products || []).filter((p) => p.id !== 'basic' && p.type === 'subscription' && p.prices);
+    const paidProducts = (config.payment?.products || []).filter((p) => p.id !== 'basic' && p.type === 'subscription' && p.unitAmount);
 
     if (paidProducts.length < 2) {
       return t.skip('Fewer than two paid subscription products configured in this brand');
@@ -37,8 +37,8 @@ describe('Payment journey: plan endpoint → plan-changed → paid product B', (
 
     const productA = paidProducts[0];
     const productB = paidProducts[1];
-    const frequencyA = Object.keys(productA.prices)[0];
-    const frequencyB = Object.keys(productB.prices)[0];
+    const frequencyA = Object.keys(productA.unitAmount)[0];
+    const frequencyB = Object.keys(productB.unitAmount)[0];
 
     const nowUNIX = Math.floor(Date.now() / 1000);
     const periodEndUNIX = nowUNIX + (30 * 86400);
@@ -60,7 +60,8 @@ describe('Payment journey: plan endpoint → plan-changed → paid product B', (
         orderId: ORDER_ID,
         resourceId: RESOURCE_ID,
         frequency: frequencyA,
-        price: productA.prices[frequencyA],
+        unitAmount: productA.unitAmount[frequencyA],
+        currency: 'USD',
         startDate: stamp(startUNIX),
       },
     };

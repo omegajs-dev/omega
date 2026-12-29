@@ -8,6 +8,7 @@
 
 // Libraries
 import omega from '@omega.js/web/runtime';
+import { isSomebodyElse } from '__main_assets__/js/libs/auth/somebody-else.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 
 const logger = createLogger('auth:orphan');
@@ -65,6 +66,33 @@ export function retryOrphanCleanup(state) {
   return running.get(uid);
 }
 
+/**
+ * Delete an account, and end its session alone. Firebase's delete() ends with a sign-out of
+ * whoever is there by then, so one of somebody else is refused while it runs.
+ * @param {object} account - Firebase's own user, signed in or just followed by somebody else
+ * @returns {Promise<void>} settles once the account is gone; rejects when it is not
+ */
+export async function deleteOnly(account) {
+  const { getAuth, beforeAuthStateChanged } = await import('@firebase/auth');
+  const auth = getAuth();
+  const letGo = beforeAuthStateChanged(auth, (next) => {
+    if (!next && auth.currentUser?.uid !== account.uid) {
+      throw new Error('Somebody else is signed in');
+    }
+  });
+
+  try {
+    await account.delete();
+  } catch (error) {
+    // The refusal above, which comes only once the account is gone
+    if (error.code !== 'auth/login-blocked') {
+      throw error;
+    }
+  } finally {
+    letGo();
+  }
+}
+
 async function cleanUp({ user, stale }) {
   const { uid } = user;
   const key = `${ORPHAN_MARKER}.${uid}`;
@@ -90,8 +118,9 @@ async function cleanUp({ user, stale }) {
   // still IS the marked account.
   const { getAuth, signOut } = await import('@firebase/auth');
   const auth = getAuth();
+  const account = auth.currentUser;
 
-  if (auth.currentUser?.uid !== uid) {
+  if (account?.uid !== uid) {
     return false;
   }
 
@@ -106,19 +135,27 @@ async function cleanUp({ user, stale }) {
   }
 
   try {
-    await auth.currentUser.delete();
+    await deleteOnly(account);
     omega.storage.remove(key);
-    logger.warn('Deleted an orphaned account on return — the reversal at signin never landed');
+    logger.warn('Deleted an orphaned account on return: the reversal at signin never landed');
   } catch (e) {
-    // Failed twice. Fall back to what the deleted consent guard did: the orphan
-    // does not stay signed in. The marker HOLDS, so the next visit tries again.
-    logger.error('Failed to delete the orphaned account again — signing out:', e);
+    // Failed twice: the orphan does not stay signed in. The marker HOLDS, so the next visit
+    // tries again.
+    logger.error('Failed to delete the orphaned account again:', e);
     omega.sentry.captureException(new Error('Failed to delete an orphaned account on return', { cause: e }));
-    await signOut(auth);
+
+    // Firebase holds the next person a moment before the page does
+    if (auth.currentUser?.uid === uid) {
+      await signOut(auth);
+    }
   }
 
-  // Both paths leave the person signed out mid-page with no explanation
-  // otherwise — the same message the old guard showed, for the same reason.
+  // Whoever has signed in since stays, and the words below are not for them
+  if (await isSomebodyElse(uid)) {
+    return true;
+  }
+
+  // Both paths leave the person signed out mid-page, so the page says why
   omega.utilities.showNotification(
     `This account hasn't completed setup. Please sign up first.`,
     { type: 'danger', timeout: 8000 }

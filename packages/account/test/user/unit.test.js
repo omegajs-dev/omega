@@ -19,7 +19,9 @@ describe('unit', () => {
   test('empty input resolves full defaults; generated fields are null without generators', () => {
     const account = resolveAccount({});
 
+    assert.strictEqual(account.owner, null);
     assert.strictEqual(account.auth.uid, null);
+    assert.strictEqual(account.auth.disabled, false);
     assert.strictEqual(account.subscription.product.id, 'basic');
     assert.strictEqual(account.subscription.status, 'active');
     assert.strictEqual(account.subscription.expires.timestamp, '1970-01-01T00:00:00.000Z');
@@ -75,13 +77,13 @@ describe('unit', () => {
   test('coercion: strings/numbers/booleans converge to schema types', () => {
     const account = resolveAccount({
       auth: { uid: 12345, temporary: 'true' },
-      subscription: { payment: { price: '4.99' }, trial: { claimed: 1 } },
+      subscription: { payment: { unitAmount: '499' }, trial: { claimed: 1 } },
       personal: { telephone: { countryCode: '49', national: 'not-a-number' } },
     });
 
     assert.strictEqual(account.auth.uid, '12345');
     assert.strictEqual(account.auth.temporary, true);
-    assert.strictEqual(account.subscription.payment.price, 4.99);
+    assert.strictEqual(account.subscription.payment.unitAmount, 499);
     assert.strictEqual(account.subscription.trial.claimed, true);
     assert.strictEqual(account.personal.telephone.countryCode, 49);
     assert.strictEqual(account.personal.telephone.national, 0); // NaN → default
@@ -90,18 +92,29 @@ describe('unit', () => {
   test('nullable semantics: null survives on nullable fields, resets non-nullable ones', () => {
     const account = resolveAccount({
       personal: { gender: null },
-      subscription: { product: { id: null }, payment: { price: null } },
+      subscription: { product: { id: null }, payment: { unitAmount: null } },
     });
 
     assert.strictEqual(account.personal.gender, null);
     assert.strictEqual(account.subscription.product.id, 'basic');
-    assert.strictEqual(account.subscription.payment.price, 0);
+    assert.strictEqual(account.subscription.payment.unitAmount, 0);
+  });
+
+  test('the currency of a payment stands beside its amount, and an account that never paid has null', () => {
+    const paid = resolveAccount({ subscription: { payment: { unitAmount: 999, currency: 'EUR' } } });
+
+    assert.strictEqual(paid.subscription.payment.currency, 'EUR');
+    assert.strictEqual(resolveAccount({}).subscription.payment.currency, null);
   });
 
   test('array type: non-array input falls back to default', () => {
     const account = resolveAccount({ affiliate: { referrals: 'not-an-array' } });
 
     assert.deepStrictEqual(account.affiliate.referrals, []);
+  });
+
+  test('an account that is turned off still says so once it is resolved', () => {
+    assert.strictEqual(resolveAccount({ auth: { uid: 'ada', disabled: true } }).auth.disabled, true);
   });
 
   // ─── Passthrough & template ───
@@ -134,9 +147,11 @@ describe('unit', () => {
     assert.strictEqual(stored.consent.legal.status, 'revoked');
   });
 
-  test('a brand key cannot shadow one of User\'s derived getters: new User throws naming it', () => {
-    assert.throws(() => new User({ plan: {} }), Error);
-    assert.throws(() => new User({ plan: {} }), { message: /plan/ });
+  test('a brand key cannot take a name of User.RESERVED_KEYS: new User throws naming it', () => {
+    const missing = ['plan', 'profile', 'email', 'active', 'agreed'].filter((name) => !User.RESERVED_KEYS.includes(name));
+    assert.deepStrictEqual(missing, []);
+
+    for (const name of User.RESERVED_KEYS) assert.throws(() => new User({ [name]: {} }), { message: new RegExp(`'${name}'`) });
   });
 
   test('the framework rules deny client writes to every key the User guard blocks', () => {
@@ -146,8 +161,7 @@ describe('unit', () => {
     assert.ok(list, 'isWritingFrameworkField() is no longer one isWritingAny([...]) list');
 
     const denied = [...list[1].matchAll(/'([^']+)'/g)].map((match) => match[1]);
-    const guarded = [...Object.getOwnPropertyNames(User.prototype).filter((name) => name !== 'constructor'), 'profile'];
-    const open = guarded.filter((name) => !denied.includes(name));
+    const open = User.RESERVED_KEYS.filter((name) => !denied.includes(name));
 
     assert.deepStrictEqual(open, [], 'a client could write a key new User() refuses to build from');
   });
@@ -197,7 +211,7 @@ describe('unit', () => {
           valid: true,
           code: 'WINBACK50',
           percent: 50,
-          amount: 0,
+          unitAmount: 0,
           duration: 'once',
           source: 'winback',
           resourceId: 'sub_live',
@@ -209,7 +223,7 @@ describe('unit', () => {
       valid: true,
       code: 'WINBACK50',
       percent: 50,
-      amount: 0,
+      unitAmount: 0,
       duration: 'once',
       source: 'winback',
       resourceId: 'sub_live',
@@ -244,12 +258,12 @@ describe('unit', () => {
     // pitch gate reads, so the two are never the same signal.
     const account = resolveAccount({
       subscription: {
-        discount: { valid: true, code: 'WELCOME10OFF', amount: 10, duration: 'once', source: 'checkout' },
+        discount: { valid: true, code: 'WELCOME10OFF', unitAmount: 1000, duration: 'once', source: 'checkout' },
       },
     });
 
     assert.strictEqual(account.subscription.discount.source, 'checkout');
-    assert.strictEqual(account.subscription.discount.amount, 10);
+    assert.strictEqual(account.subscription.discount.unitAmount, 1000);
     assert.strictEqual(account.subscription.discount.percent, 0, 'the shape it is not reports zero, never undefined');
   });
 

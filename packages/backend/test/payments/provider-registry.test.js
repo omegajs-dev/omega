@@ -68,7 +68,7 @@ describe('The payment provider registry', () => {
 
     for (const id of ids(() => true)) {
       try {
-        assert.strictEqual(discountCodes.chargeableAmount(9.99, code, { provider: id }), 0, `${id} takes the $0 charge`);
+        assert.strictEqual(discountCodes.chargeableAmount(999, code, { provider: id, currency: 'USD' }), 0, `${id} takes the $0 charge`);
       } catch (e) {
         if (e.code !== 400) throw e;
         assert.ok(e.message.includes(`nothing for ${registry.PAYMENT_PROVIDERS[id].name} to charge`), `${id}'s refusal names it`);
@@ -97,7 +97,7 @@ describe('The payment provider registry', () => {
     let thrown = null;
 
     try {
-      discountCodes.chargeableAmount(9.99, null, { provider: 'PayPal' });
+      discountCodes.chargeableAmount(999, null, { provider: 'PayPal', currency: 'USD' });
     } catch (e) {
       thrown = e;
     }

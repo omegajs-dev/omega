@@ -1,6 +1,6 @@
 // Renderer-layer tests for the cross-context helpers on the renderer `omega`
 // instance: `isDevelopment / isProduction / isTesting / getEnvironment` and
-// `getApiUrl / getFunctionsUrl` (the @omega.js/client base class's own), plus
+// `getApiUrl` (the @omega.js/client base class's own), plus
 // desktop's `getVersion / getWebsiteUrl`, inside a real renderer process.
 
 // The renderer-preload (harness/renderer-preload.js) builds the real renderer
@@ -78,14 +78,6 @@ describe('cross-context helpers (renderer)', () => {
       assert.strictEqual(overProduction, 'testing');
       assert.strictEqual(overDevelopment, 'testing');
     });
-
-    test('getFunctionsUrl: dev → localhost:5001/<projectId>/us-central1', step(() => {
-      return window.__omegaTestInstance.getFunctionsUrl('development');
-    }), (value) => assert.strictEqual(value, 'http://127.0.0.1:5001/demo-app/us-central1'));
-
-    test('getFunctionsUrl: prod → us-central1-<projectId>.cloudfunctions.net', step(() => {
-      return window.__omegaTestInstance.getFunctionsUrl('production');
-    }), (value) => assert.strictEqual(value, 'https://us-central1-demo-app.cloudfunctions.net'));
 
     // The client's own getApiUrl, the one `omega.request()` calls: a baked
     // `hosting` port with no `https` one is the emulator on 127.0.0.1

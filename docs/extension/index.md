@@ -86,6 +86,7 @@ Every context's `omega` carries the same core:
 
 The four page contexts (popup, options, sidepanel, page) are ONE subclass of `@omega.js/client`'s base class, told apart by the context name, so they also carry `omega.auth`, `omega.storage`, `omega.bindings`, `omega.firestore`, `omega.analytics`, `omega.utilities` and the rest of the client ([client guide](../client/index.md)). `omega.auth.user` is always a `User`.
 
+- **A page context** has `omega.jobs`, which starts and follows a [background job](../backend/background-jobs.md#on-the-page) of the backend. Background has no Firestore, so it has none: a page follows the job.
 - **A page context** signs the whole extension in and out through background, with `omega.auth.signIn()` and `omega.auth.signOut()`.
 - **Background** carries its own `omega.auth`, in desktop main's shape: `.user`, `.getUser()`, `.settled`, `.state`, `.listen()`, `.signIn()`, `.finishSignIn(url)`, `.signInWithCustomToken(token)`, `.signOut()` and `.getIdToken()`, the session's fresh ID token or `null` signed out. Its `omega.request()` is the page contexts' API fetch on background's own session.
 - Content and offscreen have no auth.

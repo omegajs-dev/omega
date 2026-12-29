@@ -11,6 +11,7 @@ const { mapLimited } = require('@omega.js/devkit/map-limited');
 const { envPort, CLASSIC_PORTS } = require('@omega.js/config');
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const { createAccount: makeAccount } = require('../omega/libraries/create-account.js');
+const { DELETIONS, endDeletion } = require('../omega/libraries/person/deletion-job.js');
 const { ensureUserDoc, SIGNUP_JOBS } = require('../omega/libraries/user-doc.js');
 const { signupJob } = require('../omega/libraries/signup/job.js');
 const { MAILS } = require('../omega/libraries/signup/mails.js');
@@ -36,6 +37,11 @@ const TRIGGER_LIMIT_MS = 60000;
 // How long recreateAccount's waits get together. Its caller is a request, and
 // the hosting emulator ends one at 60s, before a later error could be answered.
 const RECREATE_LIMIT_MS = 50000;
+
+// How the uid of the seed's throwaway account begins. A brand's own trigger can still write
+// about it after the wipe, so the record check leaves out what stands under such an id
+const SEED_MARKER = '_test-seed-ready-';
+
 const ON_CREATE_NEVER_COMPLETED = 'seed/on-create-never-completed';
 const SIGNUP_NEVER_COMPLETED = 'seed/signup-never-completed';
 
@@ -114,7 +120,7 @@ function seedContext() {
 /**
  * Create a single test account: the backend's own call, the sign-up of a persona who
  * went through one, then the test properties merged over the record. One try, and no
- * delete: a delete's auth:on-delete runs late and takes a newer record with it.
+ * delete: a delete's auth:on-delete runs late and says goodbye for the newer account.
  * Assumes deleteTestUsers() was called first to ensure clean state
  * @param {object} admin - Firebase admin instance
  * @param {object} account - Account definition with uid, email, kind, signsUp, properties
@@ -220,8 +226,9 @@ async function signUp(admin, account, privateKey, limit) {
 
 /**
  * Put one existing account back to its definition, for `POST /test/reset-account`:
- * delete it, wait for auth:on-delete to take its doc, and create it again. A doc
- * still there at the limit throws, since that on-delete would take the new one.
+ * delete it, wait for the deletion's job to take all that is its own, and create it again.
+ * The record goes first, and the job has looked once last of all, so one that has not at the
+ * limit throws: it would take what the new account stores. Its second look is not waited for.
  * @param {object} admin - Firebase admin instance
  * @param {object} account - Account definition with uid, email, kind, signsUp, properties
  * @returns {Promise<object>} Result { uid, email }
@@ -229,15 +236,21 @@ async function signUp(admin, account, privateKey, limit) {
 async function recreateAccount(admin, account) {
   assertEmulator(admin, { firestore: true, auth: true });
 
-  // A reset that gave up waiting has deleted the user already: its on-delete is still the one to wait for.
+  // A reset that gave up waiting has deleted the user already: its deletion is still the one to wait for.
   await admin.auth().deleteUser(account.uid).catch((error) => {
     if (error.code !== 'auth/user-not-found') throw error;
   });
 
-  const left = await docReaches(admin.firestore().doc(`users/${account.uid}`), (data) => data === undefined, RECREATE_LIMIT_MS);
+  const record = admin.firestore().doc(`users/${account.uid}`);
+  const job = admin.firestore().doc(`${DELETIONS}/${account.uid}`);
+  const gone = await docReaches(record, (data) => data === undefined, RECREATE_LIMIT_MS);
+  const left = gone && await docReaches(job, (data) => data === undefined || data.looked, gone);
+
   if (left === 0) {
-    throw new Error(`auth:on-delete never removed users/${account.uid} within ${RECREATE_LIMIT_MS / 1000}s (see dist/emulator.log)`);
+    throw new Error(`The deletion of ${account.uid} never ended within ${RECREATE_LIMIT_MS / 1000}s: ${gone ? `${job.path} has not looked` : `${record.path} is still there`} (see dist/emulator.log)`);
   }
+
+  await endDeletion({ admin, uid: account.uid });
 
   return createAccount(admin, account, left);
 }
@@ -252,7 +265,7 @@ async function waitForAuthTriggers(admin) {
   assertEmulator(admin, { firestore: true, auth: true });
 
   const id = crypto.randomBytes(4).toString('hex');
-  const account = { uid: `_test-seed-ready-${id}`, email: `_test.seed-ready-${id}@example.com` };
+  const account = { uid: `${SEED_MARKER}${id}`, email: `_test.seed-ready-${id}@example.com` };
 
   await admin.auth().createUser({ ...account, password: TEST_ACCOUNT_PASSWORD, emailVerified: true });
   await onCreateWrites(admin, account, TRIGGER_LIMIT_MS);
@@ -360,6 +373,7 @@ async function createTestAccounts(admin, domain, config, extraAccounts) {
 module.exports = {
   TEST_ACCOUNT_PASSWORD,
   SEED_CONCURRENCY,
+  SEED_MARKER,
   ON_CREATE_NEVER_COMPLETED,
   SIGNUP_NEVER_COMPLETED,
   fetchPrivateKeys,

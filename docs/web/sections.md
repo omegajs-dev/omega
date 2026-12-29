@@ -761,6 +761,9 @@ playlisteer ports found, each closed in the library rather than brand-side:
   never in `css/pages/pricing/index.scss` — neobrutalism and newsflash hoisted
   theirs there (#531), matching classy; /pricing renders identically, its
   styles simply arrive from the shared layer.
+  - A paid card says what is billed and how often, `plan.shown.<side>.billedLine` ("Billed $90 annually"). A free card has no such line.
+  - Plans written by hand for this section each need their `currency`, and a `unitAmount` ([a whole number](../shared/config.md#amounts-of-money)) and a `billedLine` on each side of `shown`, as the section's own example has them.
+  - What a plan holds, and how a text of your own reads one: [frontmatter.md § Your plans in your own text](frontmatter.md#your-plans-in-your-own-text).
 - `pricing/features` (#539) — the price card's feature bullets, hoisted out of
   the /pricing layout into a COMPONENT because the band composes the same
   list: green check, the catalog's value ahead of the name, and the

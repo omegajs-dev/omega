@@ -1,4 +1,5 @@
 const { stamp } = require('@omega.js/client/modules/stamp.js');
+const { currencyOf } = require('../../../../libraries/payment/money.js');
 const TestLib = require('../../../../libraries/payment/providers/test.js');
 
 /**
@@ -63,9 +64,11 @@ module.exports = {
       trial_end: null,
       items: TestLib.subscriptionItems({
         product: stripeProductId,
-        interval: 'month',
+        interval: TestLib.intervalOf(subscription?.payment?.frequency),
         periodStart: now - (30 * 86400),
         periodEnd: now,
+        unitAmount: subscription?.payment?.unitAmount,
+        currency: subscription?.payment?.currency,
       }),
     };
 
@@ -87,8 +90,8 @@ module.exports = {
 
     // Return mock refund result
     return {
-      amount: subscription?.payment?.price || 0,
-      currency: 'usd',
+      unitAmount: subscription?.payment?.unitAmount || 0,
+      currency: currencyOf(subscription?.payment),
       full: true,
     };
   },
@@ -102,8 +105,8 @@ module.exports = {
 
     const timestamp = Date.now();
     const eventId = `_test-evt-refund-one-time-${timestamp}`;
-    const amount = order?.unified?.payment?.price || 0;
-    const amountCents = Math.round(amount * 100);
+    const unitAmount = order?.unified?.payment?.unitAmount || 0;
+    const currency = currencyOf(order?.unified?.payment);
 
     // Build a Stripe-shaped charge.refunded payload. A charge that names no
     // subscription stays a one-time refund, and uid and orderId are the metadata a
@@ -112,16 +115,16 @@ module.exports = {
       id: `_test-ch-${timestamp}`,
       object: 'charge',
       status: 'succeeded',
-      amount: amountCents,
-      amount_refunded: amountCents,
-      currency: 'usd',
+      amount: unitAmount,
+      amount_refunded: unitAmount,
+      currency: currency.toLowerCase(),
       metadata: { uid, orderId: order?.id || null },
       refunds: {
         data: [
           {
             id: `_test-re-${timestamp}`,
-            amount: amountCents,
-            currency: 'usd',
+            amount: unitAmount,
+            currency: currency.toLowerCase(),
             reason: 'requested_by_customer',
           },
         ],
@@ -145,8 +148,8 @@ module.exports = {
 
     // Return mock refund result — a one-time purchase always refunds in full
     return {
-      amount: amount,
-      currency: 'usd',
+      unitAmount: unitAmount,
+      currency: currency,
       full: true,
     };
   },

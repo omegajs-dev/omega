@@ -185,6 +185,29 @@ describe('a visitor is counted by the address the platform names', () => {
     assert.deepStrictEqual(numbersOf((await acme.read('usage/unknown')).questions), [2, 2, 2]);
   });
 
+  test('their-record-and-the-day-s-total-belong-to-nobody-and-that-is-no-counter', async (t) => {
+    const acme = await brand(t);
+
+    const first = await acme.use(visitor(1));
+    // A request of its own, so it counts on from what is stored
+    const counter = acme.context(visitor(1)).usage.forKey('203.0.113.1');
+    const second = await counter.consume('questions');
+
+    const [own, total] = [await acme.read('usage/203.0.113.1'), await acme.read(TOTAL)];
+    assert.deepStrictEqual([own.owner, total.owner], [null, null]);
+    assert.deepStrictEqual([first, second].map(({ used, left }) => [used, left]), [[1, 3], [2, 2]]);
+    assert.deepStrictEqual([numbersOf(own.questions), total.daily], [[2, 2, 2], 2]);
+    assert.deepStrictEqual(Object.keys(counter.counters()), ['questions']);
+  });
+
+  test('a-day-s-total-that-starts-with-a-refusal-belongs-to-nobody-too', async (t) => {
+    const acme = await brand(t, { maxPerDay: 1 });
+
+    await refusal(acme.use(visitor(1), 'questions', { amount: 2 }));
+
+    assert.deepStrictEqual(await acme.read(TOTAL), { owner: null, told: true });
+  });
+
   test('one-network-is-one-caller', async (t) => {
     const acme = await brand(t);
     const omega = acme.start();

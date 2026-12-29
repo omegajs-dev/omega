@@ -28,7 +28,7 @@ describe('PayPal expiry cron: the order flips with the subscription, and a newer
 
   test('seed-pending-cancellations', step(async (t) => {
     const { firestore, config } = await emulator();
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.type === 'subscription' && p.prices);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.type === 'subscription' && p.unitAmount);
 
     if (!paidProduct) {
       return t.skip('No paid subscription product configured in this brand');
@@ -105,6 +105,7 @@ async function seed(firestore, { uid, orderId, productId, expiresUNIX, orderUpda
   await firestore.delete(`payments-orders/${orderId}`);
 
   await firestore.set(`users/${uid}`, {
+    owner: uid,
     subscription: {
       product: { id: productId, name: productId },
       status: 'active',

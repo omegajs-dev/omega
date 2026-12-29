@@ -56,11 +56,12 @@
             tagline: 'best for growing teams',
             popular: true,
             trialDays: 14,
-            prices: { monthly: 19, annually: 190 },
+            unitAmount: { monthly: 1900, annually: 19000 },
+            currency: 'USD',
             per: 'month',
             shown: {
-              monthly: { cadence: 'monthly', amount: 19, billed: 19 },
-              annually: { cadence: 'annually', amount: 15, billed: 190 },
+              monthly: { cadence: 'monthly', unitAmount: 1900, billedUnitAmount: 1900, billedLine: 'Billed $19 monthly' },
+              annually: { cadence: 'annually', unitAmount: 1584, billedUnitAmount: 19000, billedLine: 'Billed $190 annually' },
             },
             commonFeatures: [
               { id: 'projects', name: 'Projects', value: 'Unlimited', definition: 'Live projects you can keep at once.' },

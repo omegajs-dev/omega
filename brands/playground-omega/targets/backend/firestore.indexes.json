@@ -131,20 +131,6 @@
       ]
     },
     {
-      "collectionGroup": "users",
-      "queryScope": "COLLECTION",
-      "fields": [
-        {
-          "fieldPath": "subscription.payment.processor",
-          "order": "ASCENDING"
-        },
-        {
-          "fieldPath": "subscription.cancellation.pending",
-          "order": "ASCENDING"
-        }
-      ]
-    },
-    {
       "collectionGroup": "notes",
       "queryScope": "COLLECTION",
       "fields": [

@@ -9,9 +9,10 @@
  *
  * Run (from packages/backend): npm test -- test/commands/stack-choice.test.js
  */
+const net = require('node:net');
 const { resolveTarget } = require('../../dist/cli/utils/target.js');
 const assert = require('node:assert/strict');
-const { describe, test, captureWrites, stubModule, emulator, mkTmp, ownEnv } = require('@omega.js/backend/test');
+const { describe, test, captureWrites, stubModule, emulator, mkTmp, ownEnv, writeTree } = require('@omega.js/backend/test');
 
 const FIREBASE_INIT_PATH = require.resolve('../../dist/cli/commands/firebase-init.js');
 const FIRESTORE_PATH = require.resolve('../../dist/cli/commands/firestore.js');
@@ -29,14 +30,14 @@ async function execute(t, commandPath, main) {
 }
 
 /**
- * Run a subcommand with no flag, in the run's own target, through the real
- * Firebase door. `admin` is firebase-admin on the app that door left behind.
+ * Run a subcommand with no flag, in the run's own target unless `projectDir` names another, through
+ * the real Firebase door. `admin` is firebase-admin on the app that door left behind.
  */
-async function runByDefault(t, commandPath, args) {
+async function runByDefault(t, commandPath, args, projectDir) {
   const { admin, config } = await emulator();
   // A home of its own: the door loads the target's config, which records its brand
   const env = ownEnv({ OMEGA_HOME: mkTmp('omega-stack-choice-home-') });
-  const output = await execute(t, commandPath, { firebaseProjectPath: config.projectDir, argv: { _: args }, env });
+  const output = await execute(t, commandPath, { firebaseProjectPath: projectDir ?? config.projectDir, argv: { _: args }, env });
 
   return { admin, output, projectId: config.cloud.config.projectId };
 }
@@ -80,6 +81,27 @@ async function ownUser(t, uid) {
 
   await admin.auth().createUser({ uid });
   t.after(() => admin.auth().deleteUser(uid));
+}
+
+/**
+ * Another stack's Firestore, on a port of its own: it hands each caller on to the one at `port`, and counts them.
+ * @returns {Promise<{ port: number, calls: function(): number }>}
+ */
+async function otherFirestore(t, port) {
+  const ends = [];
+  const server = net.createServer((caller) => {
+    const onward = net.connect(port, '127.0.0.1');
+    for (const end of [caller, onward]) end.on('error', () => {});
+    ends.push(caller, onward);
+    caller.pipe(onward).pipe(caller);
+  });
+  await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+  t.after(() => {
+    ends.forEach((end) => end.destroy());
+    server.close();
+  });
+
+  return { port: server.address().port, calls: () => ends.length / 2 };
 }
 
 describe('CLI target selection — emulator by default, live only with --production', () => {
@@ -143,5 +165,25 @@ describe('CLI target selection — emulator by default, live only with --product
     const run = await runWithProduction(t, AUTH_PATH, ['auth:get', '_test-uid']);
 
     assert.strictEqual(run.emulator, false, 'auth:get --production should hit live');
+  });
+
+  // Last: a door on the wrong stack would leave this process there
+  test('the-stack-of-the-environment-comes-ahead-of-the-one-in-the-ports-file', async (t) => {
+    const { config } = await emulator();
+    const other = await otherFirestore(t, config.emulatorPorts.firestore);
+    // A target whose ports file names another stack that is up; the run's own is in the environment
+    const projectDir = writeTree({
+      'config/omega.json5': JSON.stringify({ brand: { id: 'stack-choice' }, cloud: { config: { projectId: config.cloud.config.projectId } }, targets: { backend: { type: 'backend' } } }),
+      '.temp/ports.json': JSON.stringify({ ports: { ...config.emulatorPorts, firestore: other.port }, pid: process.pid, startedAt: new Date().toISOString() }),
+    }, 'omega-stack-choice-');
+    const docPath = '_test-stack-choice/environment';
+
+    const run = await runByDefault(t, FIRESTORE_PATH, ['firestore:set', docPath, '{"a":1}'], projectDir);
+    const ref = run.admin.firestore().doc(docPath);
+    const written = (await ref.get()).data();
+    await ref.delete();
+
+    assert.deepStrictEqual(written, { a: 1 }, run.output);
+    assert.strictEqual(other.calls(), 0, 'the stack in the ports file was asked nothing');
   });
 });

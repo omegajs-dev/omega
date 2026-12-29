@@ -3,14 +3,15 @@
  * handing an email to SendGrid, and the TEST helpers that read it back
  * (docs/backend/email-system.md § The testing-mode capture).
  *
- * The store is a FILE, `<projectDir>/.temp/test-emails.jsonl`, because the emulator's
- * worker and the test runner are two processes, and a plain-node case has no Firestore.
+ * The store is a FILE in `<projectDir>/.temp/`, one for each stack (stack-file.js), because the
+ * emulator's worker and the test runner are two processes, and a plain-node case has no Firestore.
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const { readCodes } = require('@omega.js/devkit/read-codes');
 
-const { TEMP_DIR_NAME } = require('./test-mode-file.js');
+const { instanceEnv } = require('../../omega/libraries/env.js');
+const { stackFile } = require('./stack-file.js');
 
 const CAPTURE_FILENAME = 'test-emails.jsonl';
 
@@ -30,10 +31,11 @@ const LINE_LIMIT = 4000;
  *
  * @param {string} projectDir - Consumer project root (the directory that contains
  *                              `firebase.json` and the staged `dist/`).
- * @returns {string} Absolute path to `<projectDir>/.temp/test-emails.jsonl`.
+ * @param {object} [options] - `env`, whose stack is meant, as stackFile takes it.
+ * @returns {string} Absolute path to `<projectDir>/.temp/test-emails-<hub port>.jsonl`.
  */
-function getCaptureFilePath(projectDir) {
-  return path.join(projectDir, TEMP_DIR_NAME, CAPTURE_FILENAME);
+function getCaptureFilePath(projectDir, options) {
+  return stackFile(projectDir, CAPTURE_FILENAME, options);
 }
 
 /**
@@ -55,6 +57,15 @@ function resolveProjectDir(omega) {
   }
 
   return path.dirname(omega.cwd);
+}
+
+/**
+ * The store of an instance: its project's, for the stack its environment names.
+ * @param {object} omega - A booted Omega instance
+ * @returns {string} Absolute path of the capture file
+ */
+function captureFileOf(omega) {
+  return getCaptureFilePath(resolveProjectDir(omega), { env: instanceEnv(omega) });
 }
 
 /**
@@ -123,7 +134,7 @@ function recordCaptured(omega, { to, template, subject, html, sendAt }) {
     throw new Error(`email-capture: record for "${record.subject}" is ${Buffer.byteLength(line)} bytes with nothing left to trim, over the ${LINE_LIMIT}-byte atomic-append bound (${record.to.length} recipients)`);
   }
 
-  jetpack.append(getCaptureFilePath(resolveProjectDir(omega)), `${line}\n`);
+  jetpack.append(captureFileOf(omega), `${line}\n`);
 
   return record;
 }
@@ -135,7 +146,7 @@ function recordCaptured(omega, { to, template, subject, html, sendAt }) {
  * @returns {object[]} `[{ to, template, subject, summary, sendAt }]` — empty when nothing was captured
  */
 function readCaptured(omega) {
-  const filePath = getCaptureFilePath(resolveProjectDir(omega));
+  const filePath = captureFileOf(omega);
   const contents = jetpack.read(filePath, 'utf8');
 
   if (!contents) {
@@ -163,7 +174,7 @@ function readCaptured(omega) {
  * @param {object} omega - The booted Omega instance whose project owns the store
  */
 function clearCaptured(omega) {
-  jetpack.remove(getCaptureFilePath(resolveProjectDir(omega)));
+  jetpack.remove(captureFileOf(omega));
 }
 
 module.exports = {

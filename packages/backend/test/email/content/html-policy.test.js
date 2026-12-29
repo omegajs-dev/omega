@@ -6,7 +6,7 @@
  * lane never calls it, and its passthrough must still work end to end.
  *
  * Plain-node unit test (no emulator, no network). The route round-trips that prove the
- * boundary is WIRED live in test/routes/admin/email-content-html.test.js and
+ * boundary is WIRED live in test/routes/admin/email/content-html.test.js and
  * test/routes/marketing/campaign.test.js.
  */
 const prepare = require('../../../dist/omega/libraries/email/prepare.js');

@@ -14,6 +14,7 @@ const { describe, test } = require('@omega.js/web/test');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const { brandPage } = require('../lib/brand-page.js');
 const { workerSource, workerPage } = require('../lib/service-worker.js');
 const { WEB, CORE_DIR } = require('../lib/web-target.js');
 
@@ -70,6 +71,22 @@ describe('runtime-omega', () => {
     assert.ok(runtime.default instanceof client.Omega, 'the prototype chain reaches the client base class');
     assert.notStrictEqual(runtime.Omega, client.Omega, 'web subclasses the base class rather than re-exporting it');
     assert.strictEqual(runtime.default.exitPopup, null, 'the exit popup is null until main.js wires it');
+  });
+
+  test('the instance tells a listener of each new answer on tracking, until it is stopped', async () => {
+    const { call } = await brandPage({
+      timeZone: 'Europe/Berlin',
+      modules: { consent: path.join(CORE_DIR, 'js', 'libs', 'tracking-consent.js') },
+    });
+    const heard = await call(({ omega, consent }) => {
+      const answers = [];
+      const stop = omega.onTrackingConsentChange(({ analytics, marketing }) => answers.push({ analytics, marketing }));
+      consent.setTrackingConsent({ analytics: true, marketing: false });
+      stop();
+      consent.setTrackingConsent({ analytics: true, marketing: true });
+      return answers;
+    });
+    assert.deepStrictEqual(heard, [{ analytics: true, marketing: false }]);
   });
 
   test('main.js wires its modules through ONE list and calls nothing outside it', () => {

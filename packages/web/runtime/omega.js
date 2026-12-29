@@ -16,7 +16,7 @@ import { createShell } from '../core/js/core/app-shell.js';
 import { adoptMotion } from '../core/js/core/motion.js';
 import { signInAddress } from '../core/js/libs/auth/sign-in-address.js';
 // A cycle, and a safe one: it reads this instance inside its functions alone
-import { getTrackingConsent } from '../core/js/libs/tracking-consent.js';
+import { getTrackingConsent, onTrackingConsentChange } from '../core/js/libs/tracking-consent.js';
 
 /**
  * The web runtime: the @omega.js/client base class plus web's page chrome.
@@ -66,6 +66,15 @@ class Omega extends ClientOmega {
    */
   getTrackingConsent() {
     return getTrackingConsent();
+  }
+
+  /**
+   * Hear each later change of that answer, the record now in effect given each time.
+   * @param {Function} listener
+   * @returns {Function} ends the listening
+   */
+  onTrackingConsentChange(listener) {
+    return onTrackingConsentChange(listener);
   }
 }
 

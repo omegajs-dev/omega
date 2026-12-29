@@ -1,4 +1,3 @@
-const path = require('path');
 const jetpack = require('fs-jetpack');
 const { loadEmulatorPorts } = require('./setup-tests/emulator-config');
 const { pointAtEmulator } = require('../../test/emulator-admin.js');
@@ -11,7 +10,8 @@ const { resolveServiceAccountPath, SERVICE_ACCOUNT_FILE } = require('@omega.js/d
  * @param {object} options
  * @param {string} options.firebaseProjectPath - Project root (from main.firebaseProjectPath)
  * @param {boolean} options.emulator - Whether to target the local emulator
- * @param {object} [options.env] - The environment the .env cascade is loaded into (default: process.env)
+ * @param {object} [options.env] - The environment the .env cascade is loaded into, and whose OMEGA_<NAME>_PORT name
+ *   the emulator (default: process.env)
  * @returns {Promise<{ admin: object, projectId: string }>}
  */
 async function initFirebase({ firebaseProjectPath, emulator, env = process.env }) {
@@ -19,22 +19,19 @@ async function initFirebase({ firebaseProjectPath, emulator, env = process.env }
   require('@omega.js/config').loadEnv(firebaseProjectPath, { env });
 
   if (emulator) {
-    // A running emulator's published map wins (it may have bumped);
-    // otherwise firebase.json/classic values.
-    const { readRunningPorts } = require('@omega.js/config');
-    const emulatorPorts = { ...loadEmulatorPorts(firebaseProjectPath), ...(readRunningPorts(firebaseProjectPath) || {}) };
+    // The usual ports, then the published map of a running emulator (it may have bumped), then
+    // the ports this command was started with, which name one stack of several
+    const { readRunningPorts, envPorts } = require('@omega.js/config');
+    const emulatorPorts = { ...loadEmulatorPorts(firebaseProjectPath), ...readRunningPorts(firebaseProjectPath), ...envPorts({ env }) };
     const projectId = resolveProjectId(firebaseProjectPath, { env });
 
     // An app of emulatorAdmin's own: one already open in this process may be bound to the live project
     return { admin: await pointAtEmulator(projectId, emulatorPorts), projectId };
   }
 
-  // Resolve firebase-admin the way Node does from the target root: deps live
-  // on the ONE target manifest (src/dist pillar) and hoist to the target/brand/
-  // monorepo node_modules; a legacy dist/node_modules still resolves too.
-  const { createRequire } = require('node:module');
-  const targetRequire = createRequire(path.join(firebaseProjectPath, 'package.json'));
-  const admin = targetRequire('firebase-admin');
+  // The framework's own copy, whose classes helpers/firestore-json.js knows a time by. Loaded here:
+  // every verb loads this file, and firebase-admin is a peer a fresh target may lack
+  const admin = require('firebase-admin');
 
   // Already initialized
   if (admin.apps.length > 0) {

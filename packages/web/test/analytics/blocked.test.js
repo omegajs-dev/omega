@@ -37,7 +37,7 @@ const REFUNDABLE = {
   subscription: {
     product: { id: 'premium', name: 'Premium' },
     status: 'cancelled',
-    payment: { frequency: 'monthly', price: 10, provider: 'stripe' },
+    payment: { frequency: 'monthly', unitAmount: 1000, currency: 'USD', provider: 'stripe' },
   },
 };
 
@@ -73,7 +73,7 @@ async function requestRefund(t, { providers = [], ttq } = {}) {
     html: REFUND_FORM,
     routes: {
       'GET /omega/user/orders': { json: { orders: [] } },
-      [REFUND]: { json: { refund: { amount: 10, currency: 'usd', full: true } } },
+      [REFUND]: { json: { refund: { unitAmount: 1000, currency: 'usd', full: true } } },
     },
     // An opt-out region grants everything: a denied category is consent/gating.test.js,
     // this suite is about blocked GLOBALS.

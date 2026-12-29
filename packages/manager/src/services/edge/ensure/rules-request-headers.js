@@ -5,37 +5,29 @@
  *
  * The rule is made first and the key is saved after it. A `.env` with no key takes the one the
  * rule holds, so a second computer never makes another. The key is on no line and in no error.
- * Which brand gets one, and how it is changed: docs/manager/edge.md.
+ * An API that is open never gets a rule whose key its live backend does not hold.
+ * Which brand gets a key, and how it is changed: docs/manager/edge.md.
  */
 const { randomBytes } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 const chalk = require('chalk').default;
-const { EDGE_KEY, EDGE_KEY_HEADER, VISITOR_HEADER, edgeKeys, canHaveEdgeKey } = require('@omega.js/config/edge-key');
+const { accessTitle } = require('@omega.js/config');
+const { EDGE_KEY, EDGE_KEY_HEADER, VISITOR_HEADER, edgeKeys, canHaveEdgeKey, enforcesEdgeKey } = require('@omega.js/config/edge-key');
 const { writeEnvValue, envHome } = require('../../../lib/env-secret.js');
 const { dryRunPlan } = require('../../../lib/run-gates.js');
 const { hideKey } = require('../../../lib/webhook-key.js');
-const { listAll } = require('../lib/cloudflare-api.js');
-const { readLiveKey, lacksKey } = require('../lib/live-key.js');
+const { zoneTlsCoverage } = require('../../cloud/ensure/hosting.js');
+const { REQUEST_PHASE, RULE_NAME, ruleFor, zoneFault, outOfTheBrand, isBehindCloudflare, readKeyRule, sendsOneOf } = require('../lib/edge-rule.js');
+const { readLiveKey, askAboutKey } = require('../lib/live-key.js');
 const { ensureRules, baseRule, baseDiffers, getZoneId, hasZone } = require('../lib/ruleset-helper.js');
+const { runZone } = require('../lib/run-zone.js');
 
 const OLDER_BACKEND = 'The live backend is older than this rule: run npx omega deploy --target=backend, then npx omega manage';
+const LACKS_FIRST_KEY = `The live backend does not hold the first key of ${EDGE_KEY}, so the rule keeps the one it has. For a new key, put it before the old one (${EDGE_KEY}="<new>,<old>"), deploy, then run npx omega manage. If another computer changed the key, copy its line`;
 const TO_BACKEND = 'run npx omega deploy --target=backend, so the backend gets it';
-
-// How the name of every brand's rule begins, its host behind it
-const RULE_NAME = 'omega: key of ';
 
 // A shorter header value, such as `1`, would blank Cloudflare's own words in a refusal
 const SHORTEST_SECRET = 8;
-
-// Cloudflare keeps a header's name as it was written, and a hand can write it in capitals
-const isKeyHeader = (name) => name.toLowerCase() === EDGE_KEY_HEADER;
-
-/** The key a rule sends, undefined for one that sends none. */
-function keyOf(rule) {
-  const [, header] = Object.entries(rule?.action_parameters?.headers || {}).find(([name]) => isKeyHeader(name)) || [];
-
-  return header?.value;
-}
 
 /** What a header is set to: a text, or an expression, which can hold one. */
 const setTo = ({ value, expression }) => [value, expression].filter(Boolean);
@@ -50,13 +42,6 @@ function withoutValues(rule) {
   ]);
 
   return { ...rule, action_parameters: { ...rule.action_parameters, headers: Object.fromEntries(headers) } };
-}
-
-/** Whether Cloudflare passes on the requests to a host, by the zone's own DNS record of it. */
-async function isBehindCloudflare(context, host) {
-  const records = await listAll(context.cloudflareApi, `/zones/${getZoneId(context)}/dns_records?per_page=5000`);
-
-  return records.some((record) => record.name === host && record.proxied === true);
 }
 
 /**
@@ -88,88 +73,157 @@ function hidingValues(context, secrets) {
   return { ...context, cloudflareApi: { makeRequest } };
 }
 
-module.exports = async function ensureRulesRequestHeaders(context) {
-  const { brandConfig, domain, isSubdomainProject, options = {} } = context;
+/** What a brand is told whose `.env` holds a key while its API is not behind Cloudflare. */
+async function closingDeploy(context, host) {
+  const { brandConfig, cloudflareApi, zoneDomain } = context;
+  const closes = 'the next deploy would close the API to everybody';
+  const zone = await runZone(context, zoneDomain);
+
+  const fault = zoneFault(zone);
+  if (fault) return `${EDGE_KEY} is in .env, and ${fault.why}: ${closes}. ${fault.how}, then run npx omega manage`;
+
+  const { covered, refused } = await zoneTlsCoverage(cloudflareApi, zone, host);
+  if (covered) return `${EDGE_KEY} is in .env, and the DNS record of ${host} is not behind Cloudflare: ${closes}. Run npx omega manage --service=cloud first`;
+
+  // Without a certificate it knows of the cloud service keeps the record off Cloudflare
+  const reach = refused
+    ? `omega may not see whether a certificate at Cloudflare reaches ${host} (${accessTitle(refused.key)} has no permission "${refused.permission.name}")`
+    : `no certificate at Cloudflare reaches ${host}`;
+  return `${EDGE_KEY} is in .env, and ${reach}, so its DNS record stays off it: ${closes}. Take ${EDGE_KEY} ${outOfTheBrand(brandConfig)}, then run npx omega deploy --target=backend`;
+}
+
+/**
+ * Why the rule must not send another key than it does: visitors get through by the one it sends,
+ * and Cloud Functions turn away a key they do not hold. A server of the brand's own does not.
+ *
+ * @param {object} context - Handler context
+ * @param {string|undefined} held - The first key of `.env`, undefined with none
+ * @param {object} own - What the live backend answered about that key
+ * @returns {string|undefined} Undefined when it may
+ */
+function keptKey({ brandConfig }, held, own) {
+  if (!enforcesEdgeKey(brandConfig)) return undefined;
+
+  if (!held) {
+    return `The live backend holds a key that is neither in the .env nor in omega's rule at Cloudflare, so nothing is written: copy the ${EDGE_KEY} line from the computer that has it`;
+  }
+  if (own.edgeKey === 'none' || own.edgeKey === 'missing') return LACKS_FIRST_KEY;
+  if (own.edgeKey === 'valid') return undefined;
+
+  const why = own.problem || (own.answered ? 'its answer does not tell' : 'nothing is live at its function\'s address');
+  return `The live backend did not say whether it holds the first key of ${EDGE_KEY} (${why}), so the rule keeps the one it has: run npx omega manage again`;
+}
+
+/**
+ * Make the rule and the key one pair, or say why not.
+ *
+ * @param {object} context - Handler context
+ * @returns {Promise<{ endedWell?: boolean, note?: string, warning?: string }>} `endedWell`: the
+ *   rule sends the first key of `.env`, or a dry run has planned it
+ */
+async function makePair(context) {
+  const { brandConfig, domain, options = {} } = context;
   const { env = process.env } = options;
   const host = `api.${domain}`;
 
-  if (!canHaveEdgeKey(brandConfig)) {
-    console.log(`      ${chalk.dim('⊘ No edge key: the brand has no backend at a cloud project of its own')}`);
-    return;
-  }
-  if (!hasZone(context)) return;
+  if (!canHaveEdgeKey(brandConfig)) return { note: 'No edge key: the brand has no backend at a cloud project of its own' };
+  if (!hasZone(context)) return {};
 
-  // The certificate of a zone ends one name deep, so a subdomain's API is seldom behind it
-  if (isSubdomainProject && !await isBehindCloudflare(context, host)) {
-    console.log(`      ${chalk.dim(`⊘ No edge key: the DNS record of ${host} is not behind Cloudflare`)}`);
-    return;
+  // The first of two is the new one, and the backend takes both
+  const keys = edgeKeys(env[EDGE_KEY]);
+  const [held] = keys;
+
+  // A backend that holds a key turns away whoever does not come through Cloudflare, so a brand
+  // gets none before its visitors do
+  if (!await isBehindCloudflare(context, host)) {
+    return held && enforcesEdgeKey(brandConfig)
+      ? { warning: await closingDeploy(context, host) }
+      : { note: `No edge key: the DNS record of ${host} is not behind Cloudflare` };
   }
 
   // A live backend has to know the key before the zone sends it, so an older one is deployed
   // first, and an answer that does not tell which it is has to be asked for again
   const live = await readLiveKey(context);
-  const reason = live.problem
-    ? `The live backend gave no clear answer (${live.problem}), so nothing is written: run npx omega manage again`
-    : live.answered && live.edgeKey === undefined && OLDER_BACKEND;
-  if (reason) {
-    console.log(`      ${chalk.yellow('⚠')} ${reason}`);
-    return { status: 'warned', reason };
+  if (live.problem) {
+    return { warning: `The live backend gave no clear answer (${live.problem}), so nothing is written: run npx omega manage again` };
   }
 
-  // The first of two is the new one, and the backend takes both
-  const [held] = edgeKeys(env[EDGE_KEY]);
-  const secrets = new Set(edgeKeys(env[EDGE_KEY]));
-  const rule = { name: `${RULE_NAME}${host}`, expression: `(http.host eq "${host}")`, enabled: true };
-  let key;
-  let before;
+  const secrets = new Set(keys);
+  const hiding = hidingValues(context, secrets);
+  const { ruleset, rule: current, key: before } = await readKeyRule(hiding.cloudflareApi, getZoneId(context), host);
 
-  await ensureRules(hidingValues(context, secrets), {
+  if (live.answered && live.edgeKey === undefined) {
+    // `omega deploy` refuses a key that the zone does not send, so it has to go first
+    return { warning: held && enforcesEdgeKey(brandConfig) && !sendsOneOf(current, host, keys)
+      ? `The live backend is older than this rule, and a deploy with ${EDGE_KEY} would close the API to everybody: take ${EDGE_KEY} ${outOfTheBrand(brandConfig)}, then run npx omega deploy --target=backend, then npx omega manage`
+      : OLDER_BACKEND };
+  }
+
+  const key = held || before || randomBytes(32).toString('base64url');
+  secrets.add(key);
+
+  // Asked before the write: the zone sends another key from then on
+  const isOther = key !== before;
+  const own = isOther && held && live.answered ? await askAboutKey(context, key) : {};
+  const kept = isOther && live.edgeKey === 'valid' ? keptKey(context, held, own) : undefined;
+  if (kept) return { warning: kept };
+
+  const rule = ruleFor(host);
+  await ensureRules(hiding, {
     key: 'rules-request-headers',
-    phase: 'http_request_late_transform',
+    phase: REQUEST_PHASE,
     label: 'request header rules',
     name: 'Request Header Rules',
     description: 'Request header rules: omega\'s own, beside the ones of the zone',
     rules: [rule],
+    held: ruleset,
     own: ({ description }) => description === rule.name,
     sibling: ({ description }) => Boolean(description?.startsWith(RULE_NAME)),
     hide: withoutValues,
-    expected: (configRule, currentRule) => {
-      before = keyOf(currentRule);
-      key = held || before || randomBytes(32).toString('base64url');
-      secrets.add(key);
-
-      return {
-        ...baseRule(configRule, currentRule),
-        action: 'rewrite',
-        action_parameters: {
-          headers: {
-            [EDGE_KEY_HEADER]: { operation: 'set', value: key },
-            [VISITOR_HEADER]: { operation: 'set', expression: 'to_string(ip.src)' },
-          },
+    expected: (configRule, currentRule) => ({
+      ...baseRule(configRule, currentRule),
+      action: 'rewrite',
+      action_parameters: {
+        headers: {
+          [EDGE_KEY_HEADER]: { operation: 'set', value: key },
+          [VISITOR_HEADER]: { operation: 'set', expression: 'to_string(ip.src)' },
         },
-      };
-    },
-    differs: (current, expected) => baseDiffers(current, expected)
-      || current.action !== expected.action
-      || !isDeepStrictEqual(current.action_parameters, expected.action_parameters),
+      },
+    }),
+    differs: (standing, expected) => baseDiffers(standing, expected)
+      || standing.action !== expected.action
+      || !isDeepStrictEqual(standing.action_parameters, expected.action_parameters),
   });
 
   // The two are one pair, so a refused rule leaves no key behind
-  if (context.changes.some(({ status }) => status === 'failed')) return;
+  if (context.changes.some(({ status }) => status === 'failed')) return {};
 
   if (held) {
-    if (!options.dryRun && live.answered && key !== before && await lacksKey(context, key)) {
+    if (!options.dryRun && isOther && ['none', 'missing'].includes(live.edgeKey) && own.edgeKey !== 'valid') {
       console.log(`      ${chalk.dim('→')} The live backend does not hold this key yet. Next: ${TO_BACKEND}`);
     }
-    return;
-  }
-
-  if (options.dryRun) {
+  } else if (options.dryRun) {
     dryRunPlan(`save ${EDGE_KEY} in ${envHome(context, EDGE_KEY).place}`);
-    return;
+  } else {
+    const place = writeEnvValue(context, EDGE_KEY, key);
+    env[EDGE_KEY] = key;
+    console.log(`      ${chalk.green('✓')} ${EDGE_KEY} saved in ${place}. Next: ${TO_BACKEND}`);
   }
 
-  const place = writeEnvValue(context, EDGE_KEY, key);
-  env[EDGE_KEY] = key;
-  console.log(`      ${chalk.green('✓')} ${EDGE_KEY} saved in ${place}. Next: ${TO_BACKEND}`);
+  return { endedWell: true };
+}
+
+/**
+ * The step. What it came to stays on the run's `brand`, for the `edge-key` step later in the
+ * walk, which hands the words of this one back as `said`, so none is printed or counted twice.
+ */
+module.exports = async function ensureRulesRequestHeaders(context) {
+  const { endedWell = false, note, warning } = await makePair(context);
+  const words = warning || note;
+  context.brand.edgeStep = { endedWell, said: words };
+
+  if (!words || words === context.said) return;
+
+  console.log(`      ${warning ? `${chalk.yellow('⚠')} ${warning}` : chalk.dim(`⊘ ${note}`)}`);
+  if (warning) return { status: 'warned', reason: warning };
 };

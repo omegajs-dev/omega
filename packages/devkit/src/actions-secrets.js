@@ -12,7 +12,7 @@
  */
 const { execFileSync } = require('node:child_process');
 
-const { assertGhReady, readRefusal } = require('./github-repo.js');
+const { assertGhReady, ghJson, readRefusal } = require('./github-repo.js');
 
 /** Default exec boundary — execFileSync, injectable everywhere below (tests). */
 function defaultExecFn(file, args, options) {
@@ -145,9 +145,25 @@ function publishActionsSecrets(options) {
   return result;
 }
 
+/**
+ * The names of a repo's Actions secrets, which is all GitHub tells of them.
+ * @param {object} options
+ * @param {string} options.repo - `owner/name`
+ * @param {function} [options.execFn] - Injectable exec (tests)
+ * @param {object} [options.env] - As setActionsSecret takes it
+ * @returns {string[]}
+ * @throws {Error} gh's failure, as gh() throws it: no usable `gh`, no such repo, a sign-in that may not look
+ */
+function listActionsSecrets({ repo, execFn, env }) {
+  const secrets = ghJson(['secret', 'list', '--repo', repo, '--json', 'name'], { execFn, env }) || [];
+
+  return secrets.map(({ name }) => name);
+}
+
 module.exports = {
   buildSecretArgs,
   setActionsSecret,
   publishActionsSecrets,
+  listActionsSecrets,
   failedKeys,
 };

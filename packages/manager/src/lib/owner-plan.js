@@ -17,7 +17,7 @@ const SUBSCRIPTION_FIELD_PATHS = [
   'subscription.status',
   'subscription.payment.provider',
   'subscription.payment.frequency',
-  'subscription.payment.price',
+  'subscription.payment.unitAmount',
   'subscription.payment.resourceId',
   'subscription.payment.orderId',
 ];
@@ -55,7 +55,7 @@ async function ensureOwnerPlan(context, { docPath, plan, planPath, label }) {
         payment: {
           provider: 'internal',
           frequency: 'annually',
-          price: 0,
+          unitAmount: 0,
           resourceId: null,
           orderId: null,
         },

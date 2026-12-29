@@ -2,8 +2,8 @@
  * Cloud service fixtures shared by the cloud test files: real brand roots,
  * the brand config, a method-level recording fake of the FirebaseAPI surface,
  * a Cloudflare fake for hosting, the answers a fully converged project gives, and
- * the runs over them. `throughWaits`, the clock of a case about a wait, serves
- * every service's suite.
+ * the runs over them, of the service or of one step alone. `throughWaits`, the
+ * clock of a case about a wait, serves every service's suite.
  */
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
@@ -27,6 +27,8 @@ const EVENTARC_SA = `service-${PROJECT_NUMBER}@gcp-sa-eventarc.iam.gserviceaccou
 // The role that lets the deploy account act as an account, and the one that lets a caller sign tokens as one
 const ACT_AS_ROLE = 'roles/iam.serviceAccountUser';
 const SIGN_ROLE = 'roles/iam.serviceAccountTokenCreator';
+// What lets the deploy account make a scheduled function's job
+const SCHEDULER_ROLE = 'roles/cloudscheduler.admin';
 
 // The rights a functions deploy needs of Google's own accounts, on the project
 const DEPLOY_RIGHTS = [
@@ -60,6 +62,16 @@ const IMAGE_STORE = {
 };
 
 const DEFAULT_ROOT_CONFIG = `{\n  brand: { id: 'fixture-brand' },\n}\n`;
+
+// A brand's file a step writes back to, its comment there to be kept
+const FIREBASE_WRITEBACK_CONFIG = `// Fixture Brand: hand-edited writeback target
+{
+  brand: { id: 'fixture-brand' },
+}
+`;
+
+// The consent screen of a project whose audience is Internal
+const INTERNAL_BRAND = { name: `projects/${PROJECT_NUMBER}/brands/b1`, applicationTitle: 'Fixture Brand', supportEmail: 'owner@example.com', orgInternalOnly: true };
 
 // Every fixture root is a real brand root: the auth redirect confirm and the
 // VAPID paste-back land in config/omega.json5
@@ -357,7 +369,7 @@ function convergedResponses() {
         ...DEPLOY_RIGHTS.map(binding),
         ...[
           'roles/firebase.admin', 'roles/firebaseauth.admin', 'roles/datastore.owner', 'roles/serviceusage.serviceUsageAdmin',
-          'roles/cloudscheduler.admin', 'roles/pubsub.editor', 'roles/cloudtasks.queueAdmin',
+          SCHEDULER_ROLE, 'roles/pubsub.editor', 'roles/cloudtasks.queueAdmin',
         ].map((role) => binding({ role, email: SA_EMAIL })),
       ],
     }),
@@ -392,6 +404,9 @@ function convergedResponses() {
   };
 }
 
+/** The converged project's sign-in settings with email and password turned off. */
+const NO_EMAIL_SIGN_IN = { ...convergedResponses().getIdentityConfig, signIn: { email: { enabled: false, passwordRequired: true } } };
+
 /** Brand root pre-staged with the downloaded service-account key. */
 function stagedRoot(source) {
   const root = tmpRoot(source);
@@ -403,6 +418,29 @@ function stagedRoot(source) {
 const runOnly = (step, firebase, { config = brandConfig(), ...run } = {}) => runService(config, {
   firebase, operations: OPERATIONS.cloud.filter(({ name }) => name === step), ...run,
 });
+
+/** What one step is handed when a case calls its handler itself, past the service's setup. */
+function handlerContext(config, firebase, extra = {}) {
+  return {
+    firebaseApi: firebase,
+    cloudflareApi: null,
+    brandId: 'fixture-brand',
+    brandRoot: tmpRoot(),
+    brandConfig: config,
+    // The run's, which holds the zone it has looked up
+    brand: {},
+    projectId: PROJECT,
+    domain: DOMAIN,
+    apexDomain: DOMAIN,
+    isSubdomainProject: false,
+    targets: [],
+    serviceData: {},
+    options: {},
+    // The runner's list for the one step
+    changes: [],
+    ...extra,
+  };
+}
 
 /** The whole service over a project converged in every way but what `drift` answers. */
 async function walkDrifted(drift, { cloud = {}, cloudflare = convergedCf(), brandRoot = stagedRoot() } = {}) {
@@ -436,9 +474,9 @@ const runtimePolicies = (read) => (projectId, email) => (
 );
 
 module.exports = {
-  DOMAIN, PROJECT, PROJECT_NUMBER, SA_EMAIL, APPSPOT_SA, COMPUTE_SA, PUBSUB_SA, EVENTARC_SA, ACT_AS_ROLE, SIGN_ROLE,
-  ALL_SERVICES, DEPLOY_RIGHTS, IMAGE_STORE, EXPECTED_SDK,
+  DOMAIN, PROJECT, PROJECT_NUMBER, SA_EMAIL, APPSPOT_SA, COMPUTE_SA, PUBSUB_SA, EVENTARC_SA, ACT_AS_ROLE, SIGN_ROLE, SCHEDULER_ROLE,
+  ALL_SERVICES, DEPLOY_RIGHTS, IMAGE_STORE, EXPECTED_SDK, INTERNAL_BRAND, NO_EMAIL_SIGN_IN, FIREBASE_WRITEBACK_CONFIG,
   tmpRoot, stagedRoot, brandConfig, fakeFirebase, fakeCf, convergedCf, runService, convergedResponses, imageRegistry, imageStore, clientAsking,
-  runOnly, walkDrifted, holds, policyWithout, actAsPolicy, runtimePolicies,
+  handlerContext, runOnly, walkDrifted, holds, policyWithout, actAsPolicy, runtimePolicies,
   googleError, denied, unavailable, needsBilling, serviceOff, atThirdLook, throughWaits,
 };

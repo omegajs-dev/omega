@@ -35,6 +35,15 @@ const BUILT_IN_COLLECTIONS = [
 ];
 
 /**
+ * Every collection of a website: the framework's own, then the brand's.
+ * @param {Array<object>} [dynamicCollections] - the brand's own collections (readCollections' output)
+ * @returns {Array<object>}
+ */
+function everyCollection(dynamicCollections = []) {
+  return [...BUILT_IN_COLLECTIONS, ...dynamicCollections];
+}
+
+/**
  * Register the OMEGA collections on an Eleventy config.
  * @param {object} eleventyConfig
  * @param {Map<string, object[]>} collectionsHolder - template-kit's collection view
@@ -142,4 +151,4 @@ function aggregateTaxonomy(api, { tag, field, order }) {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-module.exports = { registerCollections, BUILT_IN_COLLECTIONS };
+module.exports = { registerCollections, everyCollection, BUILT_IN_COLLECTIONS };

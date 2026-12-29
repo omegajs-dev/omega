@@ -14,16 +14,31 @@ const { describe, test, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/web/
 
 const { User, savedAccount } = require('../../../dist/vendor/account/index.js');
 const { settledDoc } = require('../../../dist/vendor/devkit/test/settled-doc.js');
-const { bootCheckout, ELIGIBILITY } = require('../../lib/checkout-boot.js');
+const { bootCheckout, ELIGIBILITY, DISCOUNT } = require('../../lib/checkout-boot.js');
 const { googleAuth, AUTH } = require('../../lib/google-auth.js');
 const { WAKEUP_ROUTE } = require('@omega.js/client/modules/request.js');
 
 const RECAPTCHA = 'GET https://www.google.com/recaptcha/api.js';
 
 // A plan that sells no trial, whose order is priced with nothing to ask.
-const NO_TRIAL = { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10, annually: 100 } };
+const NO_TRIAL = { id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { monthly: 1000, annually: 10000 } };
 
 const orderPaints = ({ paints }) => paints.filter((paint) => paint.order);
+
+/** What the buyer reads, the parts that are hidden left out, and the words of the whole page with them. */
+const wordsOf = ({ call }) => call(() => {
+  const words = ($one) => $one.textContent.replace(/\s+/g, ' ').trim();
+  const shown = (selector) => [...document.querySelectorAll(selector)].filter(($one) => !$one.closest('[hidden]')).map(words);
+
+  return {
+    tiles: shown('.omega-checkout__tile-price'),
+    line: shown('.omega-checkout__product [data-omega-bind="@text checkout.pricing.frequencyPaymentText"]')[0],
+    rows: shown('.omega-receipt__row'),
+    terms: shown('.omega-checkout__fineprint')[0],
+    code: shown('.omega-checkout__row-ok.small')[0],
+    page: words(document.body),
+  };
+});
 
 describe('checkout-paint', () => {
   test('prices, plans and pay buttons paint before eligibility answers', async (t) => {
@@ -36,10 +51,50 @@ describe('checkout-paint', () => {
     const [paint] = paints;
     assert.ok(paint.checkout, 'and it is the build-config half');
     assert.strictEqual(paint.checkout.product.name, 'Premium', 'the product is named, not "Loading..."');
-    assert.strictEqual(paint.checkout.pricing.monthlyPrice, '$10.00', 'the plan tiles carry real prices');
-    assert.strictEqual(paint.checkout.pricing.annualMonthlyRate, '$8.33');
+    assert.strictEqual(paint.checkout.pricing.monthlyPrice, '$10', 'the plan tiles carry real prices');
+    assert.strictEqual(paint.checkout.pricing.annualMonthlyRate, '$8.34');
+    assert.strictEqual(paint.checkout.pricing.savingsBadge, 'Save 17%', '$100 a year against twelve months of $10');
     assert.strictEqual(paint.checkout.frequencies.annually, true, 'the frequency radios know what this product sells');
     assert.strictEqual(paint.checkout.paymentMethods.card, true, 'and the pay buttons know which providers are configured');
+  });
+
+  for (const [annually, tile, line] of [[12000, '$10/mo', '$120.00 annually'], [7900, '$6.59/mo', '$79.00 annually']]) {
+    test(`${annually} a year is ${tile} on its tile, and ${line} on the order`, async (t) => {
+      const checkout = await bootCheckout(t, { product: { ...NO_TRIAL, unitAmount: { annually } } });
+      const words = await wordsOf(checkout);
+
+      assert.deepStrictEqual([words.tiles, words.line], [[tile], line]);
+    });
+  }
+
+  // The two brands that sell the same plan, each with a flat code of 10 on it
+  for (const [currency, sign] of [['EUR', '€'], ['USD', '$']]) {
+    test(`a brand that sells in ${currency} writes ${sign} on every price of the page`, async (t) => {
+      const checkout = await bootCheckout(t, {
+        product: NO_TRIAL,
+        currency,
+        routes: { [DISCOUNT]: { json: { valid: true, code: 'TENOFF', unitAmount: 1000, duration: 'once' } } },
+      });
+      await checkout.until(({ paints }) => assert.ok(paints.some((paint) => paint.order), 'the money line is painted'));
+      await checkout.page.type('#discount-code', 'tenoff');
+      await checkout.page.click('#apply-discount');
+      await checkout.until(({ paints }) => assert.strictEqual(paints.at(-1).checkout.discount.success, true, 'the code is applied'));
+      const words = await wordsOf(checkout);
+
+      assert.deepStrictEqual(words.tiles, [`${sign}8.34/mo`, `${sign}10/mo`]);
+      assert.strictEqual(words.line, `${sign}100.00 annually`);
+      assert.strictEqual(words.code, `Discount applied: ${sign}10.00 off`);
+      assert.deepStrictEqual(words.rows, [`Subtotal ${sign}100.00`, `Discount (TENOFF) -${sign}10.00`, `Total due today ${sign}90.00`]);
+      assert.ok(words.terms.includes(`for ${sign}100.00 plus applicable tax`), words.terms);
+      assert.deepStrictEqual(['€', '$'].filter((one) => words.page.includes(one)), [sign], 'no other sign stands on the page');
+    });
+  }
+
+  test('a brand in euros takes a free trial off in euros', async (t) => {
+    const checkout = await bootCheckout(t, { search: '?product=premium&frequency=monthly', currency: 'EUR' });
+    await checkout.answerEligibility(true);
+
+    assert.deepStrictEqual((await wordsOf(checkout)).rows, ['Subtotal €10.00', 'Free trial -€10.00', 'Total due today €0.00']);
   });
 
   test('the money line and the trial spot are NOT in that first paint', async (t) => {

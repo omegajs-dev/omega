@@ -189,19 +189,16 @@ describe('GET /content/posts: only the posts folder of one web target is read', 
 describe('GET /content/posts: a list GitHub did not give whole is never a miss', () => {
   const filePath = `${POSTS}/2026/guest/2026-01-03-seo-tips.md`;
 
-  test('a list cut short with no match in it is a 500', async () => {
-    const github = githubDouble({ contents: postsAt(filePath), truncated: true });
-    const { code, body } = answerOf(await readAgainst(ONE_WEBSITE, { url: 'https://acme.com/blog/another-post' }, github));
+  // The part left out may hold the post, or a second one of its address
+  for (const [named, address] of [['no match', 'another-post'], ['a match', 'seo-tips']]) {
+    test(`a list cut short with ${named} in it is a 500`, async () => {
+      const github = githubDouble({ contents: postsAt(filePath), truncated: true });
+      const { code, body } = answerOf(await readAgainst(ONE_WEBSITE, { url: `https://acme.com/blog/${address}` }, github));
 
-    assert.strictEqual(code, 500);
-    assert.match(body, /^Error listing posts: /);
-  });
-
-  test('a list cut short with the match in it answers the post', async () => {
-    const github = githubDouble({ contents: postsAt(filePath), truncated: true });
-
-    assertAnswers(await readAgainst(ONE_WEBSITE, { url: 'https://acme.com/blog/seo-tips' }, github), filePath);
-  });
+      assert.strictEqual(code, 500, JSON.stringify(body));
+      assert.match(body, /^Error listing posts: /);
+    });
+  }
 
   test('a list GitHub refuses is a 500 that says why', async () => {
     const github = githubDouble({ contents: postsAt(filePath), listRefusal: 'Resource not accessible by personal access token' });

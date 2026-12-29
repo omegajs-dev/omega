@@ -24,7 +24,7 @@ function noteSnapshot(id, note) {
 
 // A real owner always has a user document before their first note
 async function seedOwner(firestore, uid) {
-  await firestore.set(`users/${uid}`, { auth: { uid } });
+  await firestore.set(`users/${uid}`, { owner: uid, auth: { uid } });
 }
 
 describe('Notes: the on-create event counts each new note for its owner', () => {

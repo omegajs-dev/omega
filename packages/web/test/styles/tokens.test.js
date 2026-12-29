@@ -78,6 +78,10 @@ const NEOBRUTALISM = {
 // that no letter is taken for an edge that is missing
 const BEFORE_WORD = 0.12;
 
+// Chrome paints a few pixels of a round edge a step apart from one picture of a page to the next. The
+// thinnest part of a control, its frame, is many times more of its picture than this.
+const SOFT_EDGES = 0.01;
+
 /** One sheet compiled on its own, its warnings unheard. */
 const compiled = (...file) => sass.compile(path.join(...file), { quietDeps: true, logger: { warn: () => {}, debug: () => {} } }).css;
 
@@ -192,6 +196,13 @@ async function useHighContrast({ call, page }) {
     features: [{ name: 'forced-colors', value: 'active' }, { name: 'prefers-color-scheme', value: 'light' }],
   });
   assert.ok(await call(() => matchMedia('(forced-colors: active)').matches), 'the palette is in force');
+}
+
+/** The share of a picture's pixels that are of another color than in its twin, from 0 to 1. */
+function repainted(picture, twin) {
+  const pixels = Array.from({ length: picture.length / 3 }, (_, index) => [index * 3, (index + 1) * 3]);
+
+  return pixels.filter((at) => !sameColor(picture.subarray(...at), twin.subarray(...at))).length / pixels.length;
 }
 
 /** A control's own fill, and the color of the mark painted on it in one part, undefined where that shows none. */
@@ -490,7 +501,8 @@ describe('controls', () => {
       const shown = await (await builtPage(WITH_SHEET, { mode })).pixels('#switch-off');
 
       assert.strictEqual(shown.length, alone.length, 'the two are of one size');
-      assert.ok(sameColor(shown, alone), 'the switch is painted in other colors than on the page with no sheet');
+      const share = repainted(shown, alone);
+      assert.ok(share < SOFT_EDGES, `${(share * 100).toFixed(1)}% of the switch is painted in other colors than on the page with no sheet`);
     });
 
     test(`the gray part beside a field, and the hint in the search box of the top bar and of the blog, are read (${mode})`, async () => {

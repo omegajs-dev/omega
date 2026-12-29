@@ -6,8 +6,8 @@
  * `cloud.config` under a null id, and `credit` says whether a parent is named.
  * `file(relPath)` reads the company level alone (its `company/` tree); which level's
  * file wins is levels.js's `levelFile`. `~/.omega/brands.json` says where the parent sits.
- * A line keeps its folder while that folder holds the brand, but one in the temp folder gives
- * way to one outside; off this laptop the deploy's generated `config/company-resolved.json5`
+ * A line keeps its folder while that folder holds the brand, and no folder that is made to be
+ * thrown away gets one; off this laptop the deploy's generated `config/company-resolved.json5`
  * and folder stand in for the parent. The contract: docs/manager/company.md.
  */
 
@@ -17,12 +17,11 @@ const JSON5 = require('json5');
 const Logger = require('@omega.js/devkit/logger');
 const { replaceJson } = require('@omega.js/devkit/write-json');
 const { omegaHome } = require('@omega.js/devkit/omega-home');
-const { nearestManifest } = require('@omega.js/devkit/scaffold-guard');
 const { isInTemp } = require('@omega.js/devkit/temp-dir');
+const { realPath } = require('@omega.js/devkit/typed-path');
 const { isPlainObject } = require('./merge.js');
 const { setAtPath } = require('./defaults.js');
 const { getAtPath } = require('./paths.js');
-const { TARGET_TYPE_ROWS } = require('./target-types.js');
 
 const logger = new Logger('company');
 
@@ -58,6 +57,10 @@ const warned = new Set();
 // again through its own company chain ends the walk there, so two brands
 // naming each other each load once and neither throws.
 const loading = new Set();
+
+// The registry files whose every line this process has looked at: a command loads its
+// config many times, and one look is enough.
+const lookedThrough = new Set();
 
 // One warning per process for a registry file that is there but will not parse.
 let warnedUnreadable = false;
@@ -134,37 +137,50 @@ function holdsBrand(root, id) {
 }
 
 /**
- * Whether a folder is part of one of omega's framework packages, as each one's starter
- * config is: a template, never a brand.
- * @param {string} root - The folder of the run.
+ * Whether a folder is part of one of omega's packages, as a starter config and a test
+ * project are: a template, never a brand. Every manifest above it is asked, since a test
+ * project has one of its own.
+ * @param {string} folder - The folder's real path.
  * @returns {boolean}
  */
-function isFrameworkFolder(root) {
-  const nearest = nearestManifest(root);
-  const { name } = (nearest && readJson(nearest.manifestPath)) || {};
-  // A reserved target's row names no package, so a manifest with no name must not match it
-  return Boolean(name) && TARGET_TYPE_ROWS.some((row) => row.framework === name);
+function isInOmegaPackage(folder) {
+  const parent = path.dirname(folder);
+  const { name } = readJson(path.join(folder, 'package.json')) || {};
+
+  return String(name).startsWith('@omega.js/') || (parent !== folder && isInOmegaPackage(parent));
 }
 
 /**
- * Record (or refresh) ONE brand's line in the machine registry, and PRUNE the lines whose
- * root is gone; a framework package's own folder gets none. While the folder a line names
- * still holds the brand, a run in a copy warns and writes nothing, but a run outside the
- * temp folder takes the line back from a copy in it. It NEVER throws: a miss is
- * inheritance-off. A file that will not parse is left alone, or every other brand is lost.
+ * Whether a folder may stand in a machine registry. One that is made to be thrown away, in the
+ * temp folder or in one of omega's packages, may only where the list lies in the temp folder too,
+ * as every test's own does. Each is judged by its real path, so a link counts as where it leads.
+ * @param {string} root - The folder.
+ * @param {string} file - The registry file.
+ * @returns {boolean}
+ */
+function mayStand(root, file) {
+  return isInTemp(path.dirname(file)) || !(isInTemp(root) || isInOmegaPackage(realPath(root)));
+}
+
+/**
+ * Record (or refresh) ONE brand's line in the machine registry; a folder that may not stand in
+ * it gets none, and says nothing. A write PRUNES the lines whose root is gone and those that may
+ * not stand there, and the first call of a process writes for the latter alone. While the folder
+ * a line names still holds the brand, a run in a copy warns and takes no line. It NEVER throws: a
+ * miss is inheritance-off. A file that will not parse is left alone, or every other brand is lost.
  * @param {object} entry - The brand's own facts: `id` (`brand.id`, the key), `root` (its
  *   root on this machine), `name` and `url` (`brand.name`, `brand.url`).
  * @param {object} [options]
  * @param {object} [options.env] - Env object (defaults to process.env).
- * @returns {boolean} True when a line was written.
+ * @returns {boolean} True when the file was written, for a line that only went too.
  */
 function recordBrand({ id, root, name, url }, { env = process.env } = {}) {
   if (!id || !root) return false;
 
   try {
-    if (isFrameworkFolder(root)) return false;
-
     const file = registryFile({ env });
+    if (!mayStand(root, file)) return false;
+
     const registry = fs.existsSync(file) ? readJson(file) : {};
 
     if (!registry) {
@@ -175,35 +191,31 @@ function recordBrand({ id, root, name, url }, { env = process.env } = {}) {
       return false;
     }
 
+    const isStray = (entry) => typeof entry?.root === 'string' && !mayStand(entry.root, file);
     const current = registry[id];
     const line = { root, name: name || null, url: url || null };
-
-    if (current && current.root === line.root && (current.name || null) === line.name && (current.url || null) === line.url) {
-      return false;
-    }
+    const isRight = current && current.root === line.root && (current.name || null) === line.name && (current.url || null) === line.url;
 
     // The native call, so a link and another case of the letters are both the same folder
-    const listed = liveRoot(current);
+    const listed = isRight || isStray(current) ? null : liveRoot(current);
     const held = listed && holdsBrand(listed, id) && fs.realpathSync.native(listed) !== fs.realpathSync.native(root);
-    const takesBack = held && isInTemp(listed) && !isInTemp(root);
 
-    if (held && !takesBack) {
-      if (firstWarning(`copy:${root}`)) {
-        logger.warn(`Brand ${id} is in two folders on this machine. ${REGISTRY_FILE} keeps ${listed}; this run is in ${root}. To use this one, delete or rename the other, then run any omega verb here.`);
-      }
-      return false;
+    if (held && firstWarning(`copy:${root}`)) {
+      logger.warn(`Brand ${id} is in two folders on this machine. ${REGISTRY_FILE} keeps ${listed}; this run is in ${root}. To use this one, delete or rename the other, then run any omega verb here.`);
     }
 
-    registry[id] = { ...line, updatedAt: new Date().toISOString() };
+    const keepsLine = isRight || held;
+    const isFirstLook = !lookedThrough.has(file);
+    lookedThrough.add(file);
 
-    const live = Object.fromEntries(Object.entries(registry).filter(([, entry]) => liveRoot(entry)));
+    if (keepsLine && !(isFirstLook && Object.values(registry).some(isStray))) return false;
+
+    if (!keepsLine) registry[id] = { ...line, updatedAt: new Date().toISOString() };
+
+    const live = Object.fromEntries(Object.entries(registry).filter(([, entry]) => liveRoot(entry) && !isStray(entry)));
     const pruned = Object.keys(registry).filter((key) => !(key in live));
 
     replaceJson(file, live);
-
-    if (takesBack) {
-      logger.warn(`Brand ${id}: ${REGISTRY_FILE} named a copy in the temp folder, ${listed}. It names this folder now: ${root}.`);
-    }
 
     new Logger('company', { env }).debug(`Registry write by ${process.argv[1] || process.argv0} (pid ${process.pid}): kept [${Object.keys(live).join(', ')}], pruned [${pruned.join(', ')}]`);
     return true;

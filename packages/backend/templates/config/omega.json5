@@ -99,9 +99,11 @@
         trial: {
           days: 14,
         },
-        prices: {
-          monthly: 4.99,
-          annually: 49.99,
+        // Whole numbers in the smallest unit of `currency` (US dollars unless you write one
+        // beside `products`): 499 is $4.99
+        unitAmount: {
+          monthly: 499,
+          annually: 4999,
         },
         stripe: {
           productId: null,
@@ -121,9 +123,9 @@
         features: {
           requests: 10000,
         },
-        prices: {
-          monthly: 19.99,
-          annually: 199.99,
+        unitAmount: {
+          monthly: 1999,
+          annually: 19999,
         },
         stripe: {
           productId: null,
@@ -140,8 +142,8 @@
         id: 'credits-100',
         name: '100 Credits',
         type: 'one-time',
-        prices: {
-          once: 9.99,
+        unitAmount: {
+          once: 999,
         },
         stripe: {
           productId: null,
@@ -266,13 +268,6 @@
         sites: [
           'trustpilot.com',
         ],
-      },
-      dataRequest: {
-        // Additional queries to include in GDPR data exports
-        // @omega.js/backend always exports: users, auth record, data-requests, payments-intents, payments-orders
-        // Single doc: { path: 'collection/{uid}', redact: ['field.to.redact'] }
-        // Collection query: { collection: 'my-data', where: [['ownerField', '==', '{uid}']] }
-        queries: [],
       },
     },
   },

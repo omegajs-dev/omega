@@ -8,12 +8,12 @@
  * derived the refund REFUSES rather than guessing at somebody's money.
  */
 const { addInterval } = require('@omega.js/config');
+const { toUnitAmount, toDecimal, moneyText } = require('@omega.js/config/amounts');
 const { redactTextForLog } = require('../../../../helpers/log-redaction.js');
 const { instanceEnv } = require('../../../../libraries/env.js');
-const { FULL_REFUND_DAYS } = require('../../../../libraries/payment/refund-policy.js');
+const { currencyOf } = require('../../../../libraries/payment/money.js');
+const { FULL_REFUND_DAYS, proratedAmount } = require('../../../../libraries/payment/refund-policy.js');
 const PayPalLib = require('../../../../libraries/payment/providers/paypal.js');
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 module.exports = {
   /**
@@ -23,7 +23,7 @@ module.exports = {
    * @param {string} options.resourceId - PayPal subscription ID (e.g., 'I-xxx')
    * @param {string} options.uid - User's UID (for logging)
    * @param {object} options.ctx - Assistant instance for logging
-   * @returns {{ amount: number, currency: string, full: boolean }}
+   * @returns {{ unitAmount: number, currency: string, full: boolean }}
    */
   async processRefund({ resourceId, uid, ctx }) {
     const env = instanceEnv(ctx.omega);
@@ -44,10 +44,11 @@ module.exports = {
 
     const latestTransaction = completedTransactions[0];
     const saleId = latestTransaction.id;
-    const transactionAmount = parseFloat(latestTransaction.amount_with_breakdown?.gross_amount?.value || '0');
-    const currency = latestTransaction.amount_with_breakdown?.gross_amount?.currency_code || 'USD';
+    const paid = latestTransaction.amount_with_breakdown?.gross_amount;
+    const currency = currencyOf({ currency: paid?.currency_code });
+    const paidUnitAmount = toUnitAmount(paid?.value || '0', currency);
 
-    if (transactionAmount <= 0) {
+    if (paidUnitAmount <= 0) {
       throw new Error('No refundable amount on the latest transaction');
     }
 
@@ -55,31 +56,26 @@ module.exports = {
     const transactionDate = new Date(latestTransaction.time);
     const daysSincePayment = (now - transactionDate) / (1000 * 60 * 60 * 24);
 
-    let refundAmount;
+    let unitAmount;
     let isFullRefund;
 
     if (daysSincePayment <= FULL_REFUND_DAYS) {
-      refundAmount = transactionAmount;
+      unitAmount = paidUnitAmount;
       isFullRefund = true;
     } else {
-      // Prorated: remaining days / total days * amount — the same compute the
-      // Stripe and Chargebee providers run, over a period PayPal makes us derive.
+      // Prorated as at Stripe and Chargebee, over a period PayPal makes us derive
       const sub = await PayPalLib.request(`/v1/billing/subscriptions/${resourceId}`, { env });
       const periodEnd = await this.resolvePeriodEnd({ sub, resourceId, periodStart: transactionDate, ctx });
 
-      const totalDays = (periodEnd - transactionDate) / DAY_MS;
-
-      if (totalDays <= 0) {
-        throw new Error(`PayPal billing period for subscription ${resourceId} ends at or before the payment it covers — refusing to prorate`);
+      if (periodEnd <= transactionDate) {
+        throw new Error(`PayPal billing period for subscription ${resourceId} ends at or before the payment it covers, refusing to prorate`);
       }
 
-      const daysRemaining = Math.max(0, (periodEnd - now) / DAY_MS);
-
-      refundAmount = Math.round((daysRemaining / totalDays) * transactionAmount * 100) / 100;
+      unitAmount = proratedAmount(paidUnitAmount, { startUNIX: transactionDate / 1000, endUNIX: periodEnd / 1000 });
       isFullRefund = false;
     }
 
-    if (refundAmount <= 0) {
+    if (unitAmount <= 0) {
       throw new Error('No refundable amount remaining');
     }
 
@@ -89,14 +85,14 @@ module.exports = {
       method: 'POST',
       body: JSON.stringify({
         amount: {
-          value: refundAmount.toFixed(2),
+          value: toDecimal(unitAmount, currency),
           currency_code: currency,
         },
         note_to_payer: 'Subscription refund',
       }),
     });
 
-    ctx.log(`PayPal refund issued: saleId=${saleId}, amount=${refundAmount}, full=${isFullRefund}, uid=${uid}`);
+    ctx.log(`PayPal refund issued: saleId=${saleId}, amount=${moneyText(unitAmount, currency)}, full=${isFullRefund}, uid=${uid}`);
 
     // 4. Cancel the subscription
     try {
@@ -112,8 +108,8 @@ module.exports = {
     }
 
     return {
-      amount: refundAmount,
-      currency: currency.toLowerCase(),
+      unitAmount: unitAmount,
+      currency: currency,
       full: isFullRefund,
     };
   },
@@ -128,7 +124,7 @@ module.exports = {
    * @param {string} options.uid - User's UID (for logging)
    * @param {object} options.order - The payments-orders doc being refunded
    * @param {object} options.ctx - Assistant instance for logging
-   * @returns {{ amount: number, currency: string, full: boolean }}
+   * @returns {{ unitAmount: number, currency: string, full: boolean }}
    */
   async processOneTimeRefund({ resourceId, uid, order, ctx }) {
     const env = instanceEnv(ctx.omega);
@@ -141,10 +137,10 @@ module.exports = {
       throw new Error(`No completed capture found for PayPal order ${resourceId}`);
     }
 
-    const amount = parseFloat(capture.amount?.value || '0');
-    const currency = capture.amount?.currency_code || 'USD';
+    const currency = currencyOf({ currency: capture.amount?.currency_code });
+    const unitAmount = toUnitAmount(capture.amount?.value || '0', currency);
 
-    if (amount <= 0) {
+    if (unitAmount <= 0) {
       throw new Error('No refundable amount on this purchase');
     }
 
@@ -153,18 +149,18 @@ module.exports = {
       method: 'POST',
       body: JSON.stringify({
         amount: {
-          value: amount.toFixed(2),
+          value: toDecimal(unitAmount, currency),
           currency_code: currency,
         },
         note_to_payer: 'Purchase refund',
       }),
     });
 
-    ctx.log(`PayPal one-time refund issued: captureId=${capture.id}, amount=${amount}, orderId=${order?.id}, uid=${uid}`);
+    ctx.log(`PayPal one-time refund issued: captureId=${capture.id}, amount=${moneyText(unitAmount, currency)}, orderId=${order?.id}, uid=${uid}`);
 
     return {
-      amount: amount,
-      currency: currency.toLowerCase(),
+      unitAmount: unitAmount,
+      currency: currency,
       full: true,
     };
   },

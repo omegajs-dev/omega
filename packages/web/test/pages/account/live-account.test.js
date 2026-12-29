@@ -44,7 +44,7 @@ const SUBJECT = '#refund-subject';
 
 // Two purchases a person can ask the money back for, as the backend's history answers them
 const bought = (id, productName) => ({
-  id, productName, type: 'one-time', productId: 'credits', status: 'completed', refunded: false, refundable: true, amount: 9.99, currency: 'USD', date: { timestampUNIX: 1767312000 },
+  id, productName, type: 'one-time', productId: 'credits', status: 'completed', refunded: false, refundable: true, unitAmount: 999, currency: 'USD', date: { timestampUNIX: 1767312000 },
 });
 const [FIRST_ORDER, SECOND] = [bought('1111-2222-3333', '100 Credits'), bought('4444-5555-6666', 'Launch Kit')];
 
@@ -925,7 +925,7 @@ describe('live-account', { skip: RULES_SKIP || needs('firebase', 'java') }, () =
     '"Connect"': {
       press: '#connection-form-twitch button[data-action="connect"]', key: 'GET /omega/user/connections/authorize', answer: { json: { url: ELSEWHERE } }, config: { connections: CONNECTIONS },
     },
-    '"Download"': { press: '#data-request-download-btn', key: `${DATA_REQUEST}/download`, answer: { json: { data: { name: 'Ada' } } } },
+    '"Download"': { press: '#data-request-download-btn', key: `${DATA_REQUEST}/download`, answer: { json: { url: ELSEWHERE } } },
   })) {
     test(`the answer to ${what} that comes once another person has signed in opens no page and saves no file`, async (t) => {
       const { promise: arrived, resolve: arrive } = Promise.withResolvers();

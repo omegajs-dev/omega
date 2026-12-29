@@ -3,14 +3,14 @@
  * Run: npm test -- scripts/agent-plugins-shape.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test, run, describeRun } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, run, describeRun } = require('@omega.js/devkit/test');
 const path = require('path');
 
 const { ROOT, readJson, project } = require('./agent-plugins-fixtures');
 
 const SHAPE_HOOK = path.join(ROOT, 'agent-plugins', 'claude', 'hooks', 'shape', 'run.sh');
 
-const shape = (filePath) => run(SHAPE_HOOK, [], { input: JSON.stringify({ tool_input: { file_path: filePath } }) });
+const shape = (filePath, options) => run(SHAPE_HOOK, [], { input: JSON.stringify({ tool_input: { file_path: filePath } }), ...options });
 
 describe('agent-plugins-shape', () => {
   test('shape: the three always-wrong test shapes bounce in an omega project', () => {
@@ -31,9 +31,13 @@ describe('agent-plugins-shape', () => {
     }
   });
 
-  test('shape: projects without @omega.js deps are never policed', () => {
+  test('shape: projects without @omega.js deps, and a relative path, are never policed', () => {
     const dir = project({ name: 'somebody-else', dependencies: { react: '^19.0.0' } });
     assert.strictEqual(shape(path.join(dir, '__tests__/x.test.js')).status, 0);
+
+    // No manifest and no .git where it runs: a walk up from a relative path ends nowhere
+    const relative = shape('__tests__/x.test.js', { cwd: mkTmp('omega-shape-bare-') });
+    assert.strictEqual(relative.status, 0, `a relative path did not fail open: ${describeRun(relative)}`);
   });
 
   test('shape: hooks.json wires the guard as PreToolUse on Write|Edit', () => {

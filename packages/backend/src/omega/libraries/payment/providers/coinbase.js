@@ -1,6 +1,6 @@
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 const fetchFailure = require('../fetch-failure.js');
-const { productById, resolvePrice } = require('../products.js');
+const { productById, resolveCharge } = require('../products.js');
 const { envReader, instanceEnv } = require('../../env.js');
 const assertLicensedPayments = require('../license.js');
 
@@ -180,7 +180,7 @@ const Coinbase = {
    *
    * @param {object} resource - The charge the caller had in hand
    * @param {object} [options] - { eventType, ctx }
-   * @returns {Promise<{ amount: null, currency: string, reason: null }>}
+   * @returns {Promise<{ unitAmount: null, currency: null, reason: null }>}
    */
   async getRefundDetails(resource, options = {}) {
     const message = `coinbase getRefundDetails(): ${options.eventType || 'an event'} was read as a refund, but Coinbase Commerce has no refund record to ask about (charge=${resource?.id || 'unknown'}) — no amount is recorded`;
@@ -191,7 +191,7 @@ const Coinbase = {
       console.warn(`[@omega.js/backend:payment:coinbase] ${message}`);
     }
 
-    return { amount: null, currency: 'USD', reason: null };
+    return { unitAmount: null, currency: null, reason: null };
   },
 
   /**
@@ -202,6 +202,8 @@ const Coinbase = {
    * @param {object} options.config - @omega.js/backend config (must contain products array)
    * @param {string} options.eventName - Name of the webhook event
    * @param {string} options.eventId - ID of the webhook event
+   * @param {object} [options.intent] - The checkout's payments-intents doc, for the list price:
+   *   what Coinbase answers has the code off already
    * @returns {object} Unified one-time payment object
    */
   toUnifiedOneTime(rawResource, options) {
@@ -211,7 +213,7 @@ const Coinbase = {
     const metadata = rawResource?.metadata || {};
     const productId = metadata.productId || null;
     const product = productById(productId, config, { provider: 'coinbase', resourceType: 'charge', resourceId: rawResource?.id });
-    const price = resolvePrice(productId, 'once', config);
+    const charge = resolveCharge(options.intent, { productId, frequency: 'once', config });
 
     return {
       product: product,
@@ -220,7 +222,7 @@ const Coinbase = {
         provider: 'coinbase',
         orderId: metadata.orderId || null,
         resourceId: rawResource?.id || null,
-        price: price,
+        ...charge,
         updatedBy: {
           event: {
             name: options.eventName || null,

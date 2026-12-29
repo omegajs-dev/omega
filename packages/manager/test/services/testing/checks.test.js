@@ -20,7 +20,8 @@ const {
   HOMEPAGE, GIT_CMD, stageBrand, seedDeployRecord, brandConfig: ownBrand, stageWebTarget, stageBackendTarget, fakeExec, runService,
 } = require('../../lib/testing-fixtures.js');
 const { DOMAIN, ZONE, fakeApi, cloudflareFetch } = require('../../lib/edge-fixture.js');
-const { liveSite, HANG_UP } = require('../../lib/live-site.js');
+const { apiRecord, turnedAway } = require('../../lib/edge-walk.js');
+const { liveSite, throughCloudflare, HANG_UP } = require('../../lib/live-site.js');
 
 // A brand with its DNS elsewhere has no edge key, so its live backend is asked for its health alone
 const EDGE_OFF = { providers: { cloudflare: { enabled: false } } };
@@ -259,6 +260,53 @@ describe('testing', () => {
     ]);
   });
 
+  /**
+   * What the API health check fails with on a brand that can have an edge key.
+   * @param {import('node:test').TestContext} t - The case
+   * @param {string} body - The words its API answers under a 403
+   * @param {{ proxied?: boolean, recorded?: string[] }} [brand] - Whether the answer comes through Cloudflare, and
+   *   the targets this computer has a deploy record of
+   * @returns {Promise<string>}
+   */
+  async function healthFailure(t, body, { proxied = true, recorded = [] } = {}) {
+    const root = stageBrand();
+    seedDeployRecord(root, ...recorded);
+    const site = await liveSite(t, { [API_URL]: { status: 403, body } });
+    const exec = fakeExec({ 'npm view @omega.js/backend version': '5.9.0\n', [GIT_CMD]: '' });
+
+    const report = await runService(
+      ownBrand({ cloud: { config: { projectId: 'fixture-live' } }, targets: { backend: { type: 'backend' } } }),
+      { root, targets: [stageBackendTarget(root)], fetch: proxied ? throughCloudflare(site) : site, exec },
+    );
+
+    const { failed } = report.output.results;
+    assert.deepStrictEqual([report.status, failed.map(({ name }) => name)], ['error', ['backend: API health']]);
+
+    return failed[0].error;
+  }
+
+  // The backend's own words show that it is live, on a computer with no record of a deploy too
+  const { body: TURNED_AWAY } = turnedAway(`api.${DOMAIN}`);
+
+  test('testing: a live backend that turns away what comes through Cloudflare → API health fails, blaming the key', async (t) => {
+    assert.strictEqual(
+      await healthFailure(t, TURNED_AWAY),
+      'the API turns everybody away, since Cloudflare does not send the key of the live backend: run npx omega manage, then npx omega deploy',
+    );
+  });
+
+  test('testing: a live backend that turns away what never came through Cloudflare → API health fails, naming the DNS record and what to do', async (t) => {
+    const error = await healthFailure(t, TURNED_AWAY, { proxied: false });
+
+    assert.ok(error.includes(`the DNS record of api.${DOMAIN} is not behind Cloudflare`), error);
+    assert.match(error, /npx omega/);
+    assert.ok(!error.includes('does not send the key'), error);
+  });
+
+  test('testing: a 403 of somebody else\'s on a DEPLOYED brand → API health fails with the status', async (t) => {
+    assert.strictEqual(await healthFailure(t, 'error code: 1020', { recorded: ['backend'] }), `${API_URL} → 403`);
+  });
+
   // ─── The key of the brand's zone ─────────────────────────────────────────────
 
   /**
@@ -276,13 +324,8 @@ describe('testing', () => {
     });
     const site = await liveSite(t, { [API_URL]: answer });
     // Whether a host is behind Cloudflare shows in two places: the headers it puts on each answer, and its own list of records
-    const fetch = async (...call) => {
-      const response = await site(...call);
-      const marks = proxied ? { server: 'cloudflare', 'cf-ray': '8f0a1b2c3d4e5f60-SJC' } : {};
-      return new Response(response.body, { status: response.status, headers: { ...Object.fromEntries(response.headers), ...marks } });
-    };
-    const record = { id: 'r1', type: 'CNAME', name: `api.${DOMAIN}`, content: 'fixture-live.web.app', proxied };
-    const cloudflare = fakeApi({ responses: { 'GET /zones': [ZONE], [`GET /zones?name=${DOMAIN}`]: [ZONE], 'GET /zones/zone-1/dns_records': [record] } });
+    const fetch = proxied ? throughCloudflare(site) : site;
+    const cloudflare = fakeApi({ responses: { 'GET /zones': [ZONE], [`GET /zones?name=${DOMAIN}`]: [ZONE], 'GET /zones/zone-1/dns_records': [apiRecord(DOMAIN, proxied)] } });
     // The Cloudflare client calls the global fetch, which has no seam
     t.mock.method(globalThis, 'fetch', cloudflareFetch(cloudflare));
     const exec = fakeExec({ 'npm view @omega.js/backend version': '5.9.0\n', [GIT_CMD]: '' });
@@ -326,14 +369,15 @@ describe('testing', () => {
     assert.deepStrictEqual({ status, passed, warned, lines }, { status: 'success', passed: [], warned: [], lines: [] });
   });
 
-  test('testing: a brand whose API is DNS alone → visitor addresses names that, and no two keys that differ', async (t) => {
-    const { passed, lines } = await visitorAddresses(t, 'missing', { proxied: false });
+  for (const [edgeKey, holds] of [['missing', 'a key that does not fit'], ['none', 'no key']]) {
+    test(`testing: a live backend with ${holds} whose API is DNS alone → visitor addresses is a note that names the DNS record`, async (t) => {
+      const { status, passed, warned, lines } = await visitorAddresses(t, edgeKey, { proxied: false });
 
-    assert.deepStrictEqual(passed, []);
-    assert.strictEqual(lines.length, 1, lines.join('\n'));
-    assert.match(lines[0], /DNS/);
-    assert.ok(!lines[0].includes('differ'), lines[0]);
-  });
+      assert.deepStrictEqual({ status, passed, warned }, { status: 'success', passed: [], warned: [] });
+      assert.strictEqual(lines.length, 1, lines.join('\n'));
+      assert.ok(lines[0].includes(`the DNS record of api.${DOMAIN} is not behind Cloudflare`), lines[0]);
+    });
+  }
 
   // ─── Never-deployed vs deployed-but-down ─────────────────
   test('testing: never-deployed brand — live misses NUDGE (warned), never error', async (t) => {

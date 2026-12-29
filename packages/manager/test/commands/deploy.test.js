@@ -6,6 +6,7 @@
  * actually got spawned.
  */
 const { describe, test, mkTmp, ownEnv, applyEnv, captureConsole, stubModule } = require('@omega.js/devkit/test');
+const { recordTools, NO_RECORDED_TOOLS } = require('@omega.js/devkit/test/recorded-tools');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -110,6 +111,11 @@ stubModule(devkitDeployPath, {
 // temp home, never the developer's ~/.omega.
 require('../lib/machine-floor.js');
 
+/** An env of a run's own, whose GitHub, asked for the repo's secrets, answers as `gh` says, by default that it holds none. */
+const deployEnv = (vars, gh = { 'secret list': { stdout: '[]' } }) => ownEnv({ PATH: recordTools({ gh }).env.PATH, ...vars });
+
+const { DOMAIN, ZONE, fakeApi, requestRules, cloudflareFetch, forbidden, serverError } = require('../lib/edge-fixture.js');
+const { ruleOf, apiRecord, nobodyThere } = require('../lib/edge-walk.js');
 const deployCommand = require('../../src/commands/deploy.js');
 const { selectTargets, buildForwardedFlags } = deployCommand;
 const { parseArgv } = require('@omega.js/devkit/argv');
@@ -199,6 +205,12 @@ exports.ensureTarget = async ({ projectDir }) => {
 }
 
 /**
+ * The fake website framework's `@omega.js/web/deploy`: the REAL look for files with one address,
+ * which only reads the target, loaded when the run asks for it.
+ */
+const WEB_DEPLOY_SOURCE = `exports.refuseSharedAddresses = (...asked) => require(${JSON.stringify(require.resolve('@omega.js/web/deploy'))}).refuseSharedAddresses(...asked);\n`;
+
+/**
  * Stage a brand monorepo with a web target and a backend target (LISTED so the
  * web dir sorts before backend: the order comes from TARGET_ORDER), plus fake
  * framework packages. The config names a repo owner, since a snapshot-lane run
@@ -236,6 +248,7 @@ function stageBrand(extra = [], { live = true } = {}) {
     }));
     jetpack.write(path.join(pkgDir, 'bin.js'), fakeBinSource(type));
     jetpack.write(path.join(pkgDir, 'ensure-target.js'), fakeEnsureTargetSource(type));
+    if (type === 'web') jetpack.write(path.join(pkgDir, 'deploy.js'), WEB_DEPLOY_SOURCE);
 
     // The target's own `omega` on its npm-script PATH: `npm run deploy` reaches the fake bin
     const binDir = path.join(brand, 'targets', type, 'node_modules', '.bin');
@@ -281,7 +294,7 @@ async function runDeployCommand(cwd, options = {}) {
   const restoreTee = require('@omega.js/devkit/attach-log-file').mark();
   process.chdir(cwd);
   try {
-    return await deployCommand({ _: ['deploy'], ...options });
+    return await deployCommand({ _: ['deploy'], env: deployEnv(), ...options });
   } finally {
     // The verb tees to <brandRoot>/logs/<verb>.log — release the writers
     // so the next case starts from an unpatched stdout.
@@ -340,7 +353,7 @@ describe('deploy-command', () => {
   test("a target's deploy starts from the shell: the delivery lane's brand .env load never rides into it", async (t) => {
     const { brand } = stageBrand();
     jetpack.write(path.join(brand, '.env'), 'DEPLOY_FOLD_PROBE="brand-made-up"\n');
-    const env = ownEnv({ OMEGA_HOME: mkTmp('mgr-deploy-home-'), DEPLOY_FOLD_PROBE: undefined });
+    const env = deployEnv({ OMEGA_HOME: mkTmp('mgr-deploy-home-'), DEPLOY_FOLD_PROBE: undefined });
     manageSideEffect = realManageLoad;
     t.after(() => { manageSideEffect = () => {}; });
 
@@ -361,7 +374,7 @@ describe('deploy-command', () => {
     manageSideEffect = realManageLoad;
     t.after(() => { manageSideEffect = () => {}; });
 
-    const code = await runDeployCommand(brand, { env: ownEnv({ OMEGA_HOME: mkTmp('mgr-deploy-home-'), DEPLOY_FOLD_PROBE: undefined }) });
+    const code = await runDeployCommand(brand, { env: deployEnv({ OMEGA_HOME: mkTmp('mgr-deploy-home-'), DEPLOY_FOLD_PROBE: undefined }) });
 
     assert.strictEqual(code, undefined, 'all targets green');
     const probes = Object.fromEntries(readCalls(brand).map((call) => [call.name, call.probe]));
@@ -686,7 +699,7 @@ describe('deploy-command', () => {
 `);
 
     // The machine stating what a developer's terminal states.
-    await runDeployCommand(brand, { env: ownEnv({ OMEGA_ENVIRONMENT: 'development' }) });
+    await runDeployCommand(brand, { env: deployEnv({ OMEGA_ENVIRONMENT: 'development' }) });
 
     assert.strictEqual(pushes[0].owner, 'Prod-Org', 'the push goes to the production org');
     assert.strictEqual(composes[0].owner, 'Prod-Org', 'and the composed workflows to the same repo');
@@ -876,6 +889,22 @@ describe('deploy-command', () => {
     assert.deepStrictEqual(readSequence(brand), []);
   });
 
+  // Its own deploy would stop on them, with the backend already live
+  for (const [named, options] of [['a deploy', {}], ['a --dry-run', { 'dry-run': true, dryRun: true }]]) {
+    test(`two posts of one address stop ${named} the same way, by the website's name and both files: no backend is deployed`, async (t) => {
+      const { brand } = stageBrand();
+      const posts = ['_posts/2026/guest/2026-01-10-one-title.md', '_posts/2026/tech/2026-01-12-one-title.md'];
+      for (const file of posts) jetpack.write(path.join(brand, 'targets', 'web', 'src', file), '---\npost:\n  title: "One title"\n---\n\nIts words.\n');
+
+      const { code, lines, printed } = await runCapturingLog(t, brand, options);
+
+      assert.strictEqual(code, 1, printed);
+      assert.strictEqual(lines.filter((line) => /✗ web: .*Permalink collision at \/blog\/one-title/.test(line) && posts.every((file) => line.includes(file))).length, 1, printed);
+      assert.match(printed, /Nothing was pushed and nothing deployed\./);
+      assert.deepStrictEqual(readSequence(brand), []);
+    });
+  }
+
   test('--target=web deploys the website of a brand whose desktop target has a bad line', async () => {
     const { brand } = stageBrand(['desktop']);
     badEntry(brand, 'desktop');
@@ -898,6 +927,156 @@ describe('deploy-command', () => {
 
     assert.strictEqual(code, undefined);
     assert.deepStrictEqual(readCalls(brand).map((call) => call.name).sort(), ['backend', 'desktop', 'web']);
+  });
+
+  // ─── A deploy that would close the API ───────────────────────────────────────
+  const KEYS = ['made-up-new-key', 'made-up-old-key'];
+  const CLOSES = `This deploy would close the API to everybody: Cloudflare does not send api.${DOMAIN} a key of OMEGA_EDGE_KEY. Run npx omega manage, then deploy again`;
+  // Cloudflare's answers as the client's own fetch gets them, which has no seam
+  const LOST = async () => { throw new TypeError('fetch failed', { cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }) }); };
+
+  /**
+   * A staged brand that can have an edge key and holds two, as while one is changed, its zone at Cloudflare and its
+   * live backend, which answers whoever asks.
+   * @param {import('node:test').TestContext} t - The case both are answered for
+   * @param {object} [world] - `keys`, the line of its `.env`; `proxied`, whether the API's DNS record is behind
+   *   Cloudflare, `null` for no record; `sent`, the key the zone's rule sends, unset for no rule; `zone`, more of the
+   *   zone's fields; `answers`, more of `fakeApi`'s; `cloudflare`, a fetch in place of them all; `token`, whether the
+   *   `.env` has one; `live`, whether a backend is; and `gh`, what GitHub answers, as `deployEnv` takes it
+   * @returns {{ brand: string, env: object, asked: function(): number }} The brand's root, the env to run with, and
+   *   how often Cloudflare was asked
+   */
+  function stageKeyedBrand(t, { keys = KEYS.join(','), proxied = true, sent, zone, answers, cloudflare, token = true, live = true, gh } = {}) {
+    const { brand } = stageBrand();
+    const configPath = path.join(brand, 'config', 'omega.json5');
+    fs.writeFileSync(configPath, fs.readFileSync(configPath, 'utf8').replace('targets: {', 'cloud: { provider: \'firebase\', config: { projectId: \'fixture-live\' } },\n  targets: {'));
+    jetpack.write(path.join(brand, '.env'), `OMEGA_EDGE_KEY="${keys}"\n${token ? 'CLOUDFLARE_TOKEN="cfut_made-up"\n' : ''}`);
+
+    const { responses } = requestRules(sent ? [{ ...ruleOf(`api.${DOMAIN}`, sent), id: 'ours-1' }] : null);
+    const zones = [{ ...ZONE, ...zone }];
+    const api = fakeApi({
+      responses: {
+        'GET /zones': zones, [`GET /zones?name=${DOMAIN}`]: zones, 'GET /zones/zone-1/dns_records': proxied === null ? [] : [apiRecord(DOMAIN, proxied)], ...responses, ...answers,
+      },
+    });
+    const zoneFetch = t.mock.fn(cloudflare ?? cloudflareFetch(api));
+    t.mock.method(globalThis, 'fetch', async (url, options) => {
+      const { host } = new URL(url);
+      if (host === 'api.cloudflare.com') return zoneFetch(url, options);
+      if (host === `api.${DOMAIN}` && proxied === null) return nobodyThere(url);
+      return live ? Response.json({ status: 'healthy', edgeKey: 'missing' }) : new Response('', { status: 404 });
+    });
+
+    return {
+      brand,
+      env: deployEnv({ OMEGA_HOME: mkTmp('mgr-deploy-home-'), CLOUDFLARE_TOKEN: undefined, OMEGA_EDGE_KEY: undefined }, gh),
+      asked: () => zoneFetch.mock.callCount(),
+    };
+  }
+
+  for (const [which, { options, says = [CLOSES], ...world }] of Object.entries({
+    'whose API\'s DNS record is DNS alone': { proxied: false, sent: KEYS[0] },
+    'whose zone has no rule for its API': {},
+    'whose zone has no rule for its API, with nothing live yet': { live: false },
+    'on a computer whose .env has the keys from before a change': { sent: 'a-key-of-another-computer' },
+    'whose zone has no rule for its API, as a dry run': { options: { 'dry-run': true, dryRun: true } },
+    'whose zone is paused at Cloudflare': { sent: KEYS[0], zone: { paused: true }, says: ['This deploy would close the API to everybody'] },
+    'whose zone is still pending': { sent: KEYS[0], zone: { status: 'pending' }, says: ['This deploy would close the API to everybody', 'nameservers'] },
+  })) {
+    test(`the deploy of a brand with an edge key ${which} would close its API: it ends first, with nothing written, pushed or started`, async (t) => {
+      const { brand, env } = stageKeyedBrand(t, world);
+
+      const { code, lines, printed } = await runCapturingLog(t, brand, { env, ...options });
+
+      assert.strictEqual(code, 1, printed);
+      assert.strictEqual(lines.filter((line) => says.every((words) => line.includes(words))).length, 1, printed);
+      assert.deepStrictEqual(readSequence(brand), []);
+      assert.deepStrictEqual(KEYS.filter((key) => printed.includes(key)), [], 'no key is told');
+    });
+  }
+
+  for (const [which, proxied] of [['no DNS record', null], ['a DNS record that is DNS alone', false]]) {
+    test(`with nothing live and ${which}, a deploy closes no API: it goes on, and one line says that the API answers nobody until a manage`, async (t) => {
+      const { brand, env } = stageKeyedBrand(t, { proxied, live: false });
+
+      const { code, lines, printed } = await runCapturingLog(t, brand, { env });
+
+      assert.strictEqual(code, undefined, printed);
+      assert.strictEqual(lines.filter((line) => /answers nobody/.test(line) && line.includes('npx omega manage')).length, 1, printed);
+      assert.deepStrictEqual(readCalls(brand).map((call) => call.name), ['backend', 'web']);
+    });
+  }
+
+  // What GitHub lists of the repo's secrets, which its runner deploys with
+  const HELD = { 'secret list': { stdout: JSON.stringify([{ name: 'OMEGA_ADMIN_KEY' }, { name: 'OMEGA_EDGE_KEY' }]) } };
+
+  test('a computer whose .env lacks the edge key that GitHub holds deploys nothing: it names the manage that brings the key, and how a brand with no key drops it', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const { brand, env } = stageKeyedBrand(t, { keys: '', sent: KEYS[0], gh: HELD });
+
+    const { code, printed } = await runCapturingLog(t, brand, { env });
+
+    assert.strictEqual(code, 1, printed);
+    assert.ok(printed.includes('npx omega manage'), printed);
+    assert.ok(printed.includes('gh secret delete OMEGA_EDGE_KEY --repo Fixture-Org/fixture-brand-omega'), printed);
+    assert.deepStrictEqual(readSequence(brand), []);
+  });
+
+  for (const [which, { gh = HELD, options, config = ['', ''] }] of Object.entries({
+    'GitHub holds none either': { gh: { 'secret list': { stdout: JSON.stringify([{ name: 'OMEGA_ADMIN_KEY' }]) } } },
+    'GitHub does not answer': { gh: { 'secret list': { status: 1, stderr: 'gh: Server Error (HTTP 502)\n' } } },
+    'the deploy runs here, with --direct': { options: { direct: true } },
+    'the brand names no repo, on a dry run': { options: { 'dry-run': true, dryRun: true }, config: [/^ {2}repo: .*\n/m, ''] },
+    'the backend is a server of the brand\'s own, which turns nobody away': { config: ['backend: { type: \'backend\' }', 'backend: { type: \'backend\', projectType: \'custom\' }'] },
+  })) {
+    test(`with no edge key in .env the deploy goes on when ${which}`, { skip: NO_RECORDED_TOOLS }, async (t) => {
+      const { brand, env } = stageKeyedBrand(t, { keys: '', sent: KEYS[0], gh });
+      const configPath = path.join(brand, 'config', 'omega.json5');
+      fs.writeFileSync(configPath, fs.readFileSync(configPath, 'utf8').replace(...config));
+
+      const { code, printed } = await runCapturingLog(t, brand, { env, ...options });
+
+      assert.strictEqual(code, undefined, printed);
+      assert.deepStrictEqual(readCalls(brand).map((call) => call.name), ['backend', 'web']);
+    });
+  }
+
+  for (const [which, sent] of Object.entries({ first: KEYS[0], second: KEYS[1] })) {
+    test(`a brand whose zone sends the ${which} of the two keys of its .env deploys`, async (t) => {
+      const { brand, env, asked } = stageKeyedBrand(t, { sent });
+
+      const { code, printed } = await runCapturingLog(t, brand, { env });
+
+      assert.strictEqual(code, undefined, printed);
+      assert.ok(asked() > 0, 'Cloudflare was asked');
+      assert.deepStrictEqual(readCalls(brand).map((call) => call.name), ['backend', 'web']);
+    });
+  }
+
+  for (const [which, { reason, ...world }] of Object.entries({
+    'there is no token to ask with': { reason: /CLOUDFLARE_TOKEN|Cloudflare token/i, token: false, cloudflare: LOST },
+    'Cloudflare answers with an error': { reason: /Internal server error/, answers: { 'GET /zones/zone-1/dns_records': serverError } },
+    'the token may not read the rules': { reason: /CLOUDFLARE_TOKEN|Authentication error/, answers: { 'GET /zones/zone-1/rulesets/phases/http_request_late_transform/entrypoint': forbidden } },
+    'the connection to Cloudflare is lost': { reason: /fetch failed|ECONNRESET/, cloudflare: LOST },
+  })) {
+    test(`when ${which}, one line warns with the reason, and the deploy goes on`, async (t) => {
+      const { brand, env } = stageKeyedBrand(t, world);
+
+      const { code, lines, printed } = await runCapturingLog(t, brand, { env });
+
+      assert.strictEqual(code, undefined, printed);
+      assert.strictEqual(lines.filter((line) => line.includes('⚠') && reason.test(line)).length, 1, printed);
+      assert.deepStrictEqual(readCalls(brand).map((call) => call.name), ['backend', 'web']);
+    });
+  }
+
+  test('a deploy of the website alone closes no API, so Cloudflare is not asked', async (t) => {
+    const { brand, env, asked } = stageKeyedBrand(t);
+
+    const { code, printed } = await runCapturingLog(t, brand, { env, target: 'web' });
+
+    assert.strictEqual(code, undefined, printed);
+    assert.strictEqual(asked(), 0);
+    assert.deepStrictEqual(readCalls(brand).map((call) => call.name), ['web']);
   });
 
   // ─── Units ───────────────────────────────────────────────────────────────────

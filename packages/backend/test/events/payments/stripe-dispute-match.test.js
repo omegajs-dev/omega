@@ -88,7 +88,7 @@ function subscriptionAccount(uids = FROM_CHECKOUT, { customers = [customerNaming
       metadata: naming(uids.subscription),
       start_date: nowUNIX,
       latest_invoice: INVOICE_ID,
-      items: subscriptionItems({ product: '_test_premium', interval: 'month', periodStart: nowUNIX, periodEnd: nowUNIX + 30 * 86400 }),
+      items: subscriptionItems({ product: '_test_premium', interval: 'month', periodStart: nowUNIX, periodEnd: nowUNIX + 30 * 86400, unitAmount: 999, currency: 'usd' }),
     }],
     invoices: [{
       id: INVOICE_ID,
@@ -159,7 +159,8 @@ function pendingDispute(alert) {
     alert: {
       id: ALERT_ID,
       card: { last4: '4242', brand: 'visa' },
-      amount: 9.99,
+      unitAmount: 999,
+      currency: 'USD',
       transactionDate: new Date().toISOString().split('T')[0],
       provider: 'stripe',
       alertType: 'alert.created',
@@ -183,7 +184,7 @@ function subscriber() {
     subscription: {
       product: { id: 'premium', name: 'Premium' },
       status: 'active',
-      payment: { provider: 'stripe', resourceId: SUBSCRIPTION_ID, frequency: 'monthly', price: 9.99 },
+      payment: { provider: 'stripe', resourceId: SUBSCRIPTION_ID, frequency: 'monthly', unitAmount: 999, currency: 'USD' },
     },
   };
 }
@@ -191,17 +192,18 @@ function subscriber() {
 /**
  * Run the real dispute trigger over the pending alert, Stripe answering from `stripe`; `deliveries`
  * is how often Google hands the one event over, all at the same moment, `mailFails` has no mail leave,
- * `saveFails(data)` picks the saves of the alert that fail, and any other option is a field of the alert
+ * `saveFails(data)` picks the saves of the alert that fail, `sellsIn` is the brand's currency, and any
+ * other option is a field of the alert
  * @returns {Promise<{ dispute: object, calls: object[], subject: string, mail: string }>} The alert as it was
  *   left, every line written, and the subject and the text of the brand's mail ('' when none was sent)
  */
-async function runDispute(stripe, { deliveries = 1, mailFails = false, saveFails, ...alert } = {}) {
+async function runDispute(stripe, { deliveries = 1, mailFails = false, saveFails, sellsIn = 'USD', ...alert } = {}) {
   const dispute = pendingDispute(alert);
   const own = await ownFirestore({
     docs: { [`payments-disputes/${ALERT_ID}`]: dispute, [`users/${UID}`]: subscriber() },
     authUids: [UID],
   });
-  const { ctx, calls, sent } = ownMailer({ config: CONFIG, admin: own.admin });
+  const { ctx, calls, sent } = ownMailer({ config: { payment: { ...CONFIG.payment, currency: sellsIn } }, admin: own.admin });
 
   if (deliveries > 1) meetAtReads(own.admin, deliveries, [`payments-disputes/${ALERT_ID}`]);
   if (saveFails) failWrites(own.admin, (docPath, data) => docPath === `payments-disputes/${ALERT_ID}` && saveFails(data));
@@ -230,6 +232,9 @@ async function runDispute(stripe, { deliveries = 1, mailFails = false, saveFails
 /** Whether each refund Stripe was asked for names the disputed charge, by its id or its PaymentIntent's */
 const refundsOfTheCharge = (stripe) => stripe.called('refunds.create').map(({ args: [params] }) => params.charge === CHARGE_ID || params.payment_intent === INTENT_ID);
 
+/** The terms of each search for a charge, sorted: Stripe reads them the same in any order */
+const searchesOf = (stripe) => stripe.called('charges.search').map(({ args: [{ query }] }) => query.split(' AND ').sort());
+
 /** The id each call of `method` was made for */
 const idsAsked = (stripe, method) => stripe.called(method).map(({ args: [id] }) => id);
 
@@ -239,9 +244,16 @@ const linesAfterMatch = (calls) => calls.slice(calls.findIndex(({ line }) => lin
 /** What the brand's mail says beside `label` in its details of the match */
 const mailSays = (mail, label) => mail.match(new RegExp(`<strong>${label}:</strong> (.*?)</li>`))?.[1];
 
+/** The brand's mail says that `sum` went back, on a line that is not the one of the alert's own amount */
+function assertMailSaysGivenBack(mail, sum) {
+  const lines = [...mail.matchAll(/<li>(.*?)<\/li>/g)].map(([, line]) => line).filter((line) => !line.startsWith('<strong>Amount:</strong>'));
+
+  assert.ok(lines.some((line) => line.includes(sum)), `a line says ${sum}, got: ${lines.join('\n')}`);
+}
+
 /** Whom a dispute names in its three places: the saved record, the brand's mail and the lines after the match */
 const whomItNames = ({ dispute, calls, mail }) => ({
-  record: dispute.match?.uid,
+  record: dispute.owner,
   mail: mailSays(mail, 'UID'),
   lines: [...new Set(linesAfterMatch(calls).map(({ uid }) => uid))],
 });
@@ -313,11 +325,64 @@ describe('A Stripe dispute alert reaches the charge and the subscription behind 
 
     await runDispute(stripe, { transactionDate: '2026-01-10' });
 
-    // The terms in any order: Stripe reads them all the same
-    assert.deepStrictEqual(stripe.called('charges.search').map(({ args: [params] }) => params.query.split(' AND ').sort()), [
-      ['amount:999', 'created<1768176000', 'created>1767830400', 'payment_method_details.card.last4:"4242"'],
+    assert.deepStrictEqual(searchesOf(stripe), [
+      ['amount:999', 'created<1768176000', 'created>1767830400', 'currency:"usd"', 'payment_method_details.card.last4:"4242"'],
     ], 'that card, from 2026-01-08T00:00:00Z to 2026-01-12T00:00:00Z, never midnight at UTC+14');
   });
+
+  for (const { currency, asStripeNamesIt, shown } of [
+    { currency: 'USD', asStripeNamesIt: 'usd', shown: '$500.00' },
+    { currency: 'EUR', asStripeNamesIt: 'eur', shown: '€500.00' },
+  ]) {
+    test(`a dispute over ${shown} is searched for, given back and mailed in that sum and that currency`, async () => {
+      const stripe = stripeAccount({ charges: [{ ...disputedCharge({}), amount: 50000, currency: asStripeNamesIt }] });
+      const { dispute, subject, mail } = await runDispute(stripe, { unitAmount: 50000, currency });
+
+      assertResolved(dispute);
+      assert.deepStrictEqual(searchesOf(stripe).map((terms) => terms.filter((term) => /^(amount|currency):/.test(term))), [['amount:50000', `currency:"${asStripeNamesIt}"`]]);
+      assert.deepStrictEqual(stripe.called('refunds.create').map(({ args: [{ amount }] }) => amount), [50000], 'Stripe is asked for the whole sum, once');
+      assert.deepStrictEqual([dispute.match.amountRefunded, dispute.match.currency], [50000, currency], 'which the record holds');
+      assert.strictEqual(mailSays(mail, 'Amount'), shown);
+      assertMailSaysGivenBack(mail, shown);
+      assert.ok(subject.includes(shown), `and so does the subject, got: ${subject}`);
+    });
+  }
+
+  // The number of an alert says nothing about a charge in another currency: what is left of that charge goes back.
+  // An alert that names no currency is stored in the brand's
+  for (const { what, sellsIn, charged, alert, alertSays, givenBack, says } of [
+    {
+      what: 'an alert of 128.44 with no currency, at a brand in yen, on a charge in dollars',
+      sellsIn: 'JPY', charged: { amount: 12844, currency: 'usd' }, alert: { unitAmount: 128, currency: 'JPY' }, alertSays: '¥128', givenBack: [12844, 'USD'], says: '$128.44',
+    },
+    {
+      what: 'an alert of 128.44 with no currency, at a brand in euros, on a charge in dollars',
+      sellsIn: 'EUR', charged: { amount: 12844, currency: 'usd' }, alert: { unitAmount: 12844, currency: 'EUR' }, alertSays: '€128.44', givenBack: [12844, 'USD'], says: '$128.44',
+    },
+    {
+      what: 'an alert that says 108 dollars, on a charge of 100 euros',
+      sellsIn: 'EUR', charged: { amount: 10000, currency: 'eur' }, alert: { unitAmount: 10800, currency: 'USD' }, alertSays: '$108.00', givenBack: [10000, 'EUR'], says: '€100.00',
+    },
+    {
+      what: 'an alert in yen on a charge in dollars, a part of it given back before',
+      sellsIn: 'JPY', charged: { amount: 12844, amount_refunded: 2844, currency: 'usd' }, alert: { unitAmount: 128, currency: 'JPY' }, alertSays: '¥128', givenBack: [10000, 'USD'], says: '$100.00',
+    },
+    {
+      what: 'an alert over a part of a charge in its own currency',
+      sellsIn: 'USD', charged: { amount: 12844, currency: 'usd' }, alert: { unitAmount: 5000, currency: 'USD' }, alertSays: '$50.00', givenBack: [5000, 'USD'], says: '$50.00',
+    },
+  ]) {
+    test(`${what}: ${says} goes back, and the record and the mail say so`, async () => {
+      const stripe = stripeAccount({ charges: [{ ...disputedCharge({}), ...charged }] });
+      const { dispute, mail } = await runDispute(stripe, { sellsIn, chargeId: CHARGE_ID, ...alert });
+
+      assertResolved(dispute);
+      assert.deepStrictEqual(stripe.called('refunds.create').map(({ args: [{ amount }] }) => amount), [givenBack[0]], 'Stripe is asked for it, once');
+      assert.deepStrictEqual([dispute.match.amountRefunded, dispute.match.currency], givenBack);
+      assert.strictEqual(mailSays(mail, 'Amount'), alertSays, 'the sum the alert names stays in the mail');
+      assertMailSaysGivenBack(mail, says);
+    });
+  }
 
   for (const [how, alert, method] of [
     ['by the id the alert names', { chargeId: CHARGE_ID }, 'charge-id'],

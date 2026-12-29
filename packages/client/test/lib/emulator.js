@@ -19,6 +19,7 @@ service cloud.firestore {
     }
     match /users/{uid} { allow read: if request.auth.uid == uid && !isRefused(uid); }
     match /notifications/{token} { allow read, write: if request.auth.uid != null; }
+    match /background-jobs/{id} { allow get: if resource == null || resource.data.owner == null || (request.auth != null && request.auth.uid == resource.data.owner); }
   }
 }`;
 

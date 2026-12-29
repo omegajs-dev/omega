@@ -9,6 +9,7 @@
  * whose provider's steps are overrides that record their calls.
  */
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
+const authorizeRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/authorize/get.js'));
 const postRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/post.js'));
 const refreshRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/refresh/post.js'));
 const deleteRoute = loadHandler(require.resolve('../../../../dist/omega/routes/user/connections/delete.js'));
@@ -68,7 +69,7 @@ async function lane(provider, docs) {
 
   global[CALL_STATE] = steps;
 
-  return { ...await connectionsLane({ providers: { [provider]: providerSource(provider) }, docs }), steps: () => steps };
+  return { ...await connectionsLane({ people: [USER_UID], providers: { [provider]: providerSource(provider) }, docs }), steps: () => steps };
 }
 
 /** The signed-in user, holding <connections>. */
@@ -125,6 +126,15 @@ describe('Connections: a service with no client id set', () => {
     assert.deepStrictEqual(answerOf(own), REFUSAL);
     assert.deepStrictEqual(own.steps(), [], 'the service gets no request');
     assert.deepStrictEqual(await own.changed(), [], 'and the saved connection has not changed, a refresh note included');
+  });
+
+  test('a-connect-that-begins-is-noted-under-its-person-as-owner', async () => {
+    const own = await lane(PUBLIC_CLIENT, {});
+
+    await authorizeRoute({ ctx: own.ctx, user: caller(), data: { provider: PUBLIC_CLIENT, redirect: false } });
+
+    assert.strictEqual(answerOf(own).code, undefined, `the connect begins: ${JSON.stringify(answerOf(own))}`);
+    assert.strictEqual((await own.read(`usage/${USER_UID}`)).owner, USER_UID);
   });
 
   test('a-public-client-trades-a-code-and-refreshes-with-no-secret', async () => {

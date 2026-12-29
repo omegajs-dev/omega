@@ -1,5 +1,6 @@
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { daysFor, intervalFor } = require('@omega.js/config');
+const { brandCurrency } = require('../../../../libraries/payment/money.js');
 const TestLib = require('../../../../libraries/payment/providers/test.js');
 
 /**
@@ -63,6 +64,8 @@ module.exports = {
         interval: interval,
         periodStart: trialing ? trialStart : now,
         periodEnd: trialing ? trialEnd : periodEnd,
+        unitAmount: product.unitAmount[frequency],
+        currency: brandCurrency(ctx.omega.config),
       }),
     };
 

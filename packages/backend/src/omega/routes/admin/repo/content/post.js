@@ -4,6 +4,8 @@
  */
 import { cmsWriteContext, sitePath } from '../../../../helpers/web-target.js';
 import { failureCode } from '../../../../helpers/site-files/index.js';
+import { claimAddress } from '../../../../helpers/post-address.js';
+import { postNameOf, isPostOf } from '../../../../helpers/post-files.js';
 
 export default async ({ ctx, user, data, analytics }) => {
   // WHICH website of the brand, and its files: `path` is SITE-relative, and the
@@ -20,8 +22,15 @@ export default async ({ ctx, user, data, analytics }) => {
 
   ctx.log('main(): Creating file...', data.repoPath);
 
-  // Write the file
-  const written = await files.write([{ path: data.repoPath, bytes: Buffer.from(data.content) }], `📦 admin/repo/content ${data.repoPath}`).catch(e => e);
+  // Write the file. One that is a post takes no address another post has
+  const write = async () => {
+    if (isPostOf(target, data.repoPath)) {
+      await claimAddress(files, { target, slug: postNameOf(data.repoPath).slug, path: data.repoPath });
+    }
+
+    return files.write([{ path: data.repoPath, bytes: Buffer.from(data.content) }], `📦 admin/repo/content ${data.repoPath}`);
+  };
+  const written = await write().catch(e => e);
   if (written instanceof Error) {
     return ctx.respond(written.message, { code: failureCode(written) });
   }

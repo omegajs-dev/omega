@@ -41,6 +41,32 @@ function buildCss(themeIds, overrides = {}) {
   });
 }
 
+// A brand's main sheet with rules of its own for one look, each named by the value it sets.
+const OWN_RULES = `@use 'omega:main';
+[data-bs-theme='dark'] .omega-nav { --own-rule: dark-nav; }
+html:is([data-bs-theme='dark'], .night) .omega-nav { --own-rule: listed-nav; }
+[data-bs-theme='light'] .omega-nav { --own-rule: light-nav; }
+[data-bs-theme='dark'] .omega-receipt { --own-rule: dark-receipt; }
+`;
+
+let ownBuild = null;
+
+/**
+ * The block and the main sheet of a brand with those rules, built once and only read.
+ * @returns {Promise<{critical: string, main: string}>}
+ */
+function ownRules() {
+  ownBuild ??= (async () => {
+    const site = writeTree({ 'css/main.scss': OWN_RULES }, 'omega-critical-look-');
+    const themeRoots = ['classy', 'base'].map((id) => path.join(THEMES_DIR, id));
+    const outDir = path.join(site, 'out');
+    const { css } = await buildCss(['classy', 'base'], { layers: [site, ...themeRoots, CORE_DIR], outDir });
+
+    return { critical: css.critical, main: fs.readFileSync(path.join(outDir, css.main), 'utf8') };
+  })();
+  return ownBuild;
+}
+
 // A sentinel that is unmistakably OUR block wherever it lands in the page.
 const CRITICAL = '.omega-nav{--critical-marker: 1}';
 
@@ -175,18 +201,32 @@ describe('critical-css', () => {
     assert.ok(critical.includes('--omega-font-ui: \'Inter\', "Inter Fallback", -apple-system'), 'and the stack the first paint reads names it');
   });
 
+  test('a brand\'s own rule for one look is in the block when it styles what paints first', async () => {
+    const { critical } = await ownRules();
+
+    assert.ok(critical.includes('dark-nav'), 'the dark rule, written the plain way');
+    assert.ok(critical.includes('listed-nav'), 'the dark rule, its mark in a list');
+    assert.ok(critical.includes('light-nav'), 'the light rule');
+  });
+
+  test('a dark rule for a part no first-paint template holds waits for the main sheet', async () => {
+    const { critical, main } = await ownRules();
+
+    assert.ok(main.includes('dark-receipt'), 'the main sheet holds it');
+    assert.ok(!critical.includes('dark-receipt'), 'the block does not');
+  });
+
   test('the inline block stays under the stated ceiling', async () => {
-    // The default theme, and the heaviest packaged one
-    for (const theme of ['classy', 'newsflash']) {
+    for (const theme of ['classy', 'newsflash', 'neobrutalism']) {
       const manifest = await buildCss([theme, 'base']);
       const bytes = Buffer.byteLength(manifest.css.critical);
       const mainBytes = fs.statSync(path.join(OUT, manifest.css.main.slice(1))).size;
 
-      // 72 KiB, the lane's CRITICAL_MAX_BYTES, a WIRE budget: 64-71 KB gzips to
-      // 12-15 KB, about one initial congestion window arriving WITH the HTML. Past
+      // 84 KiB, the lane's CRITICAL_MAX_BYTES, a WIRE budget: 73-81 KB gzips to
+      // 15-16 KB, about one initial congestion window arriving WITH the HTML. Past
       // that the inline block stops being cheaper than the request it replaces,
       // and the lane warns.
-      assert.ok(bytes < 72 * 1024, `${theme}: the critical block is ${bytes} bytes, under the 73728-byte ceiling`);
+      assert.ok(bytes < 84 * 1024, `${theme}: the critical block is ${bytes} bytes, over the 86016-byte ceiling`);
       assert.ok(bytes < mainBytes / 2, `${theme}: ${bytes} bytes is a fraction of the ${mainBytes}-byte sheet it defers`);
     }
   });

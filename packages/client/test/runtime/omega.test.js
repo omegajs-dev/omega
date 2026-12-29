@@ -4,9 +4,6 @@ const { describe, test, silenceConsole, clientPage, PAGE_CONFIG } = require('../
 // A development page on localhost: the host its return addresses are read against.
 const url = 'http://localhost:3000/test';
 
-// A brand's Firebase project, named and not booted.
-const MY_PROJECT = { config: { projectId: 'my-project' } };
-
 // What isValidRedirectUrl answers for each address, by address.
 const redirectsOf = (call, ...addresses) => call(({ omega }, asked) => (
   Object.fromEntries(asked.map((address) => [address, omega.isValidRedirectUrl(address)]))
@@ -16,7 +13,6 @@ const redirectsOf = (call, ...addresses) => call(({ omega }, asked) => (
 const boot = (call, config) => call(async ({ omega }, given) => { await omega.initialize(given); }, config);
 
 const apiUrl = (call, ...args) => call(({ omega }, ...given) => omega.getApiUrl(...given), ...args);
-const functionsUrl = (call, ...args) => call(({ omega }, ...given) => omega.getFunctionsUrl(...given), ...args);
 
 describe('omega', () => {
   test('The package export > exports the Omega class and no instance', async () => {
@@ -136,50 +132,37 @@ describe('omega', () => {
     assert.deepStrictEqual(await redirectsOf(call, 'https://brand.test/search?q=50%'), { 'https://brand.test/search?q=50%': true });
   });
 
-  test('Omega methods > should return the Functions URL of production, of development, and of the environment asked for', async () => {
-    const { call } = await clientPage({ config: { ...PAGE_CONFIG, cloud: MY_PROJECT } });
-    assert.strictEqual(await functionsUrl(call), 'https://us-central1-my-project.cloudfunctions.net');
-
-    // The resolved map is the only source of a dev port: a real dev
-    // build always bakes one, so a test that wants a number states one.
-    const dev = { ports: { functions: 5001 } };
-    await boot(call, { ...PAGE_CONFIG, environment: 'development', cloud: MY_PROJECT, dev });
-    assert.strictEqual(await functionsUrl(call), 'http://127.0.0.1:5001/my-project/us-central1');
-
-    await boot(call, { ...PAGE_CONFIG, environment: 'production', cloud: MY_PROJECT, dev });
-    assert.strictEqual(await functionsUrl(call, 'development'), 'http://127.0.0.1:5001/my-project/us-central1');
-  });
-
   test('Omega methods > a testing run talks to the local stack only when it was handed a dev port map', async () => {
     const { call } = await clientPage();
     const seen = async (config) => {
-      await boot(call, { ...PAGE_CONFIG, cloud: MY_PROJECT, ...config });
+      await boot(call, { ...PAGE_CONFIG, brand: { ...PAGE_CONFIG.brand, url: 'https://playground.omegajs.dev' }, ...config });
       return call(({ omega }) => omega._localStack());
     };
-    const dev = { ports: { functions: 5001 } };
+    const dev = { ports: { hosting: 5012 } };
 
     // A testing page with no map has no local stack to reach: live, as before.
     assert.strictEqual(await seen({}), false);
-    assert.strictEqual(await functionsUrl(call), 'https://us-central1-my-project.cloudfunctions.net');
+    assert.strictEqual(await apiUrl(call), 'https://api.playground.omegajs.dev');
 
     // The desktop boot lane and the extension's emulator run bake one: local.
     assert.strictEqual(await seen({ dev }), true);
-    assert.strictEqual(await functionsUrl(call), 'http://127.0.0.1:5001/my-project/us-central1');
+    assert.strictEqual(await apiUrl(call), 'http://127.0.0.1:5012');
 
     // Development is local with or without the question; production never is.
     assert.strictEqual(await seen({ environment: 'development' }), true);
     assert.strictEqual(await seen({ environment: 'production', dev }), false);
-    assert.strictEqual(await functionsUrl(call), 'https://us-central1-my-project.cloudfunctions.net');
+    assert.strictEqual(await apiUrl(call), 'https://api.playground.omegajs.dev');
   });
 
-  test('Omega methods > should throw when getFunctionsUrl called without projectId', async () => {
-    const { call } = await clientPage({ config: PAGE_CONFIG });
-    await assert.rejects(functionsUrl(call), { message: /project ID/i });
-  });
-
-  test('Omega methods > should return API URL for development', async () => {
-    const { call } = await clientPage({ config: { ...PAGE_CONFIG, environment: 'development', dev: { ports: { https: 5002 } } } });
+  test('Omega methods > should return the API URL of development, on a development page and on a live one asked for it', async () => {
+    // The resolved map is the only source of a dev port: a real dev
+    // build always bakes one, so a test that wants a number states one.
+    const dev = { ports: { https: 5002 } };
+    const { call } = await clientPage({ config: { ...PAGE_CONFIG, environment: 'development', dev } });
     assert.strictEqual(await apiUrl(call), 'https://localhost:5002');
+
+    await boot(call, { ...PAGE_CONFIG, environment: 'production', dev });
+    assert.strictEqual(await apiUrl(call, 'development'), 'https://localhost:5002');
   });
 
   test('Omega methods > should derive the production API URL from brand.url, never authDomain', async () => {
@@ -271,20 +254,18 @@ describe('omega', () => {
 
   test('Dev ports > should read dev.ports from the baked chrome, which WINS over the runtime channel that only fills what it omits', async () => {
     const { call } = await clientPage({
-      config: { ...PAGE_CONFIG, environment: 'development', cloud: MY_PROJECT, dev: { ports: { functions: 5003, hosting: 5004 } } },
+      config: { ...PAGE_CONFIG, environment: 'development', dev: { ports: { hosting: 5004 } } },
     });
-    const urls = async () => [await functionsUrl(call), await apiUrl(call)];
-    const baked = ['http://127.0.0.1:5003/my-project/us-central1', 'http://127.0.0.1:5004'];
-    assert.deepStrictEqual(await urls(), baked);
+    assert.strictEqual(await apiUrl(call), 'http://127.0.0.1:5004');
 
     // The chrome is written per render by the dev server that served this page
     // (a driver's injected map is a fallback for pages that carry none), and
     // must never be able to mask a wrong (or right) baked map
     const auth = await call(({ omega }) => {
-      window.__OMEGA_DEV_PORTS__ = { functions: 5103, hosting: 5104, auth: 9199 };
+      window.__OMEGA_DEV_PORTS__ = { hosting: 5104, auth: 9199 };
       return omega._devPort('auth');
     });
-    assert.deepStrictEqual(await urls(), baked);
+    assert.strictEqual(await apiUrl(call), 'http://127.0.0.1:5004');
     assert.strictEqual(auth, 9199, 'a key the chrome omits still comes from the runtime channel');
   });
 
@@ -352,12 +333,11 @@ describe('omega', () => {
   });
 
   test('Dev ports > should throw, naming the build step, when no dev map was baked at all', async () => {
-    const { call } = await clientPage({ config: { ...PAGE_CONFIG, environment: 'development', cloud: MY_PROJECT } });
+    const { call } = await clientPage({ config: { ...PAGE_CONFIG, environment: 'development' } });
 
-    // The two URL getters throw too, never answering with a classic number.
+    // The URL getter throws too, never answering with a classic number.
     await assert.rejects(apiUrl(call), { message: /dev port for `hosting`/ });
     await assert.rejects(apiUrl(call), { message: /OMEGA_BUILD_JSON\.config\.dev/ });
-    await assert.rejects(functionsUrl(call), { message: /dev port for `functions`/ });
 
     // Production is untouched: it has no local stack to resolve and never did.
     assert.match(await apiUrl(call, 'production'), /^https:\/\/api\./);
@@ -365,7 +345,7 @@ describe('omega', () => {
 
   test('Dev ports > with no port for the auth emulator the boot fails, and Firebase was never started', async () => {
     const { call } = await clientPage({ url });
-    const cloud = { config: { ...MY_PROJECT.config, apiKey: 'made-up' } };
+    const cloud = { config: { projectId: 'my-project', apiKey: 'made-up' } };
 
     await assert.rejects(boot(call, { ...PAGE_CONFIG, environment: 'development', cloud, dev: { ports: { hosting: 5004 } } }), { message: /dev port for `auth`/ });
     assert.strictEqual(await call(({ omega }) => Boolean(omega.firebaseApp || omega.firebaseAuth)), false, 'so no saved session is restored against the live project');

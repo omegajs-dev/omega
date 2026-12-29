@@ -7,12 +7,17 @@
  * 1. Find a config product that has stripe.legacyProductIds; with none (a brand without
  *    one; the sandbox brand's premium product has one) the whole flow skips
  * 2. Send a customer.subscription.created webhook with the legacy product ID in plan.product
- * 3. Verify: subscription.product.id resolves to the correct (current) product ID
+ * 3. Verify: subscription.product.id resolves to the correct (current) product ID, at the
+ *    price that subscriber pays, never at the one the config sells the product for today
  */
 
 const { subscriptionItems } = require('../../../../dist/omega/libraries/payment/providers/test.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
+
+// What the subscriber has paid each month since before the migration
+const OLD_UNIT_AMOUNT = 123;
+
 describe('Payment journey: webhook with legacy product ID → correct product resolution', () => {
   const state = {};
   const step = steps();
@@ -25,7 +30,7 @@ describe('Payment journey: webhook with legacy product ID → correct product re
     // Find a paid product that has legacy Stripe product IDs configured
     const productWithLegacy = config.payment?.products?.find(
       p => p.id !== 'basic'
-        && p.prices?.monthly
+        && p.unitAmount?.monthly
         && p.stripe?.legacyProductIds?.length > 0,
     );
 
@@ -39,6 +44,7 @@ describe('Payment journey: webhook with legacy product ID → correct product re
 
     assert.ok(state.legacyStripeProductId, 'Legacy product ID should exist');
     assert.notStrictEqual(state.legacyStripeProductId, state.currentStripeProductId, 'Legacy ID should differ from current ID');
+    assert.notStrictEqual(productWithLegacy.unitAmount.monthly, OLD_UNIT_AMOUNT, 'The price of today should differ from the old one');
   }));
 
   test('send-webhook-with-legacy-product-id', step(async () => {
@@ -75,6 +81,8 @@ describe('Payment journey: webhook with legacy product ID → correct product re
             interval: 'month',
             periodStart:Math.floor(Date.now() / 1000),
             periodEnd:Math.floor(futureDate.getTime() / 1000),
+            unitAmount: OLD_UNIT_AMOUNT,
+            currency: 'usd',
           }),
         },
       },
@@ -109,5 +117,15 @@ describe('Payment journey: webhook with legacy product ID → correct product re
     const orderDoc = await firestore.get(`payments-orders/${state.orderId}`);
     assert.ok(orderDoc, `The webhook wrote order ${state.orderId}`);
     assert.strictEqual(orderDoc.unified?.product?.id, state.productId, `Order unified product should be "${state.productId}"`);
+  }));
+
+  test('account-and-order-hold-what-the-subscriber-pays', step(async () => {
+    const { firestore } = await emulator();
+    const { subscription } = await firestore.get(`users/${state.uid}`);
+    const { unified } = await firestore.get(`payments-orders/${state.orderId}`);
+
+    for (const { payment } of [subscription, unified]) {
+      assert.deepStrictEqual([payment.unitAmount, payment.currency], [OLD_UNIT_AMOUNT, 'USD']);
+    }
   }));
 });

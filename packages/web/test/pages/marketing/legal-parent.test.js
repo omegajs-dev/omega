@@ -21,7 +21,23 @@ function companyOf(credit) {
   return { id: 'mini-holdings', name: 'Mini Holdings', url: 'https://miniholdings.example.com', images: {}, credit };
 }
 
+/** The privacy document of a brand, sentence by sentence; `sentry` is its settings there, none for a brand without. */
+async function privacySentences(sentry) {
+  const pages = await buildWith({ ...miniData, ...(sentry && { monitoring: { providers: { sentry } } }) }, {}, 'legal-recording');
+  return documentBody(pages.get('/privacy'), '/privacy').replace(/<[^>]+>/g, ' ').split(/(?<=\.)\s+/);
+}
+
 describe('legal-parent', () => {
+  test('the privacy page of a brand that has visits recorded tells of it, and no other brand\'s says a word more', async () => {
+    const dsn = 'https://key@o1.ingest.sentry.io/1';
+    const without = await privacySentences();
+    const more = async (sentry) => (await privacySentences(sentry)).filter((sentence) => !without.includes(sentence)).join(' ');
+
+    assert.match(await more({ dsn }), /\brecord/i);
+    assert.match(await more({ dsn, replaysSessionSampleRate: 0 }), /\brecord/i, 'the visits an error ends are still recorded');
+    assert.strictEqual(await more({ dsn, replaysSessionSampleRate: 0, replaysOnErrorSampleRate: 0 }), '');
+  });
+
   test('company.credit true → the terms and privacy documents name the parent', async () => {
     const pages = await buildWith({ ...miniData, company: companyOf(true) }, {}, 'legal-parent-credit');
 

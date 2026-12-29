@@ -19,7 +19,8 @@ const { recordDeploy, readDeployRecord } = require('@omega.js/devkit/deploy-reco
 const { resolvePackageRealDir } = require('@omega.js/devkit/local');
 
 const { dryRunPlan } = require('../../../lib/run-gates.js');
-const { API_HEALTH_PATH, FETCH_HEADERS, readLiveKey } = require('../../edge/lib/live-key.js');
+const { isThroughCloudflare } = require('../../../lib/verify-live.js');
+const { API_HEALTH_PATH, FETCH_HEADERS, isWrongAddress, readLiveKey } = require('../../edge/lib/live-key.js');
 
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 1000;
@@ -35,6 +36,13 @@ const EDGE_KEY_WARNINGS = {
   none: 'the live backend has no key: run npx omega manage, then npx omega deploy',
   missing: 'the key at Cloudflare and the one of the live backend differ: run npx omega manage, then npx omega deploy',
 };
+
+/** Why a live backend turns the brand's own address away, told by the way its answer came. */
+function whyClosed(response, host) {
+  return isThroughCloudflare(response)
+    ? 'the API turns everybody away, since Cloudflare does not send the key of the live backend: run npx omega manage, then npx omega deploy'
+    : `the API turns everybody away, since the DNS record of ${host} is not behind Cloudflare: run npx omega manage --service=cloud, which puts it there or says what else to do`;
+}
 
 /**
  * Create the shared check recorder. Prints each check as it lands and
@@ -366,7 +374,8 @@ async function checkBrandAssets(recorder, entry, ctx) {
  * API health check — the deployed backend answers on
  * {apiAddress}{API_HEALTH_PATH}, plus a deployed-version comparison
  * from the health payload. Skipped for shared Firebase projects (the owning
- * brand deploys the backend).
+ * brand deploys the backend). One that turns the question away for want of its
+ * edge key is live, and closed to everybody.
  * @returns {Promise<boolean>} Whether the API answered live.
  */
 async function checkApiHealth(recorder, entry, ctx) {
@@ -401,7 +410,10 @@ async function checkApiHealth(recorder, entry, ctx) {
   const live = !error && response.status >= 200 && response.status < 400;
 
   if (!live) {
-    if (!deployRecord) {
+    // An answer that broke off is no such answer
+    if (!error && await isWrongAddress(response).catch(() => false)) {
+      recorder.fail(name, whyClosed(response, new URL(api).host));
+    } else if (!deployRecord) {
       recorder.warn(name, `not deployed yet: run \`omega deploy\` when ready (${apiUrl})`);
     } else {
       recorder.fail(name, `${apiUrl} → ${error || response.status}`);
@@ -458,12 +470,14 @@ async function checkVisitorAddresses(recorder, entry, ctx) {
 
   const { answered, edgeKey, throughCloudflare, problem } = await readLiveKey({ brandConfig: ctx.brandConfig, options: { env: ctx.env, fetch: ctx.fetchImpl } });
 
+  const warning = EDGE_KEY_WARNINGS[edgeKey];
+
   if (edgeKey === 'valid') {
     recorder.pass(name, 'Cloudflare and the live backend hold the same key');
-  } else if (edgeKey === 'missing' && !throughCloudflare) {
+  } else if (warning && !throughCloudflare) {
     recorder.note(name, `the DNS record of api.${resolvedBrandHost(ctx.brandConfig)} is not behind Cloudflare, so the key waits: npx omega manage --service=cloud puts it there`);
-  } else if (EDGE_KEY_WARNINGS[edgeKey]) {
-    recorder.warn(name, EDGE_KEY_WARNINGS[edgeKey]);
+  } else if (warning) {
+    recorder.warn(name, warning);
   } else {
     recorder.note(name, answered ? 'the live backend does not say: run npx omega deploy' : `could not ask the live backend (${problem || 'nothing is live there'})`);
   }

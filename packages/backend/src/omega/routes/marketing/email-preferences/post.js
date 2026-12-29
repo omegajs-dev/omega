@@ -12,6 +12,7 @@ import fetch from 'wonderful-fetch';
 import crypto from 'crypto';
 import { redactTextForLog } from '../../../helpers/log-redaction.js';
 import { isCapturing } from '../../../libraries/capture-gate.js';
+import { mergeExisting } from '../../../libraries/existing-doc.js';
 import { accountByEmail } from '../../../libraries/look-up.js';
 import rateLimits from '../../../libraries/rate-limits.js';
 
@@ -71,10 +72,10 @@ async function handleAuthenticated({ ctx, omega, user, data, analytics }) {
       // Leave grantedAt untouched — informational record of original grant
     };
 
-  await admin.firestore().doc(`users/${uid}`).set({
+  await mergeExisting(admin.firestore().doc(`users/${uid}`), {
     consent: { marketing: marketingPatch },
     metadata: ctx.metadata({ tag: 'marketing/email-preferences' }),
-  }, { merge: true });
+  });
 
   ctx.log(`email-preferences (auth): ${uid} → ${action}`);
 
@@ -249,10 +250,10 @@ async function mirrorAnonymousToUserDoc({ ctx, omega, email, action }) {
       grantedAt: { ...ctx.meta.startTime, source: 'sendgrid', ip: null, text: null },
     };
 
-  await admin.firestore().doc(`users/${uid}`).set({
+  await mergeExisting(admin.firestore().doc(`users/${uid}`), {
     consent: { marketing: marketingPatch },
     metadata: ctx.metadata({ tag: 'marketing/email-preferences' }),
-  }, { merge: true })
+  })
     .catch((e) => {
       ctx.error(`email-preferences (anon): Failed to mirror to user doc ${uid}:`, e);
     });

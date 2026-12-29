@@ -8,6 +8,7 @@
  */
 import { requireAdmin } from '../../../helpers/guards.js';
 import { summarizeResults } from '../../../libraries/email/marketing/summarize-results.js';
+import { mergeExisting } from '../../../libraries/existing-doc.js';
 import { accountByEmail } from '../../../libraries/look-up.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
@@ -71,7 +72,7 @@ async function findAccount({ ctx, omega, email }) {
  * the marketing webhook providers' revoke write. `grantedAt` stays, for the record.
  */
 async function mirrorRevokedConsent({ ctx, omega, email, uid }) {
-  await omega.firebase.admin.firestore().doc(`users/${uid}`).set({
+  await mergeExisting(omega.firebase.admin.firestore().doc(`users/${uid}`), {
     consent: {
       marketing: {
         status: 'revoked',
@@ -84,7 +85,7 @@ async function mirrorRevokedConsent({ ctx, omega, email, uid }) {
       },
     },
     metadata: ctx.metadata({ tag: 'marketing/contacts:delete' }),
-  }, { merge: true })
+  })
     .then(() => {
       ctx.log(`marketing/contacts delete: Mirrored revoked consent to user ${uid}`);
       ctx.debug(`marketing/contacts delete: The address of user ${uid}:`, email);

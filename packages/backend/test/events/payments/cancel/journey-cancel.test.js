@@ -19,7 +19,7 @@ describe('Payment journey: paid → pending cancel → cancelled', () => {
 
     // Resolve first paid product from config. If the brand has none configured,
     // skip the entire journey: this is a config-gap, not a code failure.
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount);
     if (!paidProduct) {
       return t.skip('No paid product configured in this brand');
     }

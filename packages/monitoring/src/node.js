@@ -15,6 +15,7 @@ const { isIP } = require('node:net');
 const { mapStrings } = require('@omega.js/config/map-strings');
 const { resolveConfig, releaseTag, normalizeUser, withoutHeaders } = require('./core.js');
 const { readGates } = require('./env.js');
+const { withoutQueries } = require('./addresses.js');
 const { createLogger } = require('./logger.js');
 
 const logger = createLogger('node');
@@ -105,7 +106,7 @@ function initialize(options) {
       return withoutPrivate(event, privateHeaders);
     },
     // A trace carries the same copy of the request, and never passes beforeSend
-    beforeSendTransaction: (event) => withoutPrivate(event, privateHeaders),
+    beforeSendTransaction: (event) => withoutQueries(withoutPrivate(event, privateHeaders)),
   });
 
   logger.log(`initialized — env=${resolved.environment} release=${release}`);

@@ -1,18 +1,20 @@
 /**
  * The backend test verb's stack: stage the target, load its config, open a lane,
  * and bring the stack up (none on a custom-server backend, the running emulator
- * when it proves it is this project's, else its own). Methods mixed into
- * TestCommand (test.js) with `Object.assign(TestCommand.prototype, ...)`, so they
- * stay on the instance.
+ * when it proves it is this project's and no test run's, else its own). Methods
+ * mixed into TestCommand (test.js) with `Object.assign(TestCommand.prototype, ...)`,
+ * so they stay on the instance.
  */
 const path = require('path');
 const fs = require('fs');
 const chalk = require('chalk').default;
 const jetpack = require('fs-jetpack');
 const { loadEmulatorPorts } = require('./setup-tests/emulator-config');
-const { readRunningPorts, CLASSIC_PORTS, STRIPE_API_VERSION } = require('@omega.js/config');
+const { readPortsFile, clearPortsFile, portsToEnv, CLASSIC_PORTS, STRIPE_API_VERSION } = require('@omega.js/config');
 const { suitePaths } = require('@omega.js/devkit/test/run-kit');
 const { LANE_ENV } = require('@omega.js/devkit/test/declared-lanes');
+const { emulatorAdmin } = require('../../test/emulator-admin.js');
+const { checkRecords } = require('../../test/record-check.js');
 const { writeTestMode, captureSyncedEnv } = require('../../test/utils/test-mode-file');
 const { declaredLanes } = require('../../utils/test-lanes.js');
 const { runEnv } = require('../utils/test-run.js');
@@ -27,14 +29,14 @@ const stackMethods = {
   /**
    * The run's once-only work, after its paths are checked: stage the target, load
    * its config, open a lane, and bring the stack up (none on a custom-server
-   * backend, the running emulator when it proves it is this project's, else its
-   * own), the lane's forwarder on its resolved ports.
+   * backend, the running emulator when it proves it is this project's and no test
+   * run's, else its own), the lane's forwarder on its resolved ports.
    * @param {Array<{root: string, paths: string[]}>} runs - The planned runs runScopes hands its prepare.
    * @param {string[]} paths - The paths as typed.
    * @param {object} [run] - runScopes' own, as bootEmulator takes it.
    * @returns {Promise<object>} runScopes' prepare answer: an exit code, or the runs
    *   with a lane's folder or the package's own suites, the stack's env, the seed
-   *   standing in for the setups, and the teardown.
+   *   standing in for the setups, the check of what the suites stored, and the teardown.
    */
   async prepareStack(runs, paths, run) {
     const self = this.main;
@@ -48,24 +50,14 @@ const stackMethods = {
     const projectDir = self.firebaseProjectPath;
     const functionsDir = path.join(projectDir, STAGED_DIR);
 
-    // The allowlisted env subset (test-mode-file.js) goes to `<projectDir>/.temp/test-mode.json`:
-    // the running emulator watches it and matches its own `process.env`, within half a second at the latest,
-    // so this command is the one writer of the live mode.
-    {
-      const envSubset = captureSyncedEnv({ env: this.env });
-      writeTestMode(projectDir, envSubset);
-      const extended = !!this.env.TEST_EXTENDED_MODE;
-      this.log(chalk.gray(`  Test mode: ${extended ? 'extended (real external APIs)' : 'normal (external APIs skipped)'}`));
-    }
+    this.log(chalk.gray(`  Test mode: ${this.env.TEST_EXTENDED_MODE ? 'extended (real external APIs)' : 'normal (external APIs skipped)'}`));
 
-    // A RUNNING emulator's published port map wins, `npm start`'s or another test
-    // run's: it may have bumped off the firebase.json values (second-brand boot).
-    // No live map: firebase.json or classic (and the auto-start path re-resolves after boot).
-    let emulatorPorts = loadEmulatorPorts(projectDir);
-    const publishedPorts = readRunningPorts(projectDir);
-    if (publishedPorts) {
-      emulatorPorts = { ...emulatorPorts, ...publishedPorts };
-    }
+    // The published port map of a running `npm start` wins, the one stack a run joins: it may have
+    // bumped off the firebase.json values (second-brand boot). No live map: firebase.json or classic
+    // (and the auto-start path re-resolves after boot). Another test run's is read to keep out of its way.
+    const startPorts = readPortsFile(projectDir, { env: {} });
+    const testPorts = readPortsFile(projectDir, { env: { OMEGA_TEST_PORTS: 'true' } });
+    const emulatorPorts = { ...loadEmulatorPorts(projectDir), ...startPorts };
 
     // Load project configuration
     const projectConfig = this.loadProjectConfig(functionsDir, argv);
@@ -101,7 +93,7 @@ const stackMethods = {
       custom: isCustomProject(projectDir, { env: this.env }),
     };
 
-    const stack = await this.upStack(testConfig, publishedPorts, run);
+    const stack = await this.upStack(testConfig, { startPorts, testPorts }, run);
     if (stack.exitCode !== undefined) return stack;
 
     let lane;
@@ -122,6 +114,8 @@ const stackMethods = {
       runs: planned,
       env,
       setup: (roots) => this.seedStack(stack.config, roots),
+      // A custom-server backend has no emulator to read
+      check: stack.config.custom ? undefined : () => this.checkStack(stack.config),
       done: async (stopped) => {
         lane.stop();
         await stack.done(stopped);
@@ -130,15 +124,30 @@ const stackMethods = {
   },
 
   /**
+   * Hold the documents the suites left in the emulator to omega's own field names.
+   * @param {object} config - The run's config, its ports the ones the stack took.
+   * @returns {Promise<{exitCode: number}>} 1 once a document breaks them, each fault an error line.
+   */
+  async checkStack(config) {
+    const { projectId, storageBucket } = config.cloud.config;
+    const admin = await emulatorAdmin(projectId, config.emulatorPorts, storageBucket);
+    const faults = await checkRecords({ admin, records: config.records });
+
+    faults.forEach((line) => this.logError(line));
+
+    return { exitCode: faults.length > 0 ? 1 : 0 };
+  },
+
+  /**
    * Bring the run's stack up: none on a custom-server backend, the running
-   * emulator when it proves it is this project's, else this project's own.
+   * emulator when it proves it is this project's and no test run's, else one of its own.
    * @param {object} config - The run's config, its ports the expected ones.
-   * @param {object|null} publishedPorts - The port map a running emulator published.
+   * @param {{startPorts: object|null, testPorts: object|null}} published - The port maps of a running `npm start` and of another test run.
    * @param {object} [run] - runScopes' own, as bootEmulator takes it.
    * @returns {Promise<{exitCode: number}|{config: object, done: function(boolean=): Promise<void>}>} The run's
    *   config, its ports the ones the stack took, and the stack's teardown, told whether a stop ended the run; or the code to end on.
    */
-  async upStack(config, publishedPorts, run) {
+  async upStack(config, { startPorts, testPorts }, run) {
     const { projectDir, emulatorPorts } = config;
     const kept = { config, done: async () => {} };
 
@@ -154,13 +163,18 @@ const stackMethods = {
     const portInUse = await this.isEmulatorRunning(emulatorPorts);
     const adoption = decideEmulatorAdoption({
       portInUse: portInUse,
-      ownsPortsFile: !!publishedPorts && publishedPorts.functions === emulatorPorts.functions,
+      ownsPortsFile: startPorts?.functions === emulatorPorts.functions,
+      // A test run is the stack in question when nobody else is on the usual port
+      testRun: testPorts !== null && (!portInUse || testPorts.functions === emulatorPorts.functions),
       runningProjectId: portInUse ? this.readRunningProjectId(emulatorPorts) : null,
       expectedProjectId: config.cloud?.config?.projectId || null,
     });
 
     if (adoption.adopt) {
       this.log(chalk.cyan('Running tests against EXISTING emulator'));
+
+      // Its functions watch this file and take the run's mode, within half a second at the latest
+      writeTestMode(projectDir, captureSyncedEnv({ env: this.env }), { env: portsToEnv(emulatorPorts) });
 
       // A clean emulator.log for this run, when the running emulator watches for the ask
       await this.requestEmulatorLogReset(projectDir);
@@ -169,7 +183,9 @@ const stackMethods = {
       return kept;
     }
 
-    if (adoption.reason === 'project-mismatch') {
+    if (adoption.reason === 'test-run') {
+      this.log(chalk.yellow(`  Another test run of this project is up (hosting ${testPorts.hosting}), with a database of its own: starting one for this run.`));
+    } else if (adoption.reason === 'project-mismatch') {
       this.log(chalk.yellow(`  Port ${emulatorPorts.functions} belongs to project "${adoption.runningProjectId}", not "${config.cloud?.config?.projectId}": booting this project's own emulator on free ports.`));
     } else if (adoption.reason === 'unidentified') {
       this.log(chalk.yellow(`  Port ${emulatorPorts.functions} is in use by a listener that does not identify itself: booting this project's own emulator on free ports.`));
@@ -429,9 +445,16 @@ const stackMethods = {
     };
     handOver(done);
 
+    // The ports file of another live run stays its own: the website of an end-to-end run finds its backend there,
+    // while this run's suites get their ports in their environment. One of an earlier try of this start goes first.
+    const publish = () => {
+      clearPortsFile(config.projectDir, { env });
+      return readPortsFile(config.projectDir, { env }) === null;
+    };
+
     let started;
     try {
-      started = await emulator.startEmulators({ environment: 'testing', stop });
+      started = await emulator.startEmulators({ environment: 'testing', stop, publish });
     } catch (error) {
       // The boot a stop cut short is no failure of its own
       if (!stop?.ask()) this.logError(`Emulator error: ${error.message || error}`);

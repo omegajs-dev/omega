@@ -4,8 +4,11 @@ import OrderId from '../../../libraries/payment/order-id.js';
 import recaptcha from '../../../libraries/recaptcha.js';
 import { instanceEnv } from '../../../libraries/env.js';
 import discountCodes from '../../../libraries/payment/discount-codes.js';
+import { brandCurrency } from '../../../libraries/payment/money.js';
+import { resolveUnitAmount } from '../../../libraries/payment/products.js';
 import registry from '../../../libraries/payment/providers/index.js';
 import { hasAuthUser } from '../../../libraries/auth-user.js';
+import { updateExisting } from '../../../libraries/existing-doc.js';
 import { COLLECTION as CART_COLLECTION } from '@omega.js/client/modules/abandoned-cart.js';
 import { stamp } from '@omega.js/client/modules/stamp.js';
 import { redactTextForLog } from '../../../helpers/log-redaction.js';
@@ -134,8 +137,10 @@ export default async ({ ctx, omega, user, data }) => {
       return ctx.respond(`Invalid discount code: ${discount}`, { code: 400 });
     }
     resolvedDiscount = discountResult;
-    ctx.log(`Discount validated: code=${resolvedDiscount.code}, percent=${resolvedDiscount.percent}, amount=${resolvedDiscount.amount}, duration=${resolvedDiscount.duration}`);
+    ctx.log(`Discount validated: code=${resolvedDiscount.code}, percent=${resolvedDiscount.percent}, unitAmount=${resolvedDiscount.unitAmount}, duration=${resolvedDiscount.duration}`);
   }
+
+  const currency = brandCurrency(omega.config);
 
   // Mint the order id against the intents that already exist. The id keys the
   // intent doc written below, so an unchecked repeat would overwrite another
@@ -145,7 +150,7 @@ export default async ({ ctx, omega, user, data }) => {
   ctx.log(`Generated orderId=${orderId}`);
 
   // Build redirect URLs
-  const confirmationUrl = buildConfirmationUrl(omega.project.websiteUrl, { product, productId, productType, frequency, provider, trial, orderId, discount: resolvedDiscount });
+  const confirmationUrl = buildConfirmationUrl(omega.project.websiteUrl, { product, productId, productType, frequency, provider, trial, orderId, discount: resolvedDiscount, currency });
   const cancelUrl = buildCancelUrl(omega.project.websiteUrl, { productId, frequency });
 
   // Every registry row has an intent module (provider-registry.test.js), so a
@@ -166,6 +171,10 @@ export default async ({ ctx, omega, user, data }) => {
     productId: productId,
     type: productType,
     frequency: frequency,
+    // The list price at the moment of the sale: the order of a thing bought once takes both
+    // from here, since what PayPal and Coinbase answer has the code off already
+    unitAmount: resolveUnitAmount(productId, frequency, omega.config),
+    currency: currency,
     trial: trial,
     attribution: attribution,
     trackingConsent: trackingConsent,
@@ -231,16 +240,12 @@ export default async ({ ctx, omega, user, data }) => {
 
   // Tell the abandoned-cart sweep this shopper is mid-checkout, so it never mails them
   // about the cart they are paying for: waited for, since a function that has answered may do
-  // nothing more. An `update` on purpose: a checkout without the page's cart tracker has no
-  // cart, and this must never CREATE one the sweep would then chase.
-  await admin.firestore().doc(`${CART_COLLECTION}/${uid}`).update({ lastActivityAt: now.timestampUNIX })
-    .then(() => ctx.log(`Updated ${CART_COLLECTION}/${uid}: lastActivityAt=${now.timestampUNIX}`))
-    .catch((e) => {
-      // Not-found is the ordinary case above, not a fault
-      if (e.code !== 5) {
-        ctx.error(`Failed to stamp checkout activity on ${CART_COLLECTION}/${uid}: ${e.message}`);
-      }
-    });
+  // nothing more. A checkout without the page's cart tracker has no cart, and this must never
+  // CREATE one the sweep would then chase.
+  const cartPath = `${CART_COLLECTION}/${uid}`;
+  await updateExisting(admin.firestore().doc(cartPath), { lastActivityAt: now.timestampUNIX })
+    .then((written) => written && ctx.log(`Updated ${cartPath}: lastActivityAt=${now.timestampUNIX}`))
+    .catch((e) => ctx.error(`Failed to stamp checkout activity on ${cartPath}: ${e.message}`));
 
   // Never printed: whoever holds the link can open the checkout. The lines above name its ids
   return ctx.respond({

@@ -9,8 +9,9 @@
  * - Full refund if the last payment was ≤7 days ago
  * - Prorated refund (based on days remaining in billing period) if >7 days ago
  */
+const { moneyText } = require('@omega.js/config/amounts');
 const { instanceEnv } = require('../../../../libraries/env.js');
-const { FULL_REFUND_DAYS } = require('../../../../libraries/payment/refund-policy.js');
+const { FULL_REFUND_DAYS, proratedAmount } = require('../../../../libraries/payment/refund-policy.js');
 const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
 
 module.exports = {
@@ -22,7 +23,7 @@ module.exports = {
    * @param {string} options.uid - User's UID (for logging)
    * @param {object} options.subscription - User's subscription object from Firestore
    * @param {object} options.ctx - Assistant instance for logging
-   * @returns {{ amount: number, currency: string, full: boolean }}
+   * @returns {{ unitAmount: number, currency: string, full: boolean }}
    */
   async processRefund({ resourceId, uid, ctx }) {
     const stripe = StripeLib.init({ env: instanceEnv(ctx.omega) });
@@ -47,21 +48,21 @@ module.exports = {
     // 3. Calculate refund amount
     const invoicePaidAt = invoice.status_transitions?.paid_at || invoice.created;
     const daysSincePayment = (Date.now() / 1000 - invoicePaidAt) / 86400;
-    const invoiceAmount = invoice.amount_paid; // in cents
+    const paidUnitAmount = invoice.amount_paid;
 
-    if (invoiceAmount <= 0) {
+    if (paidUnitAmount <= 0) {
       throw new Error('No refundable amount on the latest invoice');
     }
 
-    let refundAmount;
+    let unitAmount;
     let isFullRefund;
 
     if (daysSincePayment <= FULL_REFUND_DAYS) {
-      refundAmount = invoiceAmount;
+      unitAmount = paidUnitAmount;
       isFullRefund = true;
     } else {
-      // Prorated: remaining days / total days * amount, over the period the payment
-      // bought, which is the subscription item's. The invoice's own period is not it.
+      // Prorated over the period the payment bought, which is the subscription item's. The
+      // invoice's own period is not it.
       const periodStart = sub.items?.data?.[0]?.current_period_start;
       const periodEnd = sub.items?.data?.[0]?.current_period_end;
 
@@ -69,14 +70,11 @@ module.exports = {
         throw new Error(`Stripe subscription ${resourceId} names no current period on its item, so the refund cannot be prorated`);
       }
 
-      const totalDays = (periodEnd - periodStart) / 86400;
-      const daysRemaining = Math.max(0, (periodEnd - Date.now() / 1000) / 86400);
-
-      refundAmount = Math.round((daysRemaining / totalDays) * invoiceAmount);
+      unitAmount = proratedAmount(paidUnitAmount, { startUNIX: periodStart, endUNIX: periodEnd });
       isFullRefund = false;
     }
 
-    if (refundAmount <= 0) {
+    if (unitAmount <= 0) {
       throw new Error('No refundable amount remaining');
     }
 
@@ -89,13 +87,15 @@ module.exports = {
     const refund = await stripe.refunds.create({
       payment_intent: paymentIntentId,
       // A full refund names no amount: the whole payment comes back
-      ...(isFullRefund ? {} : { amount: refundAmount }),
+      ...(isFullRefund ? {} : { amount: unitAmount }),
       reason: 'requested_by_customer',
     }, {
       idempotencyKey: `omega-refund-${resourceId}`,
     });
 
-    ctx.log(`Stripe refund created: refundId=${refund.id}, amount=${refundAmount}, full=${isFullRefund}, uid=${uid}`);
+    const currency = refund.currency.toUpperCase();
+
+    ctx.log(`Stripe refund created: refundId=${refund.id}, amount=${moneyText(unitAmount, currency)}, full=${isFullRefund}, uid=${uid}`);
 
     // 5. Cancel subscription immediately (if not already canceled)
     //    This triggers customer.subscription.deleted webhook → existing pipeline
@@ -105,8 +105,8 @@ module.exports = {
     }
 
     return {
-      amount: refundAmount / 100, // convert cents to dollars for response
-      currency: refund.currency,
+      unitAmount: unitAmount,
+      currency: currency,
       full: isFullRefund,
     };
   },
@@ -121,7 +121,7 @@ module.exports = {
    * @param {string} options.uid - User's UID (for logging)
    * @param {object} options.order - The payments-orders doc being refunded
    * @param {object} options.ctx - Assistant instance for logging
-   * @returns {{ amount: number, currency: string, full: boolean }}
+   * @returns {{ unitAmount: number, currency: string, full: boolean }}
    */
   async processOneTimeRefund({ resourceId, uid, order, ctx }) {
     const stripe = StripeLib.init({ env: instanceEnv(ctx.omega) });
@@ -144,11 +144,13 @@ module.exports = {
       idempotencyKey: `omega-refund-one-time-${resourceId}`,
     });
 
-    ctx.log(`Stripe one-time refund created: refundId=${refund.id}, amount=${refund.amount}, orderId=${order?.id}, uid=${uid}`);
+    const currency = refund.currency.toUpperCase();
+
+    ctx.log(`Stripe one-time refund created: refundId=${refund.id}, amount=${moneyText(refund.amount, currency)}, orderId=${order?.id}, uid=${uid}`);
 
     return {
-      amount: refund.amount / 100, // convert cents to dollars for response
-      currency: refund.currency,
+      unitAmount: refund.amount,
+      currency: currency,
       full: true,
     };
   },

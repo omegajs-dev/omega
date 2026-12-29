@@ -25,15 +25,15 @@ const PERSONA_SESSIONS = {
 const SESSION_HOURS_AGO = [1, 20, 73];
 
 /**
- * The Realtime Database path a signed-in app records itself at. `app` is the
- * session id both sessions routes default to (schemas/user/sessions/get.js), so
+ * The Realtime Database path a brand's own app records itself at while somebody is
+ * signed in. `app` is the session id both sessions routes default to (schemas/user/sessions/get.js), so
  * it is the one the account page's security panel reads.
  */
 const SESSION_PATH = 'sessions/app';
 
 /**
  * The active-session records a persona's other devices leave: the shape
- * `routes/user/sessions` queries (`uid`, for `orderByChild('uid')`) and the
+ * `routes/user/sessions` queries (`owner`, for `orderByChild('owner')`) and the
  * security panel renders (`platform`, `ip`, the check-in stamp). The devices are
  * drawn from the client pool starting AFTER the one the persona signed up on, so
  * they are different machines, and the IPs sit in the persona's own locale block.
@@ -64,7 +64,7 @@ function buildSessionFixtures(key, accounts) {
     const at = getHoursAgo(SESSION_HOURS_AGO[index % SESSION_HOURS_AGO.length]);
 
     sessions[`_test-session-${key}-${index + 1}`] = {
-      uid: account.uid,
+      owner: account.uid,
       platform: client.platform,
       ip: `${locale.ipBlock}.${1 + hashIndex(`${key}#session${index}`, 250)}`,
       timestamp: at.timestamp,

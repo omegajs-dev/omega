@@ -3,16 +3,21 @@
  * host, so every browser surface the client ships into gets one policy.
  *
  * Client-side, ONLY errors from our own framework code report: the send gate is
- * a stack-frame check against our bundle URLs, after the Lighthouse and
- * automated-browser drops. A page outside production never loads the SDK at
- * all (`readGates` below, asked before the client schedules it).
+ * a stack-frame check against our bundle URLs, after the drops of robots.js. A
+ * page outside production never loads the SDK at all (`readGates` below, asked
+ * before the client schedules it). The recorder of visits is replay.js.
  *
  * No `process` and no `require` of an SDK: this file is BUNDLED into a page.
  * The host imports @sentry/browser itself, dynamically, and passes it in.
  */
 
+const { mapStrings } = require('@omega.js/config/map-strings');
 const { DEFAULTS, normalizeUser, createBundleFilter } = require('./core.js');
 const { readEnvironmentGates } = require('./gates.js');
+const { cutStep, withoutQueries } = require('./addresses.js');
+const { withoutLabels } = require('./labels.js');
+const { createRecorder } = require('./replay.js');
+const { isLighthouse, isAutomatedBrowser } = require('./robots.js');
 const { createLogger } = require('./logger.js');
 
 const logger = createLogger('browser');
@@ -26,24 +31,6 @@ const logger = createLogger('browser');
  */
 function readGates(host) {
   return readEnvironmentGates(host, 'config.environment');
-}
-
-/** Lighthouse audits every error it can provoke — none of it is a real user's. */
-function isLighthouse() {
-  try {
-    return typeof navigator !== 'undefined' && navigator.userAgent?.includes('Lighthouse');
-  } catch (e) {
-    return false;
-  }
-}
-
-/** Selenium/Puppeteer/Playwright — an e2e run's errors are the run's, not production's. */
-function isAutomatedBrowser() {
-  try {
-    return typeof navigator !== 'undefined' && navigator.webdriver === true;
-  } catch (e) {
-    return false;
-  }
 }
 
 /**
@@ -122,11 +109,6 @@ function buildInitOptions(params) {
   if (typeof Sentry.browserTracingIntegration === 'function') {
     integrations.push(Sentry.browserTracingIntegration());
   }
-  // Replay costs bandwidth and captures the DOM — strictly opt-in via sample rates.
-  const hasReplays = (options.replaysSessionSampleRate > 0) || (options.replaysOnErrorSampleRate > 0);
-  if (hasReplays && typeof Sentry.replayIntegration === 'function') {
-    integrations.push(Sentry.replayIntegration({ maskAllText: false, blockAllMedia: false }));
-  }
 
   return {
     dsn:              options.dsn,
@@ -134,8 +116,9 @@ function buildInitOptions(params) {
     environment:      environment || options.environment || 'production',
     sampleRate:       options.sampleRate,
     tracesSampleRate: options.tracesSampleRate,
-    ...(options.replaysSessionSampleRate > 0 ? { replaysSessionSampleRate: options.replaysSessionSampleRate } : {}),
-    ...(options.replaysOnErrorSampleRate > 0 ? { replaysOnErrorSampleRate: options.replaysOnErrorSampleRate } : {}),
+    // Read by the recorder (replay.js) when the host adds it, which on a website is after a yes
+    replaysSessionSampleRate: options.replaysSessionSampleRate,
+    replaysOnErrorSampleRate: options.replaysOnErrorSampleRate,
     integrations,
 
     beforeBreadcrumb(breadcrumb) {
@@ -197,6 +180,20 @@ function buildInitOptions(params) {
 
       return event;
     },
+
+    // Every span passes here, the page's own among them, and it is the one door of a click's: that
+    // one leaves by itself, never as a part of a trace. A span names what was clicked, painted or
+    // moved by its place in the page, labels and all
+    beforeSendSpan(span) {
+      return cutStep(mapStrings(span, withoutLabels));
+    },
+
+    // A trace never passes beforeSend. Its last lines name what was clicked as its spans do
+    beforeSendTransaction(event) {
+      const { breadcrumbs, ...trace } = withoutQueries(event);
+
+      return { ...trace, ...(breadcrumbs && { breadcrumbs: mapStrings(breadcrumbs, withoutLabels) }) };
+    },
   };
 }
 
@@ -234,4 +231,4 @@ function installEarlyErrorBuffer(win) {
   return buffer;
 }
 
-module.exports = { readGates, buildInitOptions, isLighthouse, isAutomatedBrowser, scrubAuthParams, installEarlyErrorBuffer };
+module.exports = { readGates, buildInitOptions, createRecorder, scrubAuthParams, installEarlyErrorBuffer };

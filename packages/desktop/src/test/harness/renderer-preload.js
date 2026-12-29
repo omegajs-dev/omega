@@ -269,7 +269,6 @@ contextBridge.exposeInMainWorld('__omegaTestInstance', {
   getVersion:     () => testOmega?.getVersion(),
   getEnvironment: () => testOmega?.getEnvironment(),
   getApiUrl:      (environment) => testOmega?.getApiUrl(environment),
-  getFunctionsUrl:(environment) => testOmega?.getFunctionsUrl(environment),
   getWebsiteUrl:  (environment) => testOmega?.getWebsiteUrl(environment),
   // `omega.desktop` IS the preload's bridge object, under main's names
   desktopIsBridge: () => Boolean(testOmega) && testOmega.desktop === window.desktop,

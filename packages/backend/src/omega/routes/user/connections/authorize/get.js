@@ -53,6 +53,7 @@ export default async ({ ctx, user, data }) => {
 
   // Store CSRF token in user's usage document (auto-cleaned daily)
   await admin.firestore().doc(`usage/${targetUid}`).set({
+    owner: targetUid,
     connections: {
       [data.provider]: {
         csrf: csrfToken,

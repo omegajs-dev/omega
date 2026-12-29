@@ -3,14 +3,12 @@ import { stamp } from '@omega.js/client/modules/stamp.js';
 import account from '../../../helpers/account.js';
 import { redactTextForLog } from '../../../helpers/log-redaction.js';
 import { getAuthUser } from '../../../libraries/auth-user.js';
+import { updateExisting } from '../../../libraries/existing-doc.js';
 import { takeJob } from '../../../libraries/take-job.js';
 import { SIGNUP_JOBS } from '../../../libraries/user-doc.js';
 import { PARTS, HOOK } from '../../../libraries/signup/index.js';
 
 const { User } = account;
-
-// Firestore's code for an update of a document that does not exist
-const NOT_FOUND = 5;
 
 /** The account was deleted while its job ran, and the job with it: nothing is left to do. */
 class JobGone extends Error {}
@@ -21,7 +19,7 @@ class JobGone extends Error {}
  * It runs each part of libraries/signup that has no mark in `done`, then the brand's hook
  * once every other part has one. A part that fails stops no other: the job is `failed` and
  * the sweep (events/cron/frequent/sweep-jobs.js) starts it again. Every mark is an `update`,
- * so a job omega_authOnDelete removed never comes back.
+ * so a job that went with its account never comes back.
  */
 export default async ({ ctx, omega, change, context }) => {
   // Short-circuit: a deleted job, or one that waits for nobody
@@ -147,9 +145,7 @@ async function runMarked(ref, part, options) {
  * @throws {JobGone} When it was removed
  */
 async function updateJob(ref, update) {
-  try {
-    await ref.update({ ...update, 'metadata.updated': stamp() });
-  } catch (e) {
-    throw e.code === NOT_FOUND ? new JobGone() : e;
+  if (!await updateExisting(ref, { ...update, 'metadata.updated': stamp() })) {
+    throw new JobGone();
   }
 }

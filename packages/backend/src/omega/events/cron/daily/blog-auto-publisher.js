@@ -10,6 +10,7 @@ import powertools from 'node-powertools';
 import moment from 'moment';
 import fetch from 'wonderful-fetch';
 import { chosenProvider } from '@omega.js/config';
+import { shuffle } from '@omega.js/client/modules/shuffle.js';
 
 import {
   PROMPT_SOURCE,
@@ -70,7 +71,7 @@ export default async ({ ctx, omega, context }) => {
   for (const entry of contentArray) {
     entry.quantity = entry.quantity || 0;
     entry.sources = entry.sources || [];
-    entry.links = randomize(entry.links || []);
+    entry.links = shuffle(entry.links || []);
     entry.instructions = entry.instructions || '';
     entry.tone = entry.tone || 'professional';
     entry.categories = entry.categories || [];
@@ -204,6 +205,12 @@ async function harvest(ctx, entry, admin, provider, omega, sessionUsed) {
     ctx.log('harvest(): publishArgs', publishArgs);
 
     const uploadedPost = await provider.publishArticle(ctx, publishArgs).catch((e) => e);
+    // A post has this title's address: the next article is to be about something else
+    if (uploadedPost.status === 409) {
+      ctx.warn('harvest(): Article not published, its address is taken', redactTextForLog(uploadedPost));
+      runTitles.push(generatedTitle);
+      continue;
+    }
     if (uploadedPost instanceof Error) {
       ctx.error('harvest(): Error uploading post to blog', redactTextForLog(uploadedPost));
       break;
@@ -281,8 +288,4 @@ function buildPromptFromSource(source, entry) {
     }),
     sourceContent: '',
   };
-}
-
-function randomize(array) {
-  return array.sort(() => Math.random() - 0.5);
 }

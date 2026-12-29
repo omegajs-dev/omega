@@ -13,38 +13,39 @@ const { describe, test } = require('@omega.js/backend/test');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 const { withPayPalRequest, requestReturning, paypalPlanList } = require('../../lib/_webhook-harness.js');
 
-const TRIAL_PRODUCT = { id: 'premium', name: 'Premium', type: 'subscription', trial: { days: 7 }, prices: { monthly: 20 }, paypal: { productId: 'PROD-PREMIUM' } };
-const PLAIN_PRODUCT = { id: 'proof-press', name: 'Proof Press', type: 'subscription', prices: { monthly: 5 }, paypal: { productId: 'PROD-PROOF' } };
+const TRIAL_PRODUCT = { id: 'premium', name: 'Premium', type: 'subscription', trial: { days: 7 }, unitAmount: { monthly: 2000 }, paypal: { productId: 'PROD-PREMIUM' } };
+const PLAIN_PRODUCT = { id: 'proof-press', name: 'Proof Press', type: 'subscription', unitAmount: { monthly: 500 }, paypal: { productId: 'PROD-PROOF' } };
 
 const NOW = 1_700_000_000;
 const TRIALING = { status: 'active', trial: { claimed: true, expires: { timestampUNIX: NOW } }, expires: { timestampUNIX: NOW } };
 const PAYING = { status: 'active', trial: { claimed: false }, expires: { timestampUNIX: NOW + 86400 * 30 } };
 
-function plan(id, amount, trialDays) {
+function plan(id, value, trialDays, currency = 'USD') {
   const cycles = [];
 
   if (trialDays > 0) {
-    cycles.push({ tenure_type: 'TRIAL', sequence: 1, total_cycles: trialDays, frequency: { interval_unit: 'DAY', interval_count: 1 }, pricing_scheme: { fixed_price: { value: '0', currency_code: 'USD' } } });
+    cycles.push({ tenure_type: 'TRIAL', sequence: 1, total_cycles: trialDays, frequency: { interval_unit: 'DAY', interval_count: 1 }, pricing_scheme: { fixed_price: { value: '0', currency_code: currency } } });
   }
 
-  cycles.push({ tenure_type: 'REGULAR', sequence: cycles.length + 1, total_cycles: 0, frequency: { interval_unit: 'MONTH', interval_count: 1 }, pricing_scheme: { fixed_price: { value: amount.toFixed(2), currency_code: 'USD' } } });
+  cycles.push({ tenure_type: 'REGULAR', sequence: cycles.length + 1, total_cycles: 0, frequency: { interval_unit: 'MONTH', interval_count: 1 }, pricing_scheme: { fixed_price: { value: value, currency_code: currency } } });
 
   return { id, status: 'ACTIVE', billing_cycles: cycles };
 }
 
 const PLAN_LISTS = {
-  [paypalPlanList('PROD-PREMIUM')]: { plans: [plan('P-PREMIUM-TRIAL', 20, 7), plan('P-PREMIUM', 20, 0)] },
-  [paypalPlanList('PROD-PROOF')]: { plans: [plan('P-PROOF', 5, 0)] },
+  [paypalPlanList('PROD-PREMIUM')]: { plans: [plan('P-PREMIUM-TRIAL', '20.00', 7), plan('P-PREMIUM', '20.00', 0)] },
+  [paypalPlanList('PROD-PROOF')]: { plans: [plan('P-PROOF', '5.00', 0), plan('P-PROOF-EUR', '5.00', 0, 'EUR')] },
 };
 
 const REVISE = '/v1/billing/subscriptions/I-TEST/revise';
 
-/** Run a switch against the fixed plan lists and return the plan id the revise asked for */
-async function switchTo(product, subscription) {
+/** Run a switch against the fixed plan lists, at a brand that sells in `currency`, and return the plan id the revise asked for */
+async function switchTo(product, subscription, currency = 'USD') {
   const calls = [];
   const request = requestReturning({ ...PLAN_LISTS, [REVISE]: {} }, calls);
+  const { ctx } = ownContext(ownOmega({ config: { payment: { currency, products: [TRIAL_PRODUCT, PLAIN_PRODUCT] } } }));
 
-  await withPayPalRequest(request, () => provider.switchPlan({ resourceId: 'I-TEST', uid: '_test-switcher', subscription, product, frequency: 'monthly', ctx: ownContext(ownOmega()).ctx }));
+  await withPayPalRequest(request, () => provider.switchPlan({ resourceId: 'I-TEST', uid: '_test-switcher', subscription, product, frequency: 'monthly', ctx }));
 
   const revise = calls.find((call) => call.endpoint === REVISE);
 
@@ -64,5 +65,9 @@ describe('PayPal switchPlan(): the twin a plan change lands on', () => {
     // No manage run will ever mint a trial twin for a product with no trial
     // days, so asking for one would 500 every such switch
     assert.strictEqual(await switchTo(PLAIN_PRODUCT, TRIALING), 'P-PROOF', 'The trial ends; the switch still works');
+  });
+
+  test('a-switch-lands-on-the-plan-in-the-brands-currency', async () => {
+    assert.strictEqual(await switchTo(PLAIN_PRODUCT, PAYING, 'EUR'), 'P-PROOF-EUR', 'The euro plan, though the dollar one of the same number comes first');
   });
 });

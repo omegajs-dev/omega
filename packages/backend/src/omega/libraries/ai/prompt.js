@@ -1,14 +1,12 @@
 /**
  * Prompt-segment resolution for the unified AI library.
  *
- * Every provider takes the same two `options.prompt` forms — the legacy object
- * ({ path|content, settings }) and the multi-role array ([{ role, path|content,
- * settings }, ...]) — so normalizing them into canonical segments and loading
- * their content (prompt files included) lives here once, not per provider.
- *
- * Both functions are pure apart from the prompt-file reads `loadContent` makes.
+ * `normalizePrompt` reads the two `options.prompt` forms, for the normalize point and
+ * every provider. `loadContent` reads a prompt file and fills its placeholders, for the
+ * normalize point alone: filled twice, a user's own text would be read as a template.
  */
 const jetpack = require('fs-jetpack');
+const _ = require('lodash');
 const powertools = require('node-powertools');
 
 // Roles permitted in the `options.prompt` array. Order is canonical per the
@@ -39,7 +37,7 @@ function normalizePrompt(input) {
   });
 }
 
-function loadContent(input, _log) {
+function loadContent(input) {
   let content = '';
 
   // Load content
@@ -50,8 +48,6 @@ function loadContent(input, _log) {
     // Load and concatenate all files
     for (const path of pathArray) {
       const exists = jetpack.exists(path);
-
-      _log('Reading prompt from path:', path);
 
       if (!exists) {
         return new Error(`Path ${path} not found`);
@@ -70,7 +66,8 @@ function loadContent(input, _log) {
     content = input.content;
   }
 
-  return powertools.template(content, input.settings).trim();
+  // No settings, no template: even an empty object would fill `{constructor}`
+  return (_.isEmpty(input.settings) ? content : powertools.template(content, input.settings)).trim();
 }
 
 module.exports = {

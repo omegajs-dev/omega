@@ -4,11 +4,11 @@
  * It goes through `deliverConversion`, so the consent gate and the catalog's
  * per-provider walk apply to it. The dedupe id is `user_delete.<uid>`: a
  * redelivered trigger reports the same event, not a second one. The consent
- * snapshot is read BEFORE the delete, which is the moment it stops existing; an
- * ABSENT one GRANTS, so an account predating the consent system still counts.
+ * snapshot is read while the record still stands, before the deletion's job takes
+ * it; an ABSENT one GRANTS, so an account predating the consent system still counts.
  *
- * Real handler, omega, ctx and Firestore delete. The doc is seeded directly and
- * the UserRecord is a plain object, so the emulator's own trigger never races it.
+ * Real handler, omega and ctx. The doc is seeded directly and the UserRecord is a
+ * plain object, so the emulator's own on-delete never races it.
  */
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const onDelete = loadHandler(require.resolve('../../../dist/omega/events/auth/on-delete.js'));
@@ -56,7 +56,7 @@ describe('auth:on-delete fires the canonical user_delete conversion', () => {
       const { delivery } = await runHandler(t, {
         omega: omega,
         uid: uid,
-        doc: { auth: { uid: uid, email: `${uid}@test.invalid` } },
+        doc: { owner: uid, auth: { uid: uid, email: `${uid}@test.invalid` } },
       });
 
       assert.strictEqual(delivery.length, 1, `expected one conversion delivery, got ${delivery.length}: ${delivery.join(' | ')}`);
@@ -70,7 +70,6 @@ describe('auth:on-delete fires the canonical user_delete conversion', () => {
 
       // An account with no snapshot at all is still counted.
       assert.strictEqual(delivery[0].includes('google skipped (consent'), false, `an absent snapshot grants: ${delivery[0]}`);
-      assert.strictEqual(await firestore.exists(`users/${uid}`), false, 'the handler still deletes the doc');
     } finally {
       await firestore.delete(`users/${uid}`);
     }
@@ -85,13 +84,14 @@ describe('auth:on-delete fires the canonical user_delete conversion', () => {
         omega: omega,
         uid: uid,
         doc: {
+          owner: uid,
           auth: { uid: uid, email: `${uid}@test.invalid` },
           trackingConsent: { analytics: false, marketing: false, region: 'opt-in', version: 1 },
         },
       });
 
       assert.strictEqual(delivery.length, 1, delivery.join(' | '));
-      assert.strictEqual(delivery[0].includes('google skipped (consent: analytics)'), true, `the snapshot the doc carried still gates the fire after the doc is gone: ${delivery[0]}`);
+      assert.strictEqual(delivery[0].includes('google skipped (consent: analytics)'), true, `the snapshot the doc carries gates the fire: ${delivery[0]}`);
     } finally {
       await firestore.delete(`users/${uid}`);
     }

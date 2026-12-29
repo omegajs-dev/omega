@@ -7,13 +7,16 @@ import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import omega from '@omega.js/web/runtime';
 import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
-import { productPrice } from '__main_assets__/js/libs/payment-config.js';
+import { billedCurrency, brandMoney, getCurrency, isBrandCurrency, productAmount } from '__main_assets__/js/libs/payment-config.js';
 import initializeTooltips from '__main_assets__/js/libs/initialize-tooltips.js';
 import { event } from '__main_assets__/js/libs/analytics.js';
-import { SUBSCRIPTION_CADENCES, INTERVAL_PER_CADENCE, soldCadences } from '@omega.js/client/modules/payment-cadences.js';
+import { SUBSCRIPTION_CADENCES, INTERVAL_PER_CADENCE, annualSavingsPercent, soldCadences } from '@omega.js/client/modules/payment-cadences.js';
 import { resolveFeatures } from '@omega.js/client/modules/features.js';
+import { discountText, moneyText } from '@omega.js/client/modules/price-text.js';
+import { shuffle } from '@omega.js/client/modules/shuffle.js';
 import { stamp } from '@omega.js/client/modules/stamp.js';
 import { FREE_PLAN } from '@omega.js/client/modules/subscription.js';
+import { discountWhenText, winbackHeadline } from '../modules/plan-money.js';
 import { usageCard } from '../modules/usage-card.js';
 
 const logger = createLogger('account:billing');
@@ -183,10 +186,9 @@ function buildBillingState(account) {
   // this end?" IS its question. A piece the subscription does not record shows the
   // placeholder.
   const nextBillingUnix = subscription.expires?.timestampUNIX;
-  const amount = subscription.payment?.price;
-  const currency = paymentConfig?.currency || 'USD';
+  const unitAmount = subscription.payment?.unitAmount;
   const frequency = subscription.payment?.frequency;
-  const amountText = (typeof amount === 'number' && amount > 0) ? formatCurrency(amount, currency) : '';
+  const amountText = unitAmount > 0 ? moneyText(unitAmount, billedCurrency(subscription)) : '';
   const cadenceText = CADENCE_LABELS[frequency] || frequency || '';
 
   // The date line's LABEL is the claim it makes, so only a renewing subscription
@@ -215,10 +217,10 @@ function buildBillingState(account) {
   // dialog exists to fix.
   const trialCancel = canCancel && account.trialing;
 
-  // The save offer: pitched to a PAID cancel, never a trial, before the
-  // questionnaire. Only a subscription the apply route can REACH is offered it: an
-  // admin grant or an import carries no provider and no resource, so its only
-  // button would fail in front of the cancel the customer came to make.
+  // The save offer: pitched to a PAID cancel, never a trial, before the questionnaire, and
+  // only where the apply route can give it. An admin grant or an import carries no provider
+  // and no resource, and a flat offer, which is in the brand's currency, cannot come off a
+  // plan that is billed in another.
   const reachable = !!subscription.payment?.provider && !!subscription.payment?.resourceId;
 
   const offer = paymentConfig?.winback;
@@ -226,6 +228,7 @@ function buildBillingState(account) {
     && !trialCancel
     && reachable
     && offer?.enabled === true
+    && (!offer.unitAmount || isBrandCurrency(subscription))
     && winbackSupported
     && !winbackClaimed
     // A claim persisted on the account: the backend stamps the discount
@@ -241,7 +244,7 @@ function buildBillingState(account) {
   const retentionCancel = canCancel && !offerable && !trialCancel;
 
   // The discount riding the subscription right now, in the one shape the payment
-  // stack speaks: a discount-codes validate result (`{ valid, percent | amount,
+  // stack speaks: a discount-codes validate result (`{ valid, percent | unitAmount,
   // duration }`). An invalid one is no discount at all.
   const discount = subscription.discount?.valid === true ? subscription.discount : null;
 
@@ -305,15 +308,15 @@ function buildBillingState(account) {
       // colored pill alone is not announced at all.
       discount: {
         show: !!discount,
-        label: discount ? `${discountOffText(discount)} off` : '',
-        when: discount ? discountWhenText(discount, subscription.payment?.frequency) : '',
+        label: discount ? `${discountText(discount, billedCurrency(subscription))} off` : '',
+        when: discount ? discountWhenText(discount, subscription) : '',
       },
       // The save offer the customer reads before the questionnaire. Its
       // wording is built here, from the brand's own numbers and the cadence the
       // subscription is billed at, so the markup carries no discount at all.
       winbackOffer: {
         show: offerable,
-        headline: offerable ? winbackHeadline(offer, subscription.payment?.frequency) : '',
+        headline: offerable ? winbackHeadline(offer, subscription) : '',
       },
       buttons: {
         upgrade: !isPaid || rawStatus === 'cancelled',
@@ -330,14 +333,15 @@ function buildBillingState(account) {
   };
 }
 
-// Is a plan switch on the table at all? ONE home for the rule, read by the Change
-// button and by the pricing page's preselect alike. Hidden while a cancellation
-// is scheduled, off the SAME raw flag the backend guard reads: the providers swap
-// the price, never the schedule, so it refuses the switch (`cancellation-pending`).
+// Is a plan switch on the table at all? ONE home for the rule, read by the Change button and
+// by the pricing page's preselect alike. The two the backend refuses: the providers swap the
+// price, never the schedule (`cancellation-pending`, off the SAME raw flag), and never the
+// currency (`currency-changed`).
 function canChangePlan(account) {
   return planSwitchSupported
     && account.active
-    && account.subscription.cancellation.pending !== true;
+    && account.subscription.cancellation.pending !== true
+    && isBrandCurrency(account.subscription);
 }
 
 // ─── Action Buttons ──────────────────────────────────────────
@@ -630,7 +634,7 @@ function switchableProducts() {
 
 // Every cadence the brand actually sells a switchable plan at, shortest first.
 function availableCadences() {
-  return SUBSCRIPTION_CADENCES.filter(frequency => switchableProducts().some(product => soldCadences(product.prices).includes(frequency)));
+  return SUBSCRIPTION_CADENCES.filter(frequency => switchableProducts().some(product => soldCadences(product.unitAmount).includes(frequency)));
 }
 
 // The cadence the modal opens on: the one the account is billed at, whenever
@@ -664,7 +668,8 @@ function renderCadenceToggle($container) {
 
   $container.classList.remove('d-none');
 
-  const savings = annualSavingsPercent();
+  // The best saving across the plans on sale, as the pricing page's badge says it
+  const savings = Math.max(0, ...switchableProducts().map(({ unitAmount }) => annualSavingsPercent(unitAmount)));
 
   const segments = cadences.map((frequency) => {
     const id = `change-plan-cadence-${frequency}`;
@@ -684,32 +689,6 @@ function renderCadenceToggle($container) {
   $container.innerHTML = `<div class="omega-billing-toggle" role="group" aria-label="Billing cadence" data-omega-segmented>${segments}</div>`;
 }
 
-// The honest annual discount: the best saving the catalog really offers across
-// the plans on sale, the same arithmetic the pricing page's badge runs
-// (`packages/web/src/pricing.js`). Annual pricing that doesn't beat twelve
-// months of monthly earns no tag.
-function annualSavingsPercent() {
-  let best = 0;
-
-  for (const product of switchableProducts()) {
-    const sold = soldCadences(product.prices);
-
-    if (!sold.includes('monthly') || !sold.includes('annually')) {
-      continue;
-    }
-
-    const monthly = productPrice(product, 'monthly');
-    const annually = productPrice(product, 'annually');
-
-    const percent = Math.round((1 - (annually / (monthly * 12))) * 100);
-    if (percent > best) {
-      best = percent;
-    }
-  }
-
-  return best;
-}
-
 // ONE card per plan the brand sells at the toggle's cadence. The plan the account
 // is already on RENDERS, greyed out and not selectable, and is never dropped: a
 // list without your plan reads as a bug, and a no-op switch could slip through
@@ -718,11 +697,10 @@ function populatePlanOptions($container) {
   const subscription = currentAccount?.subscription || {};
   const currentProductId = subscription.product?.id;
   const currentFrequency = subscription.payment?.frequency;
-  const currency = paymentConfig?.currency || 'USD';
   const frequency = switcherFrequency;
 
   const options = switchableProducts()
-    .filter(product => soldCadences(product.prices).includes(frequency))
+    .filter(product => soldCadences(product.unitAmount).includes(frequency))
     .map(product => ({
       product: product,
       current: isCurrentPlan(product.id, frequency, currentProductId, currentFrequency),
@@ -753,7 +731,7 @@ function populatePlanOptions($container) {
         <label class="omega-plan-card__head" for="${id}">
           <span class="omega-plan-card__name">${omega.utilities.escapeHTML(product.name || product.id)}</span>
           ${current ? '<span class="omega-chip omega-plan-card__badge">Current plan</span>' : ''}
-          <span class="omega-plan-card__price">${omega.utilities.escapeHTML(formatCurrency(productPrice(product, frequency), currency))}<span class="omega-plan-card__per"> / ${INTERVAL_PER_CADENCE[frequency] || frequency}</span></span>
+          <span class="omega-plan-card__price">${omega.utilities.escapeHTML(brandMoney(productAmount(product, frequency)))}<span class="omega-plan-card__per"> / ${INTERVAL_PER_CADENCE[frequency] || frequency}</span></span>
         </label>
         ${features}
       </div>
@@ -880,7 +858,8 @@ async function changePlan($modal) {
         currentSub.payment = {
           ...currentSub.payment,
           frequency: selection.frequency,
-          price: productPrice(product, selection.frequency),
+          unitAmount: productAmount(product, selection.frequency),
+          currency: getCurrency(),
         };
 
         updateUI(currentAccount);
@@ -1112,6 +1091,7 @@ async function acceptWinbackOffer($acceptBtn, $modal, $accordion) {
       'cancellation-pending',
       'missing-payment-details',
       'unknown-provider',
+      'currency-changed',
     ];
     if (deadEndCodes.includes(error.properties?.additional?.code)) {
       if (await isStillHere(uid)) {
@@ -1219,39 +1199,6 @@ function needsRetentionWarning() {
   return buildBillingState(currentAccount).billing.cancelRetention.show === true;
 }
 
-// What a discount is WORTH, in the brand's own numbers: a flat amount off in
-// the brand's currency, or a percentage. ONE home, read by the offer being
-// pitched and by the discount already applied: two spellings of
-// the same number read as two different discounts.
-function discountOffText(discount) {
-  return discount.amount > 0
-    ? formatCurrency(discount.amount, paymentConfig?.currency || 'USD')
-    : `${discount.percent}%`;
-}
-
-// Which bills an applied discount comes off, in the cadence the subscription is
-// actually billed at. A permanent cut does not promise a single cycle.
-function discountWhenText(discount, frequency) {
-  if (discount.duration === 'forever') {
-    return 'Applied to every bill for as long as you stay';
-  }
-
-  return `Applied to your next ${INTERVAL_PER_CADENCE[frequency] || 'bill'}`;
-}
-
-// What the offer SAYS: the brand's own number and the cadence the subscription
-// is billed at, in the dialog's promotional voice: short, forward, and
-// the whole pitch in one line.
-function winbackHeadline(offer, frequency) {
-  const off = discountOffText(offer);
-
-  if (offer.duration === 'forever') {
-    return `Take ${off} off for as long as you stay`;
-  }
-
-  return `Take ${off} off your next ${INTERVAL_PER_CADENCE[frequency] || 'cycle'}`;
-}
-
 // ─── Cancellation Form ──────────────────────────────────────
 
 function setupCancellationForm() {
@@ -1342,9 +1289,8 @@ function populateCancelReasons() {
     return;
   }
 
-  const reasons = [...CANCEL_REASONS];
-  const other = reasons.pop(); // Remove 'Other' from the end
-  const shuffled = [...shuffleArray(reasons), other]; // Shuffle rest, append 'Other' last
+  // 'Other' stays the last
+  const shuffled = [...shuffle(CANCEL_REASONS.slice(0, -1)), CANCEL_REASONS[CANCEL_REASONS.length - 1]];
 
   $container.innerHTML = shuffled.map((reason, i) => `
     <div class="form-check mb-2">
@@ -1412,21 +1358,6 @@ function formatDate(timestampUNIX) {
   return (timestampUNIX && timestampUNIX > 0)
     ? new Date(timestampUNIX * 1000).toLocaleDateString()
     : '';
-}
-
-function formatCurrency(amount, currency) {
-  return new Intl.NumberFormat('en-US', {
-    style: 'currency',
-    currency: (currency || 'USD').toUpperCase(),
-  }).format(amount); // amount is already in display dollars
-}
-
-function shuffleArray(arr) {
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
 }
 
 // ─── Tracking ────────────────────────────────────────────────

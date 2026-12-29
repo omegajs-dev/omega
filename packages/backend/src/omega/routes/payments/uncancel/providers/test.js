@@ -1,5 +1,4 @@
 const { stamp } = require('@omega.js/client/modules/stamp.js');
-const { intervalFor } = require('@omega.js/config');
 const TestLib = require('../../../../libraries/payment/providers/test.js');
 
 /**
@@ -49,10 +48,6 @@ module.exports = {
       ? (product.stripe?.productId || `_test_${product.id}`)
       : null;
 
-    // Carry the subscription's OWN billing frequency through: resuming a
-    // subscription must never quietly re-bill it on a different interval.
-    const interval = intervalFor(subscription?.payment?.frequency);
-
     const eventType = 'customer.subscription.updated';
     const eventId = `_test-evt-uncancel-${timestamp}`;
 
@@ -69,9 +64,11 @@ module.exports = {
       trial_end: null,
       items: TestLib.subscriptionItems({
         product: stripeProductId,
-        interval: interval,
+        interval: TestLib.intervalOf(subscription?.payment?.frequency),
         periodStart: now - (30 * 86400),
         periodEnd: periodEnd,
+        unitAmount: subscription?.payment?.unitAmount,
+        currency: subscription?.payment?.currency,
       }),
     };
 

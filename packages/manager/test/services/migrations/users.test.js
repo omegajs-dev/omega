@@ -1,8 +1,8 @@
 /**
  * The users migration on real Firestore and Auth emulators: each case stores one
  * user document as an older release wrote it and reads what the server holds
- * after. Connections are users-connections.test.js's. The suite fails without
- * the firebase CLI or a JVM.
+ * after. Connections are users-connections.test.js's, the subscription is
+ * users-subscription.test.js's. The suite fails without the firebase CLI or a JVM.
  */
 const assert = require('node:assert/strict');
 const { stripVTControlCharacters } = require('node:util');
@@ -15,11 +15,15 @@ const { DEFAULT_USER } = require('../../../src/services/migrations/lib/user-sche
 const { assertRefusedAlone } = require('../../lib/changes.js');
 const { startProjects, DENIED, UNAVAILABLE } = require('../../lib/emulator-projects.js');
 const {
-  CREATION_TIME, emailOf, stageBrand, brandConfig, runService, projectWith, repeatedIds,
-  convergedUser, legacyAttribution, foldedTouch, foldedAttribution,
+  CREATION_TIME, emailOf, stageBrand, brandConfig, runService, projectWith, repeatedIds, linesByRecord,
+  convergedUser,legacyAttribution, foldedTouch, foldedAttribution,
 } = require('../../lib/migrations-fixtures.js');
+const { OLD_BRAND } = require('../../lib/old-records.js');
 
 const USER = 'users/uid-1';
+
+/** The config of a brand that sells the plans these cases store. */
+const sellingConfig = () => brandConfig(OLD_BRAND);
 
 /** A user as an older release stored the plan: its id and name straight under `subscription`. */
 function flatPlanUser() {
@@ -37,7 +41,7 @@ describe('migrations-users', { skip: needs('firebase', 'java') }, () => {
   /** Migrate the one user document `data`, whose account exists: the run, its project, the document left. */
   async function migrate(data, options = { execute: true }) {
     const project = await projectWith(google, { [USER]: data }, ['uid-1']);
-    const result = await runService(brandConfig(), { project, options: { migration: 'users', ...options } });
+    const result = await runService(sellingConfig(), { project, options: { migration: 'users', ...options } });
     return { result, project, left: await project.read(USER) };
   }
 
@@ -95,7 +99,7 @@ describe('migrations-users', { skip: needs('firebase', 'java') }, () => {
   // ─── A document that moves while the migration runs ──────────────────────────
   test('users: a payment that lands between the read and the write is kept, its person is on the --ids line, and the next run migrates the document with it', async (t) => {
     const lines = captureConsole(t, ['log', 'warn', 'error']);
-    const payment = { provider: 'stripe', resourceId: 'sub_paid', price: 10 };
+    const payment = { provider: 'stripe', resourceId: 'sub_paid', unitAmount: 1000, currency: 'USD' };
     const paid = flatPlanUser();
     Object.assign(paid.subscription.payment, payment);
     const project = await projectWith(google, { [USER]: flatPlanUser() }, ['uid-1']);
@@ -109,7 +113,7 @@ describe('migrations-users', { skip: needs('firebase', 'java') }, () => {
     assert.strictEqual(repeatedIds(lines), 'uid-1');
 
     project.refuse = () => null;
-    const next = await runService(brandConfig(), { project, options: { migration: 'users', execute: true } });
+    const next = await runService(sellingConfig(), { project, options: { migration: 'users', execute: true } });
 
     assert.strictEqual(next.status, 'success');
     const wanted = convergedUser();
@@ -257,14 +261,6 @@ describe('migrations-users', { skip: needs('firebase', 'java') }, () => {
     assert.strictEqual((await agreedFrom('signup')).timestampUNIX, stamp(CREATION_TIME).timestampUNIX);
   });
 
-  test('users: legacy plan field is deleted in one write (subscription wins)', async () => {
-    const { result, project, left } = await migrate({ ...convergedUser(), plan: { id: 'legacy' } });
-
-    assert.strictEqual(result.status, 'success');
-    assert.deepStrictEqual(project.writes(), [USER]);
-    assert.deepStrictEqual(left, convergedUser());
-  });
-
   test('users: flat subscription.id/name become subscription.product in one write', async () => {
     const { result, project, left } = await migrate(flatPlanUser());
 
@@ -302,7 +298,7 @@ describe('migrations-users', { skip: needs('firebase', 'java') }, () => {
     assert.deepStrictEqual(Object.keys(left).sort(), Object.keys(DEFAULT_USER).sort());
 
     // Firebase Auth is canonical for identity and creation time
-    assert.deepStrictEqual(left.auth, { uid: 'uid-1', email: emailOf('uid-1'), temporary: false });
+    assert.deepStrictEqual(left.auth, { uid: 'uid-1', email: emailOf('uid-1'), temporary: false, disabled: false });
     assert.deepStrictEqual(left.metadata, { created: stamp(CREATION_TIME), updated });
 
     // Consent backfilled as an implicit signup grant at the reconciled creation time
@@ -337,6 +333,13 @@ describe('migrations-users', { skip: needs('firebase', 'java') }, () => {
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(project.writes(), [USER]);
     assert.deepStrictEqual(left, { ...convergedUser(), usage: { requests: { total: 5, monthly: 4, daily: 0 } } });
+  });
+
+  test('users: a count that was set and never added to stays, with no total or a total of 0', async () => {
+    const { left } = await migrate({ ...convergedUser(), usage: { projects: { monthly: 3 }, exports: { monthly: 0, daily: 2, total: 0 } } });
+
+    assert.strictEqual(left.usage.projects?.monthly, 3);
+    assert.strictEqual(left.usage.exports?.daily, 2);
   });
 
   for (const [which, overrides] of [['the extra limits of an account stay', { credits: 500 }], ['an empty list of them stays', {}]]) {
@@ -429,6 +432,59 @@ describe('migrations-users', { skip: needs('firebase', 'java') }, () => {
     assert.deepStrictEqual(await project.read(USER), data);
   });
 
+  // ─── Whose record it is ──────────────────────────────────────────────────────
+  test('users: a record with no owner, with null and with somebody else\'s id gets its own person\'s; an audit writes nothing, and a second run finds nothing to do', async () => {
+    const { owner, ...without } = convergedUser('without');
+    const people = {
+      without,
+      nobody: { ...convergedUser('nobody'), owner: null },
+      stranger: { ...convergedUser('stranger'), owner: 'somebody-else' },
+    };
+    const uids = Object.keys(people);
+    const project = await projectWith(google, Object.fromEntries(uids.map((uid) => [`users/${uid}`, people[uid]])), uids);
+    const run = (options) => runService(brandConfig(), { project, options: { migration: 'users', ...options } });
+    const readAll = () => Promise.all(uids.map((uid) => project.read(`users/${uid}`)));
+
+    await run({});
+    assert.deepStrictEqual(project.writes(), []);
+
+    await run({ execute: true });
+    assert.deepStrictEqual(await readAll(), uids.map((uid) => convergedUser(uid)));
+
+    await run({ execute: true });
+    assert.strictEqual(project.writes().length, uids.length, 'one write for each, and none by the second run');
+  });
+
+  // ─── Whether the account is turned off ───────────────────────────────────────
+  test('users: an account that is off at Google and has no mark is named by the audit, which writes nothing, and marked by the run', async (t) => {
+    const lines = captureConsole(t);
+    const data = convergedUser();
+    delete data.auth.disabled;
+    const project = await projectWith(google, { [USER]: data });
+    await project.addUser({ uid: 'uid-1', email: emailOf('uid-1'), password: 'fixture-password', createdAt: CREATION_TIME, disabled: true });
+
+    await runService(brandConfig(), { project, options: { migration: 'users' } });
+    assert.ok((linesByRecord(lines)['uid-1'] || []).some((line) => line.includes('auth.disabled')), lines.join('\n'));
+    assert.deepStrictEqual(project.writes(), []);
+
+    await runUsers(project);
+    const wanted = convergedUser();
+    wanted.auth.disabled = true;
+    assert.deepStrictEqual(await project.read(USER), wanted);
+  });
+
+  test('users: a mark on an account that is on at Google becomes false, and a second run writes nothing', async () => {
+    const data = convergedUser();
+    data.auth.disabled = true;
+    const project = await projectWith(google, { [USER]: data }, ['uid-1']);
+
+    await runUsers(project);
+    await runUsers(project);
+
+    assert.strictEqual((await project.read(USER)).auth.disabled, false);
+    assert.deepStrictEqual(project.writes(), [USER]);
+  });
+
   // ─── Attribution ─────────────────────────────────────────────────────────────
   test('users: the legacy utm blob folds into first/last in one write', async () => {
     const { result, project, left } = await migrate({ ...convergedUser(), attribution: legacyAttribution() });
@@ -461,6 +517,50 @@ describe('migrations-users', { skip: needs('firebase', 'java') }, () => {
     assert.strictEqual(result.status, 'success');
     assert.deepStrictEqual(project.writes(), []);
     assert.strictEqual(result.output.users.validDocs, 1);
+  });
+
+  // ─── What a person has to settle ─────────────────────────────────────────────
+  test('users: a field of the brand\'s own that omega would refuse is named with its person, and stays as it is', async (t) => {
+    const lines = captureConsole(t);
+    const own = { profile: { bio: 'hi' }, email: 'mine', active: 'yes', agreed: 3 };
+
+    const { result, project, left } = await migrate({ ...convergedUser(), ...own });
+
+    assert.strictEqual(result.status, 'warned');
+    assert.strictEqual(repeatedIds(lines), 'uid-1');
+    const told = lines.map(stripVTControlCharacters);
+    for (const field of Object.keys(own)) {
+      assert.ok(told.some((line) => line.includes(`${field}: A User has a property of this name, so omega refuses the whole account. Rename your own field, in your code and in the records`)), `${field}\n${told.join('\n')}`);
+    }
+    assert.deepStrictEqual(project.writes(), []);
+    assert.deepStrictEqual(left, { ...convergedUser(), ...own });
+  });
+
+  test('users: a paid plan the config does not sell is named, and one that was paid for and names no payment service, but never one given by hand, nor an unsold one that is over', async (t) => {
+    const lines = captureConsole(t);
+    const paidUser = (uid, id, payment = {}) => {
+      const data = convergedUser(uid);
+      data.subscription.product = { id, name: id };
+      Object.assign(data.subscription.payment, payment);
+      return data;
+    };
+    const people = {
+      unsold: paidUser('unsold', 'gone-plan'),
+      'with-order': paidUser('with-order', 'premium', { orderId: 'order-1' }),
+      'with-resource': paidUser('with-resource', 'premium', { resourceId: 'sub_one' }),
+      given: paidUser('given', 'premium'),
+      over: paidUser('over', 'old-gold', { provider: 'stripe', orderId: 'order-2' }),
+    };
+    people.over.subscription.status = 'cancelled';
+    const project = await projectWith(google, Object.fromEntries(Object.entries(people).map(([uid, data]) => [`users/${uid}`, data])), Object.keys(people));
+
+    const result = await runService(sellingConfig(), { project, options: { migration: 'users', execute: true } });
+
+    assert.strictEqual(result.status, 'warned');
+    assert.deepStrictEqual([...result.output.users.invalidDocIds].sort(), ['unsold', 'with-order', 'with-resource']);
+    const times = (words) => lines.map(stripVTControlCharacters).filter((line) => line.includes(words)).length;
+    assert.strictEqual(times('subscription.product.id: The config sells no product "gone-plan", so this person gets the limits of basic'), 1);
+    assert.strictEqual(times('subscription.payment.provider: A paid plan names no payment service, so nobody can cancel, change or refund it'), 2);
   });
 
   // ─── The audit ───────────────────────────────────────────────────────────────

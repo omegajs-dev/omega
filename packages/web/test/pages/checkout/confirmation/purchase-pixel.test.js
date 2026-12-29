@@ -36,7 +36,7 @@ function purchaseState(overrides = {}) {
     orderId: 'ORD-1',
     productId: 'premium',
     productName: 'Premium',
-    amount: 19,
+    unitAmount: 1999,
     currency: 'USD',
     frequency: 'monthly',
     paymentMethod: 'stripe',
@@ -87,7 +87,7 @@ describe('confirmation-purchase-pixel', () => {
     const [stale] = buildItems(purchaseState({
       productId: 'launch-kit',
       productName: 'Starter Library',
-      amount: 49.99,
+      unitAmount: 4999,
       type: 'one-time',
       frequency: 'annually',
     }));
@@ -101,7 +101,7 @@ describe('confirmation-purchase-pixel', () => {
     const [item] = buildItems(purchaseState({
       productId: 'launch-kit',
       productName: 'Starter Library',
-      amount: 49.99,
+      unitAmount: 4999,
       type: 'one-time',
       frequency: 'once',
     }));
@@ -133,7 +133,7 @@ describe('confirmation-purchase-pixel', () => {
     assert.strictEqual(google[1], 'event');
     assert.strictEqual(google[2], 'purchase');
     assert.strictEqual(google[3].transaction_id, 'ORD-1', 'the id the webhook sends too: GA4 collapses the two halves on it');
-    assert.strictEqual(google[3].value, 19, 'and the browser half carries the real amount');
+    assert.deepStrictEqual([google[3].value, google[3].items[0].price], [19.99, 19.99], 'and the browser half carries the real amount, as the decimals a network reads');
     assert.strictEqual(meta[1], 'track', 'Purchase is one of Meta\'s standard events');
     assert.strictEqual(meta[2], 'Purchase');
     assert.deepStrictEqual(tiktok.slice(1, 3), ['track', 'Purchase'], 'TikTok retired CompletePayment for its own Purchase');
@@ -167,8 +167,8 @@ describe('confirmation-purchase-pixel', () => {
   });
 
   test('a trial never sends a Purchase to any platform', async () => {
-    // The state's `amount: 19` is DEFENSIVE, not what a live trial arrives with:
-    // the intent route already puts `amount=0` on a trial's confirmation URL. The
+    // The state's `unitAmount: 1999` is DEFENSIVE, not what a live trial arrives with:
+    // the intent route already puts `unitAmount=0` on a trial's confirmation URL. The
     // fixture proves the pixel's own guard, not the URL's.
     const names = JSON.stringify(await trackOnce(purchaseState({ hasFreeTrial: true })));
 

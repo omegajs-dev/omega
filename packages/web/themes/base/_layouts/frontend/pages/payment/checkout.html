@@ -158,7 +158,7 @@ config:
                   data-bs-toggle="collapse" data-bs-target="#collapse-billing" aria-expanded="false">
             <span class="omega-micro">Billing cycle</span>
             <span class="omega-checkout__rowtoggle-value omega-binding-skeleton" data-omega-bind="@show checkout">
-              <span data-omega-bind="@text checkout.product.name">--</span> &middot; <span data-omega-bind="@text checkout.pricing.frequencyPaymentText">$--</span>
+              <span data-omega-bind="@text checkout.product.name">--</span> &middot; <span data-omega-bind="@text checkout.pricing.frequencyPaymentText">--</span>
             </span>
             <i class="fa-solid fa-chevron-down fa-xs omega-checkout__rowtoggle-chev"></i>
           </button>
@@ -189,7 +189,7 @@ config:
                               hidden>Save --</span>
                       </span>
                       <span class="omega-checkout__tile-price omega-binding-skeleton" data-omega-bind="@show checkout">
-                        <span data-omega-bind="@text checkout.pricing.annualMonthlyRate">$--</span><span class="omega-checkout__tile-per">/mo</span>
+                        <span data-omega-bind="@text checkout.pricing.annualMonthlyRate">--</span><span class="omega-checkout__tile-per">/mo</span>
                       </span>
                     </label>
                   </div>
@@ -203,7 +203,7 @@ config:
                         <span class="omega-checkout__tile-name">Monthly</span>
                       </span>
                       <span class="omega-checkout__tile-price omega-binding-skeleton" data-omega-bind="@show checkout">
-                        <span data-omega-bind="@text checkout.pricing.monthlyPrice">$--</span><span class="omega-checkout__tile-per">/mo</span>
+                        <span data-omega-bind="@text checkout.pricing.monthlyPrice">--</span><span class="omega-checkout__tile-per">/mo</span>
                       </span>
                     </label>
                   </div>
@@ -217,7 +217,7 @@ config:
                         <span class="omega-checkout__tile-name">Weekly</span>
                       </span>
                       <span class="omega-checkout__tile-price omega-binding-skeleton" data-omega-bind="@show checkout">
-                        <span data-omega-bind="@text checkout.pricing.weeklyPrice">$--</span><span class="omega-checkout__tile-per">/wk</span>
+                        <span data-omega-bind="@text checkout.pricing.weeklyPrice">--</span><span class="omega-checkout__tile-per">/wk</span>
                       </span>
                     </label>
                   </div>
@@ -231,7 +231,7 @@ config:
                         <span class="omega-checkout__tile-name">Daily</span>
                       </span>
                       <span class="omega-checkout__tile-price omega-binding-skeleton" data-omega-bind="@show checkout">
-                        <span data-omega-bind="@text checkout.pricing.dailyPrice">$--</span><span class="omega-checkout__tile-per">/day</span>
+                        <span data-omega-bind="@text checkout.pricing.dailyPrice">--</span><span class="omega-checkout__tile-per">/day</span>
                       </span>
                     </label>
                   </div>
@@ -240,7 +240,7 @@ config:
 
               <!-- Payment cadence under the tiles — centered under the pair -->
               <div class="small omega-checkout__cadence text-center mt-2 omega-binding-skeleton" data-omega-bind="@show checkout.product.isSubscription">
-                Billed <span data-omega-bind="@text checkout.pricing.frequencyPaymentText">$-- monthly</span>
+                Billed <span data-omega-bind="@text checkout.pricing.frequencyPaymentText">-- monthly</span>
               </div>
 
               <!-- The trial spot. Which of the two notes below belongs here only the
@@ -328,7 +328,7 @@ config:
             <button class="omega-checkout__rowtoggle d-lg-none" type="button"
                     data-bs-toggle="collapse" data-bs-target="#collapse-summary" aria-expanded="true">
               <span class="omega-micro">Order summary</span>
-              <span class="omega-checkout__rowtoggle-value omega-binding-skeleton" data-omega-bind="@text order.total">$--</span>
+              <span class="omega-checkout__rowtoggle-value omega-binding-skeleton" data-omega-bind="@text order.total">--</span>
               <i class="fa-solid fa-chevron-down fa-xs omega-checkout__rowtoggle-chev"></i>
             </button>
 
@@ -343,7 +343,7 @@ config:
               <!-- Product identity: what you get, on what cadence -->
               <div class="omega-checkout__product omega-binding-skeleton" data-omega-bind="@show checkout">
                 <span class="omega-checkout__product-name">{{ resolved.config.brand.name }} <span data-omega-bind="@text checkout.product.name">Loading...</span></span>
-                <span class="omega-quiet small" data-omega-bind="@text checkout.pricing.frequencyPaymentText">$--</span>
+                <span class="omega-quiet small" data-omega-bind="@text checkout.pricing.frequencyPaymentText">--</span>
               </div>
 
               <!-- Discount Code -->
@@ -377,26 +377,26 @@ config:
               <div class="omega-receipt__panel">
                 <div class="omega-receipt__row omega-binding-skeleton" data-omega-bind="@show checkout">
                   <span class="omega-micro">Subtotal</span>
-                  <span data-omega-bind="@text checkout.pricing.subtotal">$--</span>
+                  <span data-omega-bind="@text checkout.pricing.subtotal">--</span>
                 </div>
 
                 <div class="omega-receipt__row omega-checkout__row-ok"
                      data-omega-bind="@show checkout.discount.hasDiscount"
                      hidden>
                   <span class="omega-micro">Discount (<span data-omega-bind="@text checkout.discount.label"></span>)</span>
-                  <span>-$<span data-omega-bind="@text checkout.discount.amount"></span></span>
+                  <span>-<span data-omega-bind="@text checkout.discount.amount"></span></span>
                 </div>
 
                 <div class="omega-receipt__row omega-checkout__row-ok"
                      data-omega-bind="@show order.trial.hasFreeTrial"
                      hidden>
                   <span class="omega-micro">Free trial</span>
-                  <span>-$<span data-omega-bind="@text order.trial.discountAmount"></span></span>
+                  <span>-<span data-omega-bind="@text order.trial.discountAmount"></span></span>
                 </div>
 
                 <div class="omega-receipt__row omega-receipt__row--total omega-binding-skeleton" data-omega-bind="@show order">
                   <span class="omega-micro">Total due today</span>
-                  <span class="omega-receipt__total" data-omega-bind="@text order.total">$--</span>
+                  <span class="omega-receipt__total" data-omega-bind="@text order.total">--</span>
                 </div>
               </div>
 

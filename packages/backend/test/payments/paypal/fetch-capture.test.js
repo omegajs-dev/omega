@@ -19,7 +19,7 @@ const { withPayPalRequest, requestReturning } = require('../../lib/_webhook-harn
 
 const CAPTURE_ID = FIXTURE_CAPTURE.id;
 const CAPTURE_ENDPOINT = `/v2/payments/captures/${CAPTURE_ID}`;
-const CONFIG = { payment: { products: [{ id: 'credits-100', name: '100 Credits', type: 'one-time', prices: { once: 9.99 } }] } };
+const CONFIG = { payment: { currency: 'USD', products: [{ id: 'credits-100', name: '100 Credits', type: 'one-time', unitAmount: { once: 999 } }] } };
 
 describe('PayPal fetchResource() capture retrieval', () => {
   test('retrieves-the-capture', async () => {

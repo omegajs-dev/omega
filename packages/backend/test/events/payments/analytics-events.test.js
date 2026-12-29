@@ -25,7 +25,7 @@ function renewedSubscription() {
     product: { id: 'premium', name: 'Premium' },
     status: 'active',
     trial: { claimed: false },
-    payment: { frequency: 'monthly', price: 9.99, resourceId: '_test-sub-analytics' },
+    payment: { frequency: 'monthly', unitAmount: 999, currency: 'USD', resourceId: '_test-sub-analytics' },
   };
 }
 
@@ -46,7 +46,7 @@ function subscriptionInTrial() {
     status: 'active',
     trial: { claimed: true, expires: { timestampUNIX: TRIAL_END_UNIX } },
     expires: { timestampUNIX: TRIAL_END_UNIX },
-    payment: { frequency: 'monthly', price: 9.99, resourceId: '_test-sub-analytics' },
+    payment: { frequency: 'monthly', unitAmount: 999, currency: 'USD', resourceId: '_test-sub-analytics' },
   };
 }
 
@@ -85,8 +85,13 @@ function completedPurchase() {
   return {
     product: { id: 'lifetime', name: 'Lifetime' },
     status: 'completed',
-    payment: { price: 99, resourceId: '_test-order-analytics' },
+    payment: { unitAmount: 9900, currency: 'USD', resourceId: '_test-order-analytics' },
   };
+}
+
+/** The value an event goes out with, as the ad services are told it */
+function valueSent(resolved) {
+  return analytics.buildParams({ resolved, currency: 'USD', provider: 'stripe' }).value;
 }
 
 describe('Payment analytics event resolution (renewals per provider)', () => {
@@ -96,7 +101,7 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
     assert.ok(resolved, 'A Stripe renewal should resolve to a trackable event');
     assert.strictEqual(resolved.event, 'subscription_renew', 'Recurring revenue has its own canonical name');
     assert.strictEqual(resolved.reason, 'renewal', 'Reason should be renewal');
-    assert.strictEqual(resolved.value, 9.99, 'Renewals track the full price');
+    assert.strictEqual(valueSent(resolved), 9.99, 'Renewals track the full price');
     assert.ok(stripeProvider.isSupported('invoice.payment_succeeded'), 'Stripe provider should accept the same event string');
 
     // `invoice.paid` stays out of the INGEST on purpose: Stripe fires it for
@@ -133,7 +138,7 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
     assert.strictEqual(resolved.event, 'purchase', 'A win-back is reported as a purchase');
     assert.strictEqual(resolved.reason, 'winback-purchase', 'Reason should be winback-purchase');
     assert.strictEqual(resolved.isRecurring, false, 'A win-back is a purchase, not recurring revenue');
-    assert.strictEqual(resolved.value, 9.99, 'Value should be what the customer paid');
+    assert.strictEqual(valueSent(resolved), 9.99, 'Value should be what the customer paid');
   });
 
   test('a-declined-checkout-tracks-nothing', async () => {
@@ -155,23 +160,23 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
   test('a-subscription-refund-reports-what-went-back', async () => {
     const resolved = analytics.resolvePaymentEvent(
       'subscription', 'payment-refunded', 'charge.refunded', renewedSubscription(), {},
-      { amount: 4.99, currency: 'USD', reason: 'requested_by_customer' }
+      { unitAmount: 499, currency: 'USD', reason: 'requested_by_customer' }
     );
 
     assert.ok(resolved, 'A refund should resolve to a trackable event');
     assert.strictEqual(resolved.event, 'refund', 'The canonical name is GA4\'s own refund event');
-    assert.strictEqual(resolved.value, 4.99, 'A partial refund reports what was actually reversed, not the price');
+    assert.strictEqual(valueSent(resolved), 4.99, 'A partial refund reports what was actually reversed, not the price');
     assert.strictEqual(resolved.isRecurring, false, 'Money going back is never recurring revenue');
   });
 
   test('a-one-time-refund-reports-the-refund-too', async () => {
     const resolved = analytics.resolvePaymentEvent(
       'one-time', 'purchase-refunded', 'PAYMENT.CAPTURE.REFUNDED', completedPurchase(), {},
-      { amount: 99, currency: 'USD', reason: null }
+      { unitAmount: 9900, currency: 'USD', reason: null }
     );
 
     assert.strictEqual(resolved.event, 'refund', 'Both categories refund through one canonical event');
-    assert.strictEqual(resolved.value, 99);
+    assert.strictEqual(valueSent(resolved), 99);
     assert.strictEqual(resolved.productId, 'lifetime', 'The refund keeps the purchase it reversed');
   });
 
@@ -179,7 +184,7 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
     const unified = completedPurchase();
     const resolved = analytics.resolvePaymentEvent('one-time', 'purchase-refunded', 'charge.refunded', unified, {}, null);
 
-    assert.strictEqual(resolved.value, 99, 'A provider that names no amount still reports the reversal');
+    assert.strictEqual(valueSent(resolved), 99, 'A provider that names no amount still reports the reversal');
   });
 
   // The cancellation transitions fire an event of their own.
@@ -188,7 +193,7 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
 
     assert.ok(resolved, 'A cancellation should resolve to a trackable event');
     assert.strictEqual(resolved.event, 'subscription_cancel');
-    assert.strictEqual(resolved.value, 9.99, 'The value is the subscription that ended');
+    assert.strictEqual(valueSent(resolved), 9.99, 'The value is the subscription that ended');
     assert.strictEqual(resolved.isRecurring, false, 'Nothing was charged');
   });
 
@@ -204,7 +209,7 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
     assert.ok(resolved, 'a trial cancelled at its end should resolve to a trackable event');
     assert.strictEqual(resolved.event, 'trial_lapse', 'nobody churned: a trial ended without ever paying');
     assert.notStrictEqual(resolved.event, 'subscription_cancel', 'a customer who never paid cannot be paid churn');
-    assert.strictEqual(resolved.value, 9.99, 'the value is the subscription that never started paying');
+    assert.strictEqual(valueSent(resolved), 9.99, 'the value is the subscription that never started paying');
     assert.strictEqual(resolved.isRecurring, false, 'nothing was ever charged');
 
     // The sweep derives this same id for a lapse, collapsing a race on the two
@@ -237,7 +242,7 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
     );
 
     assert.strictEqual(resolved.event, 'subscription_cancel', 'subscription_cancel means a PAID subscriber left');
-    assert.strictEqual(resolved.value, 9.99, 'the value is the subscription that ended');
+    assert.strictEqual(valueSent(resolved), 9.99, 'the value is the subscription that ended');
   });
 
   // The lapse rule reads the PRIOR state, and that state is a stored delivery
@@ -252,7 +257,7 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
     );
 
     assert.strictEqual(resolved.event, 'subscription_cancel', 'a thin record on file cannot turn paid churn into a trial');
-    assert.strictEqual(resolved.value, 9.99);
+    assert.strictEqual(valueSent(resolved), 9.99);
   });
 
   // A trial that lapses tells its story ONCE, at the decline. The provider then
@@ -295,7 +300,7 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
     );
 
     assert.strictEqual(resolved.event, 'subscription_cancel', 'a subscriber who paid and then lapsed on dunning is churn');
-    assert.strictEqual(resolved.value, 9.99, 'the value is the subscription that ended');
+    assert.strictEqual(valueSent(resolved), 9.99, 'the value is the subscription that ended');
   });
 
   test('requesting-a-cancellation-stays-event-less', async () => {
@@ -313,7 +318,7 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
 
     assert.ok(resolved, 'an uncancel should resolve to a trackable event');
     assert.strictEqual(resolved.event, 'subscription_uncancel');
-    assert.strictEqual(resolved.value, 9.99, 'the value is the subscription that was kept');
+    assert.strictEqual(valueSent(resolved), 9.99, 'the value is the subscription that was kept');
     assert.strictEqual(resolved.isRecurring, false, 'nothing was charged');
   });
 
@@ -323,14 +328,14 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
     const before = {
       ...renewedSubscription(),
       product: { id: 'starter', name: 'Starter' },
-      payment: { frequency: 'monthly', price: 4.99, resourceId: '_test-sub-analytics' },
+      payment: { frequency: 'monthly', unitAmount: 499, currency: 'USD', resourceId: '_test-sub-analytics' },
     };
 
     const resolved = analytics.resolvePaymentEvent('subscription', 'plan-changed', 'customer.subscription.updated', renewedSubscription(), {}, null, before);
 
     assert.ok(resolved, 'a plan change should resolve to a trackable event');
     assert.strictEqual(resolved.event, 'subscription_plan_change');
-    assert.strictEqual(resolved.value, 9.99, 'the value is the plan they moved TO');
+    assert.strictEqual(valueSent(resolved), 9.99, 'the value is the plan they moved TO');
     assert.strictEqual(resolved.isRecurring, false, 'no money moves at the switch itself');
 
     const params = analytics.buildParams({ resolved, currency: 'USD', provider: 'stripe' });
@@ -359,7 +364,7 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
     assert.notStrictEqual(resolved.event, 'subscription_renew', 'a conversion is not a routine renewal');
     assert.strictEqual(resolved.event, 'trial_convert');
     assert.strictEqual(resolved.reason, 'trial-converted');
-    assert.strictEqual(resolved.value, 9.99, 'the first real charge is what they actually paid');
+    assert.strictEqual(valueSent(resolved), 9.99, 'the first real charge is what they actually paid');
     assert.strictEqual(resolved.isRecurring, false, 'the FIRST payment is not recurring revenue');
   });
 
@@ -416,7 +421,7 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
 
     assert.ok(resolved, 'the funnel\'s failure mode should resolve to a trackable event');
     assert.strictEqual(resolved.event, 'trial_lapse');
-    assert.strictEqual(resolved.value, 9.99, 'the value is the subscription that never started paying');
+    assert.strictEqual(valueSent(resolved), 9.99, 'the value is the subscription that never started paying');
     assert.strictEqual(resolved.isRecurring, false, 'nothing was ever charged');
   });
 
@@ -476,7 +481,7 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
 
     assert.ok(resolved, 'a renewal must never go unreported because its payload arrived thin');
     assert.strictEqual(resolved.event, 'subscription_renew');
-    assert.strictEqual(resolved.value, 9.99, 'the money moved whatever the payload could say about the term');
+    assert.strictEqual(valueSent(resolved), 9.99, 'the money moved whatever the payload could say about the term');
     assert.strictEqual(resolved.isRecurring, true);
 
     // The bound needs one healthy delivery behind it. Two degraded deliveries in
@@ -529,7 +534,7 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
     // October's renewal must not collide with September's.
     assert.notStrictEqual(analytics.resolveEventId(resolved, { id: '_test-order', metadata: { updatedBy: { event: { id: 'evt_october' } } } }), analytics.resolveEventId(resolved, order), 'Two renewals on one order are two conversions');
 
-    const refund = analytics.resolvePaymentEvent('subscription', 'payment-refunded', 'charge.refunded', renewedSubscription(), {}, { amount: 9.99 });
+    const refund = analytics.resolvePaymentEvent('subscription', 'payment-refunded', 'charge.refunded', renewedSubscription(), {}, { unitAmount: 999, currency: 'USD' });
     assert.strictEqual(analytics.resolveEventId(refund, order), 'refund.evt_september', 'a refund has no browser twin either');
 
     // A trial is the one exception: its outcome keys on the SUBSCRIPTION, since
@@ -589,7 +594,7 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
   test('a-refund-names-the-charge-it-reverses-and-a-charge-event-never-falls-back-to-the-order', async () => {
     const order = { id: '_test-order', metadata: { updatedBy: { event: { id: 'evt_september' } } } };
 
-    const refund = analytics.resolvePaymentEvent('subscription', 'payment-refunded', 'charge.refunded', renewedSubscription(), {}, { amount: 9.99 });
+    const refund = analytics.resolvePaymentEvent('subscription', 'payment-refunded', 'charge.refunded', renewedSubscription(), {}, { unitAmount: 999, currency: 'USD' });
 
     assert.strictEqual(analytics.buildParams({ resolved: refund, currency: 'USD', provider: 'stripe', order, chargeId: 'in_september' }).transaction_id, 'in_september', 'GA4 nets a refund against the transaction id of the charge it reverses');
 
@@ -608,7 +613,7 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
     const purchase = analytics.resolvePaymentEvent('one-time', 'purchase-completed', 'checkout.session.completed', completedPurchase(), {});
     const refund = analytics.resolvePaymentEvent(
       'one-time', 'purchase-refunded', 'charge.refunded', completedPurchase(), {},
-      { amount: 99, currency: 'USD', reason: null }
+      { unitAmount: 9900, currency: 'USD', reason: null }
     );
 
     const purchaseId = analytics.buildParams({ resolved: purchase, currency: 'USD', provider: 'stripe', order, chargeId: null }).transaction_id;
@@ -623,7 +628,7 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
     // first purchase.
     const renewalRefund = analytics.resolvePaymentEvent(
       'subscription', 'payment-refunded', 'charge.refunded', renewedSubscription(), {},
-      { amount: 9.99, currency: 'USD', reason: null }
+      { unitAmount: 999, currency: 'USD', reason: null }
     );
 
     assert.strictEqual(analytics.buildParams({ resolved: renewalRefund, currency: 'USD', provider: 'stripe', order, chargeId: 'in_october' }).transaction_id, 'in_october');
@@ -757,7 +762,7 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
     const order = { id: '_test-order', metadata: { updatedBy: { event: { id: 'evt_refund' } } } };
 
     const purchase = analytics.resolvePaymentEvent('subscription', 'new-subscription', 'customer.subscription.created', renewedSubscription(), order);
-    const refund = analytics.resolvePaymentEvent('subscription', 'payment-refunded', 'charge.refunded', renewedSubscription(), order, { amount: 9.99, currency: 'USD', reason: null }, renewedSubscription(), true);
+    const refund = analytics.resolvePaymentEvent('subscription', 'payment-refunded', 'charge.refunded', renewedSubscription(), order, { unitAmount: 999, currency: 'USD', reason: null }, renewedSubscription(), true);
 
     const purchaseId = analytics.buildParams({ resolved: purchase, currency: 'USD', provider: 'stripe', order, chargeId: null }).transaction_id;
     const refundId = analytics.buildParams({ resolved: refund, currency: 'USD', provider: 'stripe', order, chargeId: 'in_first', firstCharge: true }).transaction_id;
@@ -768,7 +773,7 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
 
   test('the-refund-of-a-later-charge-names-that-charge', async () => {
     const order = { id: '_test-order', metadata: { updatedBy: { event: { id: 'evt_refund' } } } };
-    const refund = analytics.resolvePaymentEvent('subscription', 'payment-refunded', 'charge.refunded', renewedSubscription(), order, { amount: 9.99, currency: 'USD', reason: null }, renewedSubscription(), false);
+    const refund = analytics.resolvePaymentEvent('subscription', 'payment-refunded', 'charge.refunded', renewedSubscription(), order, { unitAmount: 999, currency: 'USD', reason: null }, renewedSubscription(), false);
 
     assert.strictEqual(analytics.buildParams({ resolved: refund, currency: 'USD', provider: 'stripe', order, chargeId: 'in_october', firstCharge: false }).transaction_id, 'in_october', 'a renewal\'s refund nets against that renewal');
   });
@@ -794,10 +799,10 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
 describe('trackPayment reports by the provider\'s firstCharge answer', () => {
   const ORDER = { id: '_test-track-order', metadata: { updatedBy: { event: { id: 'evt_track' } } } };
 
-  /** Track one payment on a production instance, answering the GA4 hits it sent */
-  function track(fields) {
+  /** Track one payment on a production instance of a brand that sells in `sellsIn`, answering the GA4 hits it sent */
+  function track({ sellsIn = 'USD', ...fields }) {
     // No Meta or TikTok pixel is configured, so neither ad platform is reached
-    const omega = ownOmega({ config: { analytics: {} }, env: { OMEGA_ENVIRONMENT: 'production', GCLOUD_PROJECT: undefined } });
+    const omega = ownOmega({ config: { analytics: {}, payment: { currency: sellsIn } }, env: { OMEGA_ENVIRONMENT: 'production', GCLOUD_PROJECT: undefined } });
     const { ctx } = ownContext(omega);
     const hits = [];
 
@@ -840,11 +845,35 @@ describe('trackPayment reports by the provider\'s firstCharge answer', () => {
   });
 
   test('the refund of a first charge is reported under the order id, of a later charge under that charge', () => {
-    const refund = { transitionName: 'payment-refunded', eventType: 'charge.refunded', chargeId: 'in_track_charge', refundDetails: { amount: 9.99, currency: 'USD', reason: null } };
+    const refund = { transitionName: 'payment-refunded', eventType: 'charge.refunded', chargeId: 'in_track_charge', refundDetails: { unitAmount: 999, currency: 'USD', reason: null } };
 
     assert.deepStrictEqual(track({ ...refund, firstCharge: true }).map((hit) => hit.payload.transaction_id), [ORDER.id], 'the id its purchase went out under');
     assert.deepStrictEqual(track({ ...refund, firstCharge: false }).map((hit) => hit.payload.transaction_id), ['in_track_charge'], 'a renewal\'s refund nets against that renewal');
   });
+
+  /** What a hit says of the money: its event, its value, its item's price and the currency of both */
+  const moneyOf = ({ name, payload }) => [name, payload.value, payload.items[0].price, payload.currency];
+
+  test('a purchase is reported in dollars and cents, in its value and in its item', () => {
+    const hits = track({ transitionName: 'new-subscription', eventType: 'customer.subscription.created', before: null });
+
+    assert.deepStrictEqual(hits.map(moneyOf), [['purchase', 9.99, 9.99, 'USD']]);
+  });
+
+  // What a person pays, and what an ad service is told of it: a yen has no cents
+  for (const { unitAmount, currency, value } of [{ unitAmount: 799, currency: 'USD', value: 7.99 }, { unitAmount: 1000, currency: 'JPY', value: 1000 }]) {
+    test(`a brand that sells in euros reports a plan billed in ${currency} in ${currency}, its renewal and its refund`, () => {
+      const unified = renewedSubscription();
+      Object.assign(unified.payment, { unitAmount, currency });
+      const paid = { sellsIn: 'EUR', unified, before: unified, chargeId: 'in_track_charge', firstCharge: false };
+
+      const renewal = track({ ...paid, transitionName: null, eventType: 'invoice.payment_succeeded' });
+      const refund = track({ ...paid, transitionName: 'payment-refunded', eventType: 'charge.refunded', refundDetails: { unitAmount, currency, reason: null } });
+
+      // GA4 has no event of its own for a renewal: it is a `purchase` there
+      assert.deepStrictEqual([...renewal, ...refund].map(moneyOf), [['purchase', value, value, currency], ['refund', value, value, currency]]);
+    });
+  }
 });
 
 // The pipeline asks the provider only when the answer can change the report, and an

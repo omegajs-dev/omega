@@ -55,13 +55,16 @@ targets/<brand>/targets/backend/
 >
 > **Credentials at runtime.** The key itself is for LOCAL scripts that talk to the real project. On any managed runtime (deployed Cloud Functions / Cloud Run (`K_SERVICE`/`FUNCTION_TARGET`), the emulator, or an explicit `GOOGLE_APPLICATION_CREDENTIALS`), `initialize()` calls `admin.initializeApp()` with NO arguments and authenticates as the runtime's own service identity. When it does fall back to the staged cert, a `project_id` that doesn't match the resolved Firebase `projectId` **throws at boot** rather than warning: a mismatched key authenticates every Firestore call as the wrong identity and surfaces far away as gRPC `UNAUTHENTICATED (16)` on the first read.
 - `node_modules/` preserved across stages (runtime artifacts, never authored)
-- `*.log` preserved
+- `*.log` at the top of `dist/` preserved
+- **A stage writes only what differs.** It builds the whole tree in `.temp/`, then makes `dist/` equal to it: a file deleted from `src/` goes, and one that is the same is not written.
+  - So a running emulator loads its functions again on a real change alone, and two runs of the same code never disturb each other. A stage that fails leaves `dist/` as it was.
+- A link in `src/` lands in `dist/` as a copy of what it leads to. A program keeps its executable bit, and an empty folder is not staged.
 
 ## prepare-package (framework-side)
 
 The @omega.js/backend library itself has one build step: `npm run prepare` copies `src/` → `dist/` via prepare-package (`npm run prepare:watch` for watch mode). Consumers always require from `dist/`. This mirrors the framework-side prepare step in desktop, extension and web.
 
-**The framework package is never a stage target.** Its root looks like a target root to the stage (a `package.json` beside a `src/`), so an `omega` verb run from inside the framework itself — no target context, so the dispatcher runs the host CLI — used to re-stage the framework's OWN `dist/`: prepare-package's output wiped, then a hard stop on the missing `omega.json5`, leaving the CLI unbootable until the next `npm run prepare` ([#308](https://github.com/omegajs-dev/omega/issues/308)). `stageFunctions` now refuses by name BEFORE the wipe (`Refusing to stage <dir>: that is the @omega.js/backend framework package itself…`). The framework self-test is unaffected: `npx omega test` here retargets to the bundled fixture project before anything stages ([test-boot-layer.md](test-boot-layer.md)).
+**The framework package is never a stage target.** Its root looks like a target root to the stage (a `package.json` beside a `src/`), and an `omega` verb run from inside the framework itself reaches the host CLI. Staged there, it would replace the framework's OWN `dist/`, the very CLI it runs from ([#308](https://github.com/omegajs-dev/omega/issues/308)). So `stageFunctions` refuses by name before it writes anything (`Refusing to stage <dir>: that is the @omega.js/backend framework package itself…`). The framework self-test is unaffected: `npx omega test` here retargets to the bundled fixture project before anything stages ([test-boot-layer.md](test-boot-layer.md)).
 
 At publish time, a `prepublishOnly` script first removes the self-test fixture's runtime `node_modules` — its `@omega.js/backend` symlink points back at the repo root, which would send prepare-package's publish-time cleanup walk into an infinite cycle. The symlinks are throwaway; the next `npx omega test` self-test regenerates them (see [test-boot-layer.md](test-boot-layer.md)).
 

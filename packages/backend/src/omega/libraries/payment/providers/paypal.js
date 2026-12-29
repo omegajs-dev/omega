@@ -1,8 +1,9 @@
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { paypalIntervalFor, intervalFromPaypal, cadenceFor, addInterval } = require('@omega.js/config');
+const { toUnitAmount, moneyText } = require('@omega.js/config/amounts');
 const fetchFailure = require('../fetch-failure.js');
 const assertRefundLinkage = require('../refund-linkage.js');
-const { toProduct, productById, unresolvedProduct, resolvePrice } = require('../products.js');
+const { toProduct, productById, unresolvedProduct, resolveCharge, resolveSubscriptionCharge } = require('../products.js');
 const { envReader, instanceEnv } = require('../../env.js');
 // The one Omega instance, read at call time: this module first loads while
 // index.js is still evaluating (a circular require), when its export is not whole yet
@@ -252,6 +253,7 @@ const PayPal = {
    * @param {object} options.config - @omega.js/backend config (must contain products array)
    * @param {string} options.eventName - Name of the webhook event
    * @param {string} options.eventId - ID of the webhook event
+   * @param {object} [options.ctx] - The run's Context, for the line on a plan that names no amount
    * @returns {object} Unified subscription object
    */
   toUnifiedSubscription(rawSubscription, options) {
@@ -265,7 +267,7 @@ const PayPal = {
     const product = resolveProduct(rawSubscription, config);
     const expires = resolveExpires(rawSubscription);
     const startDate = resolveStartDate(rawSubscription);
-    const price = resolvePrice(product.id, frequency, config);
+    const charge = resolveSubscriptionCharge(fixedPrice(planOf(rawSubscription)), { provider: 'paypal', resourceId: rawSubscription.id, productId: product.id, frequency, config, ctx: options.ctx });
 
     // Parse custom_id for uid and orderId
     const customData = parseCustomId(rawSubscription.custom_id);
@@ -281,7 +283,7 @@ const PayPal = {
         orderId: customData.orderId || null,
         resourceId: rawSubscription.id || null,
         frequency: frequency,
-        price: price,
+        ...charge,
         startDate: startDate,
         updatedBy: {
           event: {
@@ -298,7 +300,9 @@ const PayPal = {
    * Transform a raw PayPal one-time payment resource into a unified shape
    *
    * @param {object} rawResource - Raw PayPal resource (capture, order, etc.)
-   * @param {object} options
+   * @param {object} options - toUnifiedSubscription()'s, and:
+   * @param {object} [options.intent] - The checkout's payments-intents doc, for the list price:
+   *   what PayPal answers has the code off already
    * @returns {object} Unified one-time payment object
    */
   toUnifiedOneTime(rawResource, options) {
@@ -310,7 +314,7 @@ const PayPal = {
     const customData = parseCustomId(purchaseCustomId || rawResource.custom_id);
     const productId = customData.productId;
     const product = productById(productId, config, { provider: 'paypal', resourceType: 'payment', resourceId: rawResource.id });
-    const price = resolvePrice(productId, 'once', config);
+    const charge = resolveCharge(options.intent, { productId, frequency: 'once', config });
 
     return {
       product: product,
@@ -319,7 +323,7 @@ const PayPal = {
         provider: 'paypal',
         orderId: customData.orderId || null,
         resourceId: rawResource.id || null,
-        price: price,
+        ...charge,
         updatedBy: {
           event: {
             name: options.eventName || null,
@@ -332,18 +336,18 @@ const PayPal = {
   },
 
   /**
-   * Resolve a PayPal plan ID by interval + amount + TRIAL-cycle presence, the
-   * manager's own matching rule. PayPal puts a trial on the PLAN, so a product with
-   * trial days has twin plans per interval, and `trial` picks between them.
-   *
-   * A missing twin throws, never falls back to the trial one: the fix is a manage run.
+   * Resolve a PayPal plan ID by interval, amount, currency and TRIAL-cycle presence, the
+   * manager's own matching rule. PayPal puts a trial on the PLAN, so a product with trial
+   * days has twin plans per interval, and `trial` picks between them. A missing twin
+   * throws, never falls back to the trial one: the fix is a manage run.
    * @param {object} product - Product from config
    * @param {string} frequency - 'monthly', 'annually', etc.
-   * @param {boolean} [trial=false] - Whether this checkout is taking the trial
+   * @param {boolean} trial - Whether this checkout is taking the trial
+   * @param {object} options
+   * @param {string} options.currency - What the plan is in, in capital letters
    * @param {object} [options.env] - The env object init() reads the secret from (default `process.env`)
-   * @returns {Promise<string>} PayPal plan ID
    */
-  async resolvePlanId(product, frequency, trial = false, { env = process.env } = {}) {
+  async resolvePlanId(product, frequency, trial, { currency, env = process.env }) {
     if (product.archived) {
       throw new Error(`Product ${product.id} is archived`);
     }
@@ -354,44 +358,42 @@ const PayPal = {
       throw new Error(`No PayPal product ID for ${product.id}`);
     }
 
-    const expectedAmount = product.prices?.[frequency];
+    const unitAmount = product.unitAmount?.[frequency];
 
-    if (!expectedAmount) {
+    if (!unitAmount) {
       throw new Error(`No price configured for ${product.id}/${frequency}`);
     }
 
-    // Fetch plans with full details (Prefer header includes billing_cycles in list response)
-    // TODO: Paginate — page_size=20 only returns first page. Fine for now (each product has ~2-4 plans in 1:1 model) but will break if a product ever accumulates >20 plans.
-    const response = await this.request(`/v1/billing/plans?product_id=${paypalProductId}&page_size=20&total_required=true`, {
-      env,
-      headers: { 'Prefer': 'return=representation' },
-    });
-    const plans = response.plans || [];
-
     const intervalUnit = paypalIntervalFor(frequency);
 
-    // Find matching active plan by interval + amount + trial-cycle presence
-    for (const plan of plans) {
-      if (plan.status !== 'ACTIVE') {
-        continue;
-      }
+    // An active plan by interval, amount, currency and trial-cycle presence
+    const fits = (plan) => {
+      const price = plan.status === 'ACTIVE' ? fixedPrice(plan) : null;
 
-      const cycle = plan.billing_cycles?.find(c => c.tenure_type === 'REGULAR');
+      return regularCycle(plan)?.frequency?.interval_unit === intervalUnit
+        && price?.unitAmount === unitAmount
+        && price.currency === currency
+        && plan.billing_cycles.some((cycle) => cycle.tenure_type === 'TRIAL') === !!trial;
+    };
 
-      if (!cycle) {
-        continue;
-      }
+    // Page after page: a plan taken off sale stays in the list, so the one on sale can stand
+    // behind the first 20, the most PayPal puts on a page. The Prefer header brings each
+    // plan's billing cycles
+    for (let page = 1, pages = 1; page <= pages; page++) {
+      const response = await this.request(`/v1/billing/plans?product_id=${paypalProductId}&page_size=20&page=${page}&total_required=true`, {
+        env,
+        headers: { 'Prefer': 'return=representation' },
+      });
+      const plan = response.plans?.find(fits);
 
-      const planInterval = cycle.frequency?.interval_unit;
-      const planAmount = parseFloat(cycle.pricing_scheme?.fixed_price?.value || '0');
-      const planHasTrial = !!plan.billing_cycles?.find(c => c.tenure_type === 'TRIAL');
-
-      if (planInterval === intervalUnit && planAmount === expectedAmount && planHasTrial === !!trial) {
+      if (plan) {
         return plan.id;
       }
+
+      pages = response.total_pages || 1;
     }
 
-    throw new Error(`No active PayPal plan for ${product.id}/${frequency} at $${expectedAmount} ${trial ? 'with' : 'without'} a trial cycle (product: ${paypalProductId}) — run the manager payment walk to mint it`);
+    throw new Error(`No active PayPal plan for ${product.id}/${frequency} at ${moneyText(unitAmount, currency)} ${trial ? 'with' : 'without'} a trial cycle (product: ${paypalProductId}): run the manager payment walk to mint it`);
   },
 
   /**
@@ -441,7 +443,7 @@ const PayPal = {
    *
    * @param {object} resource - The resource the refund reversed, as PayPal answered for it (the record it must link back to)
    * @param {object} [options] - { refundId, eventType, resourceType, raw, ctx }
-   * @returns {Promise<{ amount: string|null, currency: string, reason: string|null }>}
+   * @returns {Promise<{ unitAmount: number|null, currency: string|null, reason: string|null }>}
    */
   async getRefundDetails(resource, options = {}) {
     // A doc stored before the parser threaded the id still names the refund in the
@@ -457,7 +459,7 @@ const PayPal = {
         console.warn(`[@omega.js/backend:payment:paypal] ${message}`);
       }
 
-      return { amount: null, currency: 'USD', reason: null };
+      return { unitAmount: null, currency: null, reason: null };
     }
 
     const endpoint = options.eventType === 'PAYMENT.CAPTURE.REFUNDED'
@@ -486,10 +488,14 @@ const PayPal = {
       ...refundLink(refund, options.resourceType),
     });
 
+    // v1 spells the amount `total`/`currency`, v2 spells it `value`/`currency_code`
+    const refunded = refund?.amount || refund?.total_refunded_amount;
+    const total = refunded?.total || refunded?.value;
+    const currency = refunded?.currency || refunded?.currency_code || null;
+
     return {
-      // v1 spells the amount `total`/`currency`, v2 spells it `value`/`currency_code`
-      amount: refund?.amount?.total || refund?.amount?.value || refund?.total_refunded_amount?.value || null,
-      currency: refund?.amount?.currency || refund?.amount?.currency_code || 'USD',
+      unitAmount: total ? toUnitAmount(total, currency) : null,
+      currency: currency,
       reason: refund?.reason_code || null,
     };
   },
@@ -542,7 +548,7 @@ const PayPal = {
    * @throws {Error} naming the plan, when it has no REGULAR cycle or bills by a unit we do not know
    */
   planPeriodEnd(plan, start) {
-    const cycle = (plan.billing_cycles || []).find((c) => c.tenure_type === 'REGULAR');
+    const cycle = regularCycle(plan);
 
     if (!cycle) {
       throw new Error(`PayPal plan "${plan.id}" has no REGULAR billing cycle: the billing period cannot be derived`);
@@ -551,6 +557,23 @@ const PayPal = {
     return addInterval(start, planUnit(plan, cycle.frequency.interval_unit), cycle.frequency.interval_count || 1);
   },
 };
+
+// The cycle a plan bills by once any trial is over
+function regularCycle(plan) {
+  return plan?.billing_cycles?.find((cycle) => cycle.tenure_type === 'REGULAR');
+}
+
+// What a plan's regular cycle charges, null for one with no fixed price (a price in tiers)
+function fixedPrice(plan) {
+  const { value, currency_code: currency } = regularCycle(plan)?.pricing_scheme?.fixed_price ?? {};
+
+  return value && currency ? { unitAmount: toUnitAmount(value, currency), currency } : null;
+}
+
+// The plan a subscription is on: the one fetchResource() attached, else the inline one
+function planOf(raw) {
+  return regularCycle(raw._plan) ? raw._plan : raw.plan;
+}
 
 // A plan's PayPal billing unit read back as ours, a failure naming the plan
 function planUnit(plan, paypalUnit) {
@@ -768,24 +791,10 @@ function resolveTrial(raw) {
  * Resolve billing frequency from PayPal subscription
  */
 function resolveFrequency(raw) {
-  // Try _plan first (fetched separately)
-  const plan = raw._plan || {};
-  const regularCycle = plan.billing_cycles?.find(c => c.tenure_type === 'REGULAR');
+  const plan = planOf(raw);
+  const unit = regularCycle(plan)?.frequency?.interval_unit;
 
-  if (regularCycle?.frequency?.interval_unit) {
-    return cadenceFor(planUnit(plan, regularCycle.frequency.interval_unit));
-  }
-
-  // Fallback: try inline plan info from ?fields=plan
-  const inlinePlan = raw.plan;
-  if (inlinePlan?.billing_cycles) {
-    const cycle = inlinePlan.billing_cycles.find(c => c.tenure_type === 'REGULAR');
-    if (cycle?.frequency?.interval_unit) {
-      return cadenceFor(planUnit(inlinePlan, cycle.frequency.interval_unit));
-    }
-  }
-
-  return null;
+  return unit ? cadenceFor(planUnit(plan, unit)) : null;
 }
 
 /**

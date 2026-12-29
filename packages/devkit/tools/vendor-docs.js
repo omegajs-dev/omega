@@ -5,11 +5,11 @@
 // Runs from tools/vendor.js's prepare hook; the manager's workspace step calls
 // syncDocs too, to keep a locally linked manager's copy current.
 
-const fs = require('fs');
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const { resolveMonorepoRoot } = require('../src/local.js');
 const { isInside } = require('../src/typed-path.js');
+const { mirrorFiles, readFiles } = require('../src/mirror-files.js');
 const Logger = require('../src/logger');
 
 const logger = new Logger('devkit-vendor-docs');
@@ -19,6 +19,8 @@ const HOST_PACKAGE = 'manager';
 const DOCS_DIR = 'docs';
 // The map every agent entry imports, inside the docs tree.
 const MAP_FILE = path.join(DOCS_DIR, 'omega.md');
+// A dotfile at any depth (a stray .DS_Store) is no doc: it is neither shipped nor removed.
+const NOT_DOCS = [/(^|\/)\.[^/]*$/];
 
 const LINK = /\[([^\]]+)\]\(([^)\s]+)\)/g;
 // A web URL, an anchor, a site path (`/pricing`) or a build alias (`@post/a.jpg`).
@@ -58,17 +60,6 @@ function rewriteDocLinks(contents, relativeFile) {
   });
 }
 
-// Every file under `dir`, as posix paths relative to it. Dotfiles (a stray
-// .DS_Store) are not docs.
-function listFiles(dir) {
-  if (jetpack.exists(dir) !== 'dir') {
-    return [];
-  }
-  return fs.readdirSync(dir, { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile() && !entry.name.startsWith('.'))
-    .map((entry) => path.relative(dir, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'));
-}
-
 /**
  * Make `<packageDir>/docs` match the monorepo's `docs/`: write only the files
  * whose shipped content differs, remove the files the source lacks,
@@ -85,38 +76,10 @@ function syncDocs({ monorepoRoot, packageDir, dryRun = false }) {
   if (jetpack.exists(sourceDir) !== 'dir') {
     throw new Error(`[devkit vendor-docs] Missing docs source: ${sourceDir}`);
   }
-  const destDir = path.join(packageDir, DOCS_DIR);
-  const sources = listFiles(sourceDir);
-  const written = [];
+  const files = Object.entries(readFiles(sourceDir, { keep: NOT_DOCS }))
+    .map(([file, bytes]) => [file, file.endsWith('.md') ? rewriteDocLinks(bytes.toString('utf8'), file) : bytes]);
 
-  for (const relative of sources) {
-    const raw = fs.readFileSync(path.join(sourceDir, relative));
-    const content = relative.endsWith('.md') ? Buffer.from(rewriteDocLinks(raw.toString('utf8'), relative)) : raw;
-    const destination = path.join(destDir, relative);
-    if (jetpack.exists(destination) === 'file' && fs.readFileSync(destination).equals(content)) {
-      continue;
-    }
-    if (!dryRun) {
-      jetpack.write(destination, content);
-    }
-    written.push(relative);
-  }
-
-  const wanted = new Set(sources);
-  const removed = listFiles(destDir).filter((relative) => !wanted.has(relative));
-  if (!dryRun) {
-    for (const relative of removed) {
-      jetpack.remove(path.join(destDir, relative));
-      // A folder another prepare already pruned lists as undefined and ends the walk.
-      let dir = path.dirname(path.join(destDir, relative));
-      while (dir !== destDir && jetpack.list(dir)?.length === 0) {
-        jetpack.remove(dir);
-        dir = path.dirname(dir);
-      }
-    }
-  }
-
-  return { written, removed };
+  return mirrorFiles(path.join(packageDir, DOCS_DIR), Object.fromEntries(files), { keep: NOT_DOCS, dryRun });
 }
 
 /**

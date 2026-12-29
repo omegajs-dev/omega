@@ -26,6 +26,8 @@ describe('Notes: the daily job prunes notes older than 30 days', () => {
 
   test('old-notes-go-and-recent-notes-stay', step(async () => {
     const { firestore, omega, ctx } = await emulator();
+    // The trigger of a new note counts it on its owner's record
+    await firestore.set(`users/${OWNER}`, { owner: OWNER, auth: { uid: OWNER } });
     await firestore.set('notes/prune-old', note('prune-old', 31));
     await firestore.set('notes/prune-recent', note('prune-recent', 29));
 

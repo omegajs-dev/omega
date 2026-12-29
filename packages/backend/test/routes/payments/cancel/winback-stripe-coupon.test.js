@@ -14,7 +14,7 @@ const stripeWinback = require('../../../../dist/omega/routes/payments/winback/pr
 const winback = require('../../../../dist/omega/libraries/payment/winback.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator } = require('@omega.js/backend/test');
-const { ownContext } = require('../../../lib/_own-omega.js');
+const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
 
 const UID = '_test-winback-coupon-uid';
 const RESOURCE_ID = 'sub_test_winback_coupon';
@@ -47,6 +47,7 @@ function sdkCapturing(captured) {
   };
 }
 
+/** Give the save offer `discount` through the real provider, and what Stripe was asked for */
 async function applyOffer(omega, discount) {
   const captured = {};
 
@@ -55,7 +56,7 @@ async function applyOffer(omega, discount) {
     uid: UID,
     subscription: { product: { id: 'premium' }, payment: { provider: 'stripe', resourceId: RESOURCE_ID } },
     discount: discount,
-    // On the run's own instance: the coupon builder reads the brand's currency off its config
+    // On the case's instance: the coupon builder reads the brand's currency off its config
     ctx: ownContext(omega).ctx,
   }));
 
@@ -78,5 +79,15 @@ describe('Payment winback: what Stripe is asked to do with the save offer', () =
     assert.ok(captured.updated, 'It should have updated the subscription');
     assert.strictEqual(captured.updated.id, RESOURCE_ID, 'the LIVE subscription named by the route');
     assert.deepStrictEqual(captured.updated.params, { discounts: [{ coupon: 'BEM_WINBACK50_50OFF_ONCE' }] }, 'attaching the coupon it just resolved and NOTHING else: the plan, the cadence and the renewal date are untouched');
+  });
+
+  test('stripe-a-flat-offers-coupon-names-its-amount-and-its-currency', async () => {
+    const omega = ownOmega({ config: { payment: { currency: 'EUR', products: [], winback: { enabled: true, unitAmount: 1000, duration: 'forever' } } } });
+    const { created, updated } = await applyOffer(omega, winback.toDiscount(winback.resolveOffer(omega.config)));
+
+    assert.strictEqual(created.id, 'BEM_WINBACK10OFF_1000EUROFF_FOREVER');
+    assert.strictEqual(created.amount_off, 1000);
+    assert.strictEqual(created.currency, 'eur');
+    assert.deepStrictEqual(updated.params, { discounts: [{ coupon: 'BEM_WINBACK10OFF_1000EUROFF_FOREVER' }] });
   });
 });

@@ -32,6 +32,22 @@ function isWithinRefundWindow(paidUNIX) {
 }
 
 /**
+ * What the days that are left of a billing period are worth: the refund of a payment older
+ * than FULL_REFUND_DAYS. The provider makes sure that the period ends after it starts.
+ *
+ * @param {number} unitAmount - What was paid for the period
+ * @param {object} period
+ * @param {number} period.startUNIX - Its start, in seconds
+ * @param {number} period.endUNIX - Its end, in seconds
+ * @returns {number} A whole number in the currency's smallest unit, 0 once the period has ended
+ */
+function proratedAmount(unitAmount, { startUNIX, endUNIX }) {
+  const secondsLeft = Math.max(0, endUNIX - (Date.now() / 1000));
+
+  return Math.round((secondsLeft / (endUNIX - startUNIX)) * unitAmount);
+}
+
+/**
  * Why this one-time order cannot be refunded, if it cannot.
  *
  * Ownership is deliberately NOT here: that is an authorization question the
@@ -90,5 +106,6 @@ module.exports = {
   REFUND_WINDOW_SECONDS,
   OUTSIDE_WINDOW_MESSAGE,
   isWithinRefundWindow,
+  proratedAmount,
   oneTimeRefundRefusal,
 };

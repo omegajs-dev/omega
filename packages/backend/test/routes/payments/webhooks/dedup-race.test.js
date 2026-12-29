@@ -93,7 +93,7 @@ describe('Payment webhook + dispute alert: same-instant deliveries deduplicate',
 
     // The retry path the atomic claim must preserve: a previously FAILED
     // delivery is the one existing state a new delivery may take over.
-    await firestore.set(`payments-webhooks/${eventId}`, { id: eventId, status: 'failed', error: 'Previous error' });
+    await firestore.set(`payments-webhooks/${eventId}`, { id: eventId, owner: null, status: 'failed', error: 'Previous error' });
 
     const sent = await deliverWebhook(omega, eventId);
 
@@ -112,6 +112,7 @@ describe('Payment webhook + dispute alert: same-instant deliveries deduplicate',
     // A doc the sweep gave up on: the ceiling burned, stamped once, terminal.
     await firestore.set(`payments-webhooks/${eventId}`, {
       id: eventId,
+      owner: null,
       status: 'failed',
       error: 'Previous error',
       retryCount: 5,
@@ -140,7 +141,7 @@ describe('Payment webhook + dispute alert: same-instant deliveries deduplicate',
     const { firestore, omega } = await emulator();
     const alertId = '_test-dispute-dedup-race-retry';
 
-    await firestore.set(`payments-disputes/${alertId}`, { id: alertId, status: 'failed', error: 'Previous error' });
+    await firestore.set(`payments-disputes/${alertId}`, { id: alertId, owner: null, status: 'failed', error: 'Previous error' });
 
     const sent = await deliverDisputeAlert(omega, alertId);
 

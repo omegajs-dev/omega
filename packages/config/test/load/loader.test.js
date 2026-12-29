@@ -247,7 +247,7 @@ describe('load', () => {
     assert.strictEqual(loadConfig(root, 'web').config.monitoring.providers.sentry.dsn, 'https://brand-shared.example.com');
   });
 
-  test('the six manager-level sections resolve shared, and a targets.backend block still overrides them', () => {
+  test('the five manager-level sections resolve shared, and a targets.backend block still overrides them', () => {
     const root = writeTree({
       'config/omega.json5': `{
       brand: { id: 'acme', name: 'Acme' },
@@ -256,7 +256,6 @@ describe('load', () => {
       reviews: { enabled: true, sites: ['trustpilot.com'] },
       marketing: { campaigns: { enabled: true, providers: { sendgrid: { listId: 'lst_shared' } } } },
       blog: { enabled: false },
-      dataRequest: { queries: [] },
       targets: {
         web: { type: 'web' },
         backend: { type: 'backend', directory: { enabled: false }, marketing: { campaigns: { providers: { sendgrid: { listId: 'lst_backend' } } } } },

@@ -121,7 +121,7 @@ omega.deepLink.on('user/profile/:id', (ctx) => {
 | Extension in Chrome | yes, asleep and awake | a real Chrome: a page of the brand's host wakes a stopped worker | |
 | Extension in Edge and Firefox | yes | Edge runs the same build; no test drives Firefox | one sign-in by hand |
 
-- Every target plays the same list of trips, `LINK_TRIPS` in `@omega.js/devkit/test/link-trips` ([docs/devkit/index.md](../devkit/index.md#test-modules-srctest)). The client plays them in `test/runtime/deep-link.test.js`, on one road in memory.
+- Every target plays the same list of trips, `LINK_TRIPS` in `@omega.js/devkit/test/link-trips` ([docs/devkit/index.md](../devkit/index.md#test-modules-srctest)). The client plays them in `test/runtime/links/deep-link.test.js`, on one road in memory.
 
 ## Building it into a target
 

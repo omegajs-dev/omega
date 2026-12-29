@@ -2,13 +2,15 @@
  * The /notes page module (src/assets/js/pages/notes.js) in a real Chrome page, with
  * the real client, DOM, form and bindings: it draws what GET /notes answers, escaped,
  * the empty state following the list, and shows the count of the account the client
- * follows (0 when absent), with no listener of its own. Two clouds are answered here:
+ * follows (0 when absent), with no listener of its own. "Export" starts a background job
+ * and writes its text out, a page loaded again included. Two clouds are answered here:
  * Google's sign-in by routes, and Firestore by a module holding each document it is
  * asked for (the monorepo's e2e lanes run both on the emulators).
  * Run (from this target): npx omega test test/pages/notes.test.js
  */
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const jetpack = require('fs-jetpack');
 const { describe, test, casePage, happensWithin, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 
 const wait = { timeout: SPAWN_TIMEOUT };
@@ -19,12 +21,16 @@ const modules = { notes: path.join(__dirname, '..', '..', 'src', 'assets', 'js',
 const LIST = 'GET https://api.brand.test/notes';
 const SAVE = 'POST https://api.brand.test/notes';
 
-// What the notes-list section holds of the page's, the counter's binding included.
-const HTML = `
-  <span id="created" data-omega-bind="@text notes.created"></span>
-  <form id="notes-form"><input type="text" name="text"><button type="submit">Add</button></form>
-  <ul id="notes-list"><li>stale</li></ul>
-  <p id="notes-empty">No notes yet</p>`;
+// omega's own route for a background job, the one request "Export" makes.
+const EXPORT = 'POST https://api.brand.test/omega/background-jobs';
+
+// The page's own section, each argument by its name in place of its words. The counter gets an id to
+// read it by, and the list a row that no answer has drawn.
+const HTML = jetpack.read(path.join(__dirname, '..', '..', 'src', '_sections', 'notes-list', 'section.html'))
+  .replace(/{% comment %}[\s\S]*?{% endcomment %}/g, '')
+  .replace(/{{\s*args\.(\w+)[^}]*}}/g, '$1')
+  .replace('data-omega-bind="@text notes.created"', 'id="created" $&')
+  .replace(/<ul id="notes-list"[^>]*>/, '$&<li>stale</li>');
 
 const CONFIG = {
   ...PAGE_CONFIG,
@@ -74,8 +80,8 @@ function note(id, text) {
 }
 
 /** A page holding the section, its client booted, GET /notes answering `notes`, or what `answer` says to whoever asks. */
-async function notesPage(notes = [], answer = () => ({ json: { notes } })) {
-  const opened = await casePage({ html: HTML, routes: { ...GOOGLE, ...ACTIVITY, [LIST]: ({ headers }) => answer(headers.authorization), [SAVE]: { json: {} } } });
+async function notesPage(notes = [], answer = () => ({ json: { notes } }), routes = {}) {
+  const opened = await casePage({ html: HTML, routes: { ...GOOGLE, ...ACTIVITY, [LIST]: ({ headers }) => answer(headers.authorization), [SAVE]: { json: {} }, ...routes } });
   await opened.load(modules, { stubs: FIRESTORE });
   await opened.call(({ omega }, config) => omega.initialize(config).then(() => {}), CONFIG);
   return opened;
@@ -110,8 +116,8 @@ async function signsIn(t, call, uid, count = 1) {
 }
 
 /** The page's module running, its visitor signed in and their first follow open. */
-async function signedInPage(t, answer) {
-  const opened = await notesPage([], answer);
+async function signedInPage(t, answer, routes) {
+  const opened = await notesPage([], answer, routes);
   await runs(opened.call);
   await signsIn(t, opened.call, 'uid-1');
   return opened;
@@ -270,6 +276,85 @@ describe('notes', () => {
     await t.waitFor(async () => assert.match(await call(() => document.body.innerText), /The list is down/), wait);
     await t.waitFor(async () => assert.strictEqual(await call(() => document.querySelector('[name="text"]').value), ''), wait);
     assert.deepStrictEqual(requests(SAVE).map(({ body }) => body), [{ text: 'Buy milk' }]);
+  });
+
+  // ─── Export ───
+  const JOB = 'background-jobs/export1';
+  const [HALF, WHOLE] = ['Buy milk. Call the plumber', 'Buy milk. Call the plumber about the kitchen tap. Water the plants.'];
+
+  /** A page whose visitor is signed in and has pressed "Export": their job waits, and every look at the page is kept. */
+  async function exporting(t) {
+    const opened = await signedInPage(t, undefined, { [EXPORT]: { json: { job: 'export1' } } });
+    await counterAfter(opened.call, {});
+    await watchText(opened.call);
+    await opened.call(() => { [...document.querySelectorAll('button')].find(($button) => /export/i.test($button.innerText)).click(); });
+    await follow(t, opened.call);
+    await jobStands(opened.call, { status: 'pending' });
+    return opened;
+  }
+
+  /** From now on, note at each frame how much of the exported text the page shows. */
+  const watchText = (call) => call((loaded, text) => {
+    window.looks = [];
+    const look = () => {
+      const shown = document.body.innerText;
+      let length = text.length;
+      while (length > 0 && !shown.includes(text.slice(0, length))) length -= 1;
+      window.looks.push(length);
+      requestAnimationFrame(look);
+    };
+    look();
+  }, WHOLE);
+
+  /** Wait until the page listens to its job. */
+  const follow = (t, call) => t.waitFor(async () => assert.ok((await follows(call)).some(({ docPath, stopped }) => docPath === JOB && !stopped), 'the page follows its job'), wait);
+
+  // A job's document holds each value as JSON
+  const asStored = (value) => (value === null ? null : JSON.stringify(value));
+
+  /** The job stands like this from now on: `progress` and `result` as the texts they are. */
+  const jobStands = (call, { progress = null, result = null, ...fields }) => call((loaded, job, docPath) => {
+    window.follows.findLast((one) => one.docPath === docPath).send(job);
+  }, { id: 'export1', name: 'notes-export', owner: 'uid-1', data: '{}', status: 'processing', progress: asStored(progress), result: asStored(result), error: null, ...fields }, JOB);
+
+  /** Wait until the page shows so much of the text: every look since the last wait. */
+  const showsText = async (t, call, text) => {
+    await t.waitFor(async () => assert.strictEqual(await call(() => window.looks.at(-1)), text.length), wait);
+    return call(() => window.looks.splice(0));
+  };
+
+  test('"Export" starts the job and shows its text grow, then the whole of it', async (t) => {
+    const { call, requests } = await exporting(t);
+
+    await jobStands(call, { progress: HALF });
+    const looks = await showsText(t, call, HALF);
+    await jobStands(call, { status: 'completed', progress: WHOLE, result: WHOLE });
+    await showsText(t, call, WHOLE);
+
+    assert.strictEqual(requests(EXPORT)[0].body.name, 'notes-export');
+    assert.ok(new Set(looks).size > 5, `the text grew: ${looks.join(', ')}`);
+    assert.deepStrictEqual(looks.filter((length, at) => at > 0 && length < looks[at - 1]), [], 'and never shrank');
+  });
+
+  test('the page loaded again in the middle of an export goes on with it, and starts no other', async (t) => {
+    const { call, page, load, requests } = await exporting(t);
+    await jobStands(call, { progress: HALF });
+    await showsText(t, call, HALF);
+
+    await page.reload();
+    await load(modules, { stubs: FIRESTORE });
+    await call(async ({ notes, omega }, config) => {
+      await omega.initialize(config);
+      await notes.default({ omega });
+    }, CONFIG);
+    await watchText(call);
+    await follow(t, call);
+    await jobStands(call, { progress: HALF });
+    await showsText(t, call, HALF);
+    await jobStands(call, { status: 'completed', progress: WHOLE, result: WHOLE });
+    await showsText(t, call, WHOLE);
+
+    assert.strictEqual(requests(EXPORT).length, 1);
   });
 
   test('signing out stops the follow and starts no other', async (t) => {

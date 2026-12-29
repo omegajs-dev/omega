@@ -288,6 +288,23 @@ describe('the Omega instance: the export, initialize(), the members, the generat
     ]);
   });
 
+  test('the-url-of-a-local-request-names-the-host-it-went-straight-to-and-the-function-or-the-address-asked-through-hosting', async () => {
+    // The stack's own functions port is another than the one the request came in on
+    const instance = bootOmega(undefined, { resourceZone: 'europe-west1', env: ownEnv({ OMEGA_ENVIRONMENT: 'testing', OMEGA_FUNCTIONS_PORT: '5021' }) });
+    instance.project.projectId = 'acme-app';
+
+    const asked = async (request) => JSON.parse((await serveOnce((req, res) => {
+      const { url } = new Context(instance, { req, res }, { functionName: 'essays' }).request;
+      res.json({ port: req.socket.localPort, url });
+    }, request)).text);
+
+    const straight = await asked('/');
+    assert.strictEqual(straight.url, `http://127.0.0.1:${straight.port}/acme-app/europe-west1/essays`);
+
+    const hosted = await asked({ path: '/omega/essays', headers: { 'x-forwarded-host': 'localhost:5002' } });
+    assert.strictEqual(hosted.url, 'http://localhost:5002/omega/essays');
+  });
+
   test('getApiUrl-on-a-default-Pages-host-is-the-project-functions-address', async () => {
     const instance = bootOmega();
     instance.config.brand.url = 'https://ian.github.io/site';

@@ -30,13 +30,13 @@ describe('Payment journey: uncancel endpoint → cancellation cleared', () => {
 
   test('setup-cancelled-pending-subscription', step(async (t) => {
     const { accounts, firestore, config } = await emulator();
-    const paidProduct = (config.payment?.products || []).find((p) => p.id !== 'basic' && p.type === 'subscription' && p.prices);
+    const paidProduct = (config.payment?.products || []).find((p) => p.id !== 'basic' && p.type === 'subscription' && p.unitAmount);
 
     if (!paidProduct) {
       return t.skip('No paid product configured in this brand');
     }
 
-    const frequency = Object.keys(paidProduct.prices)[0];
+    const frequency = Object.keys(paidProduct.unitAmount)[0];
     const nowUNIX = Math.floor(Date.now() / 1000);
     const periodEndUNIX = nowUNIX + (30 * 86400);
     const startUNIX = nowUNIX - (365 * 86400);

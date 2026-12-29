@@ -31,7 +31,8 @@ function subscriberOn({ provider, productId }) {
       resourceId: SUBSCRIPTION_ID,
       orderId: ORDER_ID,
       frequency: 'monthly',
-      price: 4.99,
+      unitAmount: 499,
+      currency: 'USD',
       startDate: stamp(nowUNIX - 86400 * 10),
     },
   };

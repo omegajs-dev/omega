@@ -13,6 +13,7 @@ const { isDeepStrictEqual } = require('node:util');
 
 const { SHARED_SCHEMA, TARGET_SCHEMAS } = require('./schema.js');
 const { isPlainObject } = require('./merge.js');
+const { withOneShape } = require('./offer-shape.js');
 const { getAtPath } = require('./paths.js');
 
 function hasDefault(rule) {
@@ -133,9 +134,15 @@ function defaultsOver(brand, company) {
   const { targets: brandTargets = {}, ...brandShared } = brand;
   const { targets: companyTargets = {}, ...companyShared } = company || {};
 
-  const hidden = (answers, present, defaults, prefix = '') => planMerge(answers, present).kept
+  // One shape of a save offer hides the other, which the company wrote under another key: its section says which
+  const answerAt = (answers, path) => {
+    const said = getAtPath(answers, path);
+    return said === undefined ? getAtPath(answers, path.slice(0, path.lastIndexOf('.'))) : said;
+  };
+
+  const hidden = (answers, present, defaults, prefix = '') => planMerge(withOneShape(answers), present).kept
     .filter(({ path, value }) => holdsOnlyDefaults(value, getAtPath(defaults, path)))
-    .map(({ path, value, incoming }) => ({ path: `${prefix}${path}`, value, company: incoming }));
+    .map(({ path, value }) => ({ path: `${prefix}${path}`, value, company: answerAt(answers, path) }));
 
   const found = hidden(companyShared, brandShared, schemaDefaults());
 
@@ -148,7 +155,7 @@ function defaultsOver(brand, company) {
     const own = hidden(answers, target, defaults, prefix);
     // A value the target's own entry chose beats the shared line, which then hides nothing
     const shared = hidden(answers, brandShared, defaults)
-      .filter(({ path }) => getAtPath(target, path) === undefined || own.some((line) => line.path === `${prefix}${path}`));
+      .filter(({ path }) => getAtPath(withOneShape(target), path) === undefined || own.some((line) => line.path === `${prefix}${path}`));
 
     found.push(...own, ...shared);
   }

@@ -49,19 +49,19 @@ describe('Trial-lapse sweep: confirms with the provider, then corrects state', (
       status: 'active',
       expires: stamp(trialEndUNIX),
       trial: { claimed: true, expires: stamp(trialEndUNIX) },
-      payment: { provider: 'paypal', resourceId: 'I-PAYPAL-TRIAL', frequency: 'monthly', price: 9.99 },
+      payment: { provider: 'paypal', resourceId: 'I-PAYPAL-TRIAL', frequency: 'monthly', unitAmount: 999, currency: 'USD' },
     };
 
-    const conversion = resolveTrialOutcomeConversion(paypalTrial, 'lapsed', 'USD');
+    const conversion = resolveTrialOutcomeConversion(paypalTrial, 'lapsed');
 
     assert.ok(conversion, 'a lapse the sweep decided should be reported');
     assert.strictEqual(conversion.event, 'trial_lapse');
-    assert.strictEqual(conversion.params.value, 9.99, 'the value is the subscription that never started paying');
+    assert.deepStrictEqual([conversion.params.value, conversion.params.items[0].price, conversion.params.currency], [9.99, 9.99, 'USD'], 'the value is the subscription that never started paying, in its own currency');
     assert.strictEqual(conversion.params.is_trial, true);
     assert.strictEqual(conversion.params.is_recurring, false, 'nothing was ever charged');
     assert.strictEqual(conversion.eventId, 'trial_lapse.I-PAYPAL-TRIAL', 'the dedupe id is keyed to the SUBSCRIPTION, which is the one thing this sweep and the payment webhook both know');
 
-    const converted = resolveTrialOutcomeConversion({ ...paypalTrial }, 'converted', 'USD');
+    const converted = resolveTrialOutcomeConversion({ ...paypalTrial }, 'converted');
 
     assert.strictEqual(converted.event, 'trial_convert');
     assert.strictEqual(converted.eventId, 'trial_convert.I-PAYPAL-TRIAL');
@@ -82,10 +82,10 @@ describe('Trial-lapse sweep: confirms with the provider, then corrects state', (
       status: 'active',
       expires: stamp(nowUNIX + 25 * DAY),
       trial: { claimed: true, expires: stamp(trialEndUNIX) },
-      payment: { provider: 'stripe', resourceId: 'sub_stripe_converted', frequency: 'monthly', price: 9.99 },
+      payment: { provider: 'stripe', resourceId: 'sub_stripe_converted', frequency: 'monthly', unitAmount: 999, currency: 'USD' },
     };
 
-    assert.strictEqual(resolveTrialOutcomeConversion(alreadyReported, 'converted', 'USD'), null, 'the term has already moved past the trial, so a payment webhook reported this conversion');
+    assert.strictEqual(resolveTrialOutcomeConversion(alreadyReported, 'converted'), null, 'the term has already moved past the trial, so a payment webhook reported this conversion');
   }));
 
   // The two paths that can report a trial outcome derive their dedupe id in
@@ -102,7 +102,7 @@ describe('Trial-lapse sweep: confirms with the provider, then corrects state', (
       status: 'active',
       expires: stamp(trialEndUNIX),
       trial: { claimed: true, expires: stamp(trialEndUNIX) },
-      payment: { provider: 'stripe', resourceId: RESOURCE_ID, frequency: 'monthly', price: 9.99 },
+      payment: { provider: 'stripe', resourceId: RESOURCE_ID, frequency: 'monthly', unitAmount: 999, currency: 'USD' },
     };
 
     // The same subscription, one charge later: what the webhook resolves.
@@ -114,7 +114,7 @@ describe('Trial-lapse sweep: confirms with the provider, then corrects state', (
     ]) {
       const resolved = analytics.resolvePaymentEvent('subscription', transition, eventType, after, {}, null, inTrial);
       const webhookId = analytics.resolveEventId(resolved, { id: '_test-order', metadata: { updatedBy: { event: { id: 'evt_whatever' } } } });
-      const sweepId = resolveTrialOutcomeConversion(inTrial, outcome, 'USD').eventId;
+      const sweepId = resolveTrialOutcomeConversion(inTrial, outcome).eventId;
 
       assert.strictEqual(webhookId, sweepId, `both paths must call a ${outcome} trial the same conversion`);
       assert.strictEqual(webhookId.endsWith(`.${RESOURCE_ID}`), true, 'and both must key it on the subscription');
@@ -123,7 +123,7 @@ describe('Trial-lapse sweep: confirms with the provider, then corrects state', (
 
   test('seed-expired-trials', step(async (t) => {
     const { firestore, config } = await emulator();
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.type === 'subscription' && p.prices);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.type === 'subscription' && p.unitAmount);
 
     if (!paidProduct) {
       return t.skip('No paid subscription product configured in this brand');
@@ -152,6 +152,7 @@ describe('Trial-lapse sweep: confirms with the provider, then corrects state', (
 
       await firestore.delete(`users/${uid}`);
       await firestore.set(`users/${uid}`, {
+        owner: uid,
         subscription: {
           product: { id: paidProduct.id, name: paidProduct.name || paidProduct.id },
           status: 'active',

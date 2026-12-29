@@ -18,12 +18,12 @@ const ACCOUNT_KINDS = ['person', 'service'];
  * @param {{ first: string|null, last: string|null }|null} [account.name] - The name the provider gave
  * @param {'person'|'service'} account.kind
  * @param {string|Date|number} [account.created] - When it was made, as Auth words it (default now)
- * @param {object} [options]
- * @param {object} [options.generators] - { uuid, randomId, apiKey }: without them those fields are null
+ * @param {boolean} [account.disabled] - Whether Auth has it turned off (default not)
+ * @param {object} [options] - { generators: { uuid, randomId, apiKey } }: without them those fields are null
  * @returns {object} The whole record, ready to write
  * @throws {Error} On a kind that is neither of the two
  */
-function newAccount({ uid, email, name, kind, created }, { generators } = {}) {
+function newAccount({ uid, email, name, kind, created, disabled }, { generators } = {}) {
   if (!ACCOUNT_KINDS.includes(kind)) {
     throw new Error(`newAccount: kind is one of ${ACCOUNT_KINDS.join(' or ')}, got ${JSON.stringify(kind)}`);
   }
@@ -32,7 +32,8 @@ function newAccount({ uid, email, name, kind, created }, { generators } = {}) {
   const made = created ? stamp(typeof created === 'string' ? new Date(created) : created) : stamp();
 
   return resolveAccount({
-    auth: { uid, email },
+    owner: uid,
+    auth: { uid, email, disabled },
     metadata: { created: made },
     ...(name ? { personal: { name } } : {}),
     ...(kind === 'service' ? {

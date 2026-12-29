@@ -83,6 +83,7 @@ function lane({ max, accounts = [], docs = {}, noDoc = false } = {}) {
   global[CALL_STATE] = [];
 
   return connectionsLane({
+    people: [USER_UID],
     providers: { [PROVIDER_ID]: PROVIDER_SOURCE },
     docs: {
       ...(noDoc ? {} : {
@@ -189,22 +190,22 @@ describe('Connections: several accounts of one provider', () => {
     assert.deepStrictEqual((await wired.read(`users/${USER_UID}`)).metadata.created, CREATED, "and the document's birth stamp survives the reconnect");
   });
 
-  test('a-user-with-no-document-yet-gets-one-holding-the-account', async () => {
+  test('a-user-with-no-document-yet-gets-the-one-every-person-has-holding-the-account', async () => {
     const wired = await lane({ noDoc: true });
 
     assertServed(await tokenize(wired, 'sub-alpha'), 'a tokenize for a user with no document');
 
-    const { metadata, ...stored } = await wired.read(`users/${USER_UID}`);
+    const { metadata, owner: ownedBy, auth, api, connections } = await wired.read(`users/${USER_UID}`);
 
-    assert.deepStrictEqual(stored, {
-      connections: {
-        [PROVIDER_ID]: {
-          'sub-alpha': {
-            type: 'oauth2',
-            token: { access_token: 'access-sub-alpha', refresh_token: 'refresh-sub-alpha', token_type: 'Bearer', expires_in: 3600, scope: 'openid email' },
-            identity: { id: 'sub-alpha', name: 'Alpha Channel' },
-            updated: stamp(wired.ctx.meta.startTime.timestampUNIX),
-          },
+    assert.deepStrictEqual([ownedBy, auth?.uid, auth?.disabled], [USER_UID, USER_UID, false], 'whose it is, and that the account is on');
+    assert.ok(api?.privateKey, 'with an API key of its own');
+    assert.deepStrictEqual(connections, {
+      [PROVIDER_ID]: {
+        'sub-alpha': {
+          type: 'oauth2',
+          token: { access_token: 'access-sub-alpha', refresh_token: 'refresh-sub-alpha', token_type: 'Bearer', expires_in: 3600, scope: 'openid email' },
+          identity: { id: 'sub-alpha', name: 'Alpha Channel' },
+          updated: stamp(wired.ctx.meta.startTime.timestampUNIX),
         },
       },
     }, 'the document is created holding the account under its id');

@@ -11,6 +11,7 @@ const modules = {
   verts: path.join(SRC, 'modules', 'verts.js'),
   client: path.join(SRC, 'index.js'),
   page: path.join(__dirname, '..', 'lib', 'page', 'verts.js'),
+  consent: path.join(__dirname, '..', 'lib', 'page', 'consent.js'),
 };
 
 const SOURCE = 'https://verts.example.com';
@@ -32,6 +33,22 @@ const ADS_CONFIG = {
 
 // An empty advertising block: no source and no fallback, so every ladder ends at the promo
 const NO_SOURCE = { ...ADS_CONFIG, advertising: {} };
+
+// The same source, with Google's ads ahead of it
+const GOOGLE_PROVIDERS = {
+  adsense: { client: 'ca-pub-1234567890', displaySlot: '1111111111' },
+  inhouse: { source: `${SOURCE}/` },
+};
+const WITH_GOOGLE = { ...ADS_CONFIG, advertising: { providers: GOOGLE_PROVIDERS, fallback: 'inhouse' } };
+
+// What a visitor answers on ads. Analytics says the opposite each time, so no case passes by reading that.
+const YES = { analytics: false, marketing: true };
+const NO = { analytics: true, marketing: false };
+
+// Google's script as the network answers it: every slot handed to it hears <status>, `filled` or `unfilled`.
+const googleSays = (status) => ({
+  body: `window.adsbygoogle = { push: () => document.querySelectorAll('ins.adsbygoogle').forEach(($ins) => $ins.setAttribute('data-ad-status', '${status}')) };`,
+});
 
 // The ad server's answers: nothing to show, or a frame that posts <messages> to its host.
 const NO_FILL = { status: 204 };
@@ -69,6 +86,35 @@ const look = (call) => call(({ page }) => ({
   filled: window.unit.filled,
   destroyed: window.unit.destroyed,
 }));
+
+/**
+ * A website's page whose config names Google's ads, <answer> its visitor's before a slot is drawn (none: the page
+ * has no record to ask). `draw` runs the ladder in a host, `say` gives another answer once the page has heard it,
+ * `holds` names what stands in a host (`google`, `house`, `promo`), and `asked` counts the requests to Google.
+ */
+async function googlePage({ config = WITH_GOOGLE, answer = null, google = googleSays('filled'), ...options } = {}) {
+  const { call, requests, ...opened } = await vertPage({ ...options, config, routes: { [ADSENSE]: google } });
+  if (answer) await call(({ omega, consent }, first) => { window.answer = consent.giveRecord(omega, first); }, answer);
+
+  return {
+    ...opened,
+    call,
+    requests,
+    asked: () => requests(ADSENSE).length,
+    draw: (selector = '#host') => call(async ({ omega, page }, name, timeout) => {
+      await omega.verts.render(page.host(name), { type: 'display', fillTimeout: timeout });
+      await page.drawn();
+    }, selector, LONG),
+    say: (next) => call(async ({ page }, given) => {
+      window.answer(given);
+      await page.drawn();
+    }, next),
+    holds: (selector = '#host') => call(({ page }, name) => Array.from(page.host(name).children, ({ tagName, className }) => {
+      if (tagName === 'INS') return 'google';
+      return className === 'omega-vert-promo' ? 'promo' : 'house';
+    }), selector),
+  };
+}
 
 /** The destination of a promo document's link. */
 const promoLink = (srcdoc) => new URL(/<a class="omega-vert" id="omega-vert" href="([^"]*)"/.exec(srcdoc)[1].replace(/&amp;/g, '&'));
@@ -258,20 +304,147 @@ describe('verts', () => {
         },
       },
     });
-    const seen = await call(async ({ omega, page }) => {
+    const seen = await call(async ({ omega, page, consent }, answer) => {
+      consent.giveRecord(omega, answer);
       const added = [];
       new MutationObserver((records) => records.forEach(({ addedNodes }) => addedNodes.forEach(({ className }) => added.push(className))))
         .observe(page.host(), { childList: true });
       const { lane } = await omega.verts.render(page.host(), { type: 'display', fillTimeout: 10 });
       await page.turn();
       return { lane, added, left: page.host().querySelectorAll('ins').length };
-    });
+    }, YES);
 
-    assert.strictEqual(requests(ADSENSE)[0].query.client, 'ca-pub-1234567890');
+    assert.deepStrictEqual(requests(ADSENSE).map(({ query }) => query.client), ['ca-pub-1234567890'], 'the script is asked for once');
     assert.strictEqual(seen.added[0], 'adsbygoogle', 'the ad unit is built for every site that names a client id');
     // Nothing fills the <ins>, so the ladder still falls through: the
     // proof here is that it went THROUGH the provider lane to get there.
     assert.deepStrictEqual([seen.lane, seen.left], ['house', 0]);
+  });
+
+  for (const [named, options, ours] of [
+    ['a no to marketing leaves the slot to the own ad', { answer: NO }, 'house'],
+    [
+      'a no to marketing leaves the slot to omega\'s promotion where no fallback is set',
+      { answer: NO, config: { ...WITH_GOOGLE, advertising: { providers: GOOGLE_PROVIDERS } } },
+      'promo',
+    ],
+    ['a website page with no consent record to ask counts as a no', {}, 'house'],
+  ]) {
+    test(`Verts Module > Google's ads and the visitor's answer > ${named}, and Google is never asked`, async () => {
+      const { draw, holds, asked } = await googlePage(options);
+      await draw();
+      assert.deepStrictEqual({ holds: await holds(), asked: asked() }, { holds: [ours], asked: 0 });
+    });
+  }
+
+  test('Verts Module > Google\'s ads and the visitor\'s answer > a yes changes nothing on a slot of the type house', async (t) => {
+    const { call, holds, asked } = await googlePage({ answer: NO, html: '<div id="host" data-omega-vert="house"></div>' });
+    await call(({ omega, page }, timeout) => { omega.verts.mount(page.host(), { fillTimeout: timeout }); }, LONG);
+    await t.waitFor(async () => assert.deepStrictEqual(await holds(), ['house']), { timeout: SPAWN_TIMEOUT });
+
+    const kept = await call(async ({ page }, answer) => {
+      const $frame = page.host().firstChild;
+      window.answer(answer);
+      await page.drawn();
+      return page.host().childNodes.length === 1 && page.host().firstChild === $frame;
+    }, YES);
+    assert.deepStrictEqual({ kept, asked: asked() }, { kept: true, asked: 0 });
+  });
+
+  test('Verts Module > Google\'s ads and the visitor\'s answer > a yes ends the own ad of each waiting slot as it comes near, and asks for the script once', async (t) => {
+    const { call, clock, draw, say, holds, asked } = await googlePage({
+      answer: NO, html: '<div id="host"></div><div style="height: 5000px"></div><div id="far"></div>',
+    });
+    await draw('#host');
+    await draw('#far');
+    assert.deepStrictEqual([await holds('#host'), await holds('#far'), asked()], [['house'], ['house'], 0]);
+
+    await say(YES);
+    await t.waitFor(async () => assert.deepStrictEqual(await holds('#host'), ['google']), { timeout: SPAWN_TIMEOUT });
+    assert.deepStrictEqual(await holds('#far'), ['house'], 'the one far below keeps its own ad');
+
+    await call(({ page }) => window.scrollTo(0, page.host('#far').offsetTop - window.innerHeight - 100));
+    await t.waitFor(async () => assert.deepStrictEqual(await holds('#far'), ['google']), { timeout: SPAWN_TIMEOUT });
+    assert.strictEqual(asked(), 1);
+
+    // An own ad nobody answered hands its slot to the promotion once its time is up, unless it has ended
+    await clock.pause();
+    await clock.advance(LONG * 2);
+    assert.deepStrictEqual([await holds('#host'), await holds('#far')], [['google'], ['google']]);
+  });
+
+  test('Verts Module > Google\'s ads and the visitor\'s answer > a yes builds nothing for a waiting slot that has left the page', async () => {
+    const { call, draw, asked } = await googlePage({ answer: NO });
+    await draw();
+    const built = await call(async ({ page }, answer) => {
+      const $host = page.host();
+      $host.remove();
+      window.answer(answer);
+      await page.drawn();
+      return $host.querySelectorAll('ins').length;
+    }, YES);
+    assert.deepStrictEqual({ built, asked: asked() }, { built: 0, asked: 0 });
+  });
+
+  test('Verts Module > Google\'s ads and the visitor\'s answer > the own ad is back when Google has none to give after a yes', async (t) => {
+    const { requests, draw, say, holds, asked } = await googlePage({ answer: NO, google: googleSays('unfilled') });
+    await draw();
+    assert.deepStrictEqual([asked(), requests(SERVE).length], [0, 1]);
+
+    await say(YES);
+    await t.waitFor(() => assert.strictEqual(requests(SERVE).length, 2, 'the ad server is asked again'), { timeout: SPAWN_TIMEOUT });
+    assert.deepStrictEqual([await holds(), asked()], [['house'], 1]);
+  });
+
+  test('Verts Module > Google\'s ads and the visitor\'s answer > a no after a yes keeps Google\'s ad on the page, and the next slot shows an own ad', async () => {
+    const { draw, say, holds } = await googlePage({ answer: YES, html: '<div id="host"></div><div id="next"></div>' });
+    await draw('#host');
+    await say(NO);
+    await draw('#next');
+    assert.deepStrictEqual([await holds('#host'), await holds('#next')], [['google'], ['house']]);
+  });
+
+  test('Verts Module > Google\'s ads and the visitor\'s answer > a no while Google\'s script is still on its way leaves the slot to the own ad', async (t) => {
+    const script = Promise.withResolvers();
+    const { call, draw, say, holds, asked } = await googlePage({ answer: NO, google: () => script.promise });
+    await draw();
+    await say(YES);
+    await t.waitFor(() => assert.strictEqual(asked(), 1), { timeout: SPAWN_TIMEOUT });
+
+    await say(NO);
+    script.resolve(googleSays('filled'));
+    await call(async ({ page }) => {
+      await page.until(() => window.adsbygoogle !== undefined);
+      await page.drawn();
+    });
+    assert.deepStrictEqual(await holds(), ['house']);
+  });
+
+  test('Verts Module > unmount > ends a live own ad and empties its element, which can then be mounted again', async (t) => {
+    const { call } = await vertPage({ serve: says(dimensions(100)), html: '<div id="host" data-omega-vert="house"></div>' });
+    const mount = () => call(({ omega, page }, timeout) => {
+      const { calls, ...callbacks } = page.callbacks();
+      window.calls = calls;
+      omega.verts.mount(page.host(), { ...callbacks, fillTimeout: timeout });
+    }, LONG);
+    const filled = () => t.waitFor(async () => assert.deepStrictEqual(await call(() => window.calls), [['fill', { height: 100 }]]), { timeout: SPAWN_TIMEOUT });
+    await mount();
+    await filled();
+
+    const seen = await call(({ omega, page }, origin, data) => {
+      // What the frame said last can still be on its way as its slot ends, which no input brings
+      // about: the page then hears it from no frame, so it is told here in that form
+      const late = () => window.dispatchEvent(new MessageEvent('message', { data, origin }));
+      late();
+      const live = window.calls.length;
+      omega.verts.unmount(page.host());
+      late();
+      return { live, ended: window.calls.length, left: page.host().childNodes.length };
+    }, SOURCE, { type: 'omega-vert:click', id: 'vert123' });
+    assert.deepStrictEqual(seen, { live: 2, ended: 2, left: 0 }, 'a click counts while the ad is live, and no more once it has ended');
+
+    await mount();
+    await filled();
   });
 
   test('Verts Module > house unit > mounts a sandboxed iframe pointed at /omega/verts/serve, its URL carrying the slot, the host and the brand', async () => {

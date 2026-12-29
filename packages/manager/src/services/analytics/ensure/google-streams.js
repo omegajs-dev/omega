@@ -16,18 +16,19 @@ const { writeBrandConfig } = require('../../../lib/config-write.js');
 const { writeEnvValue } = require('../../../lib/env-secret.js');
 const { streamSecretEnvName } = require('../../../lib/analytics-secret.js');
 const { finishWith } = require('../../../lib/run-gates.js');
+const { targetTitle } = require('../../../lib/target-titles.js');
 const { writeWhenReady } = require('../../../lib/write-when-ready.js');
 
 // target TYPE → stream URI subdomain (null = the target's own url; the
-// backend's is its apiAddress) + display name. Subdomains for app targets are
-// virtual: they exist only to give each target a distinct stream URI. Unlisted
-// types default to the target's name.
-const STREAM_TARGETS = {
-  web: { displayName: 'Website', subdomain: null },
-  backend: { displayName: 'Backend', subdomain: null },
-  desktop: { displayName: 'Desktop App', subdomain: 'desktop' },
-  extension: { displayName: 'Browser Extension', subdomain: 'extension' },
-  mobile: { displayName: 'Mobile App', subdomain: 'mobile' },
+// backend's is its apiAddress). Subdomains for app targets are virtual: they
+// exist only to give each target a distinct stream URI. Unlisted types take
+// the target's name.
+const STREAM_SUBDOMAINS = {
+  web: null,
+  backend: null,
+  desktop: 'desktop',
+  extension: 'extension',
+  mobile: 'mobile',
 };
 
 const SECRET_NAME = 'Secret';
@@ -130,11 +131,11 @@ async function ensureStream(context, entry, existing) {
     return null;
   }
 
-  const spec = STREAM_TARGETS[type] || { displayName: target, subdomain: target };
+  const subdomain = type in STREAM_SUBDOMAINS ? STREAM_SUBDOMAINS[type] : target;
   const uri = type === 'backend'
     ? apiAddress(brandConfig.brand.url, brandConfig.cloud?.config?.projectId)
-    : (spec.subdomain ? `https://${spec.subdomain}.${domain}` : url);
-  const displayName = `${brandConfig.brand.name} - ${spec.displayName}`;
+    : (subdomain ? `https://${subdomain}.${domain}` : url);
+  const displayName = targetTitle(brandConfig.brand, entry);
 
   const stream = existing.find((s) => s.type === 'WEB_DATA_STREAM' && s.webStreamData?.defaultUri === uri);
 

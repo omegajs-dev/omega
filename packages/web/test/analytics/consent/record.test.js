@@ -116,21 +116,6 @@ describe('tracking-consent', () => {
     assert.strictEqual(seen.inEffect.analytics, false, 'and grants nothing until it is answered again');
   });
 
-  test('clearing the decision puts the region default back', async () => {
-    const { call } = await visitor({ timeZone: 'Europe/Berlin' });
-    const seen = await call(({ consent, omega }) => {
-      consent.setTrackingConsent({ analytics: true, marketing: true });
-      const before = consent.hasTrackingDecision();
-      const now = consent.clearTrackingDecision();
-      return { before, now, decided: consent.hasTrackingDecision(), keys: Object.keys(omega.storage.get()) };
-    });
-
-    assert.strictEqual(seen.before, true, 'precondition: there was an answer to clear');
-    assert.strictEqual(seen.decided, false, 'reopening the banner is a fresh question');
-    assert.strictEqual(seen.now.analytics, false);
-    assert.deepStrictEqual(seen.keys, [], 'nothing of the answer stays stored');
-  });
-
   test('listeners are told what is in effect, and one throwing never costs the others', async () => {
     const { call } = await visitor({ timeZone: 'Europe/Berlin' });
     const { first, all } = await call(({ consent }) => {
@@ -172,11 +157,10 @@ describe('tracking-consent', () => {
     const seen = await call(({ consent, omega }) => {
       const decided = consent.hasTrackingDecision();
       consent.setTrackingConsent({ analytics: true, marketing: true });
-      consent.clearTrackingDecision();
       return { decided, stored: omega.storage.get('consent') };
     });
 
     assert.strictEqual(seen.decided, false, 'agreeing to the terms is not a tracking decision');
-    assert.deepStrictEqual(seen.stored, ticks, 'writing AND clearing the tracking record leave the ticks exactly as they were');
+    assert.deepStrictEqual(seen.stored, ticks, 'an answer about tracking leaves the ticks exactly as they were');
   });
 });

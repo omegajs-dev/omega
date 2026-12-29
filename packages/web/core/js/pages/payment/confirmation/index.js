@@ -5,11 +5,12 @@ import { triggerCelebration } from './modules/celebration.js';
 import { verifyPurchase, initialStatus } from './modules/verify.js';
 import omega from '@omega.js/web/runtime';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
+import { getCurrency } from '__main_assets__/js/libs/payment-config.js';
 
 const logger = createLogger('confirmation');
 
 /* Test URL
-  https://localhost:3000/payment/confirmation?orderId=ORD-TRIAL-123&productId=pro&productName=Pro%20Plan&amount=0&currency=USD&frequency=annually&paymentMethod=stripe&trial=true&track=true
+  https://localhost:3000/payment/confirmation?orderId=ORD-TRIAL-123&productId=pro&productName=Pro%20Plan&unitAmount=0&currency=USD&frequency=annually&paymentMethod=stripe&trial=true&track=true
 */
 
 // Module export
@@ -63,6 +64,22 @@ async function initializeConfirmation() {
   omega.notifications.ask({ automatic: true });
 }
 
+// The currency of the sale. Anybody can type an address, so one that names no
+// three-letter code is the brand's own.
+function currencyOf(urlParams) {
+  const currency = urlParams.get('currency') || '';
+
+  return /^[a-z]{3}$/i.test(currency) ? currency : getCurrency();
+}
+
+// The sum of the sale, a whole number in the smallest unit. An address somebody typed
+// anything else into names none.
+function unitAmountOf(urlParams) {
+  const unitAmount = Number(urlParams.get('unitAmount'));
+
+  return Number.isInteger(unitAmount) ? unitAmount : 0;
+}
+
 // Parse URL parameters into minimal state
 function parseUrlParams() {
   const urlParams = new URLSearchParams(window.location.search);
@@ -70,8 +87,8 @@ function parseUrlParams() {
   state.orderId = urlParams.get('orderId') || '';
   state.productId = urlParams.get('productId') || '';
   state.productName = urlParams.get('productName') || '';
-  state.amount = parseFloat(urlParams.get('amount') || 0);
-  state.currency = urlParams.get('currency') || 'USD';
+  state.unitAmount = unitAmountOf(urlParams);
+  state.currency = currencyOf(urlParams);
   state.type = urlParams.get('type') || '';
   state.frequency = urlParams.get('frequency') || '';
   state.paymentMethod = urlParams.get('paymentMethod') || '';

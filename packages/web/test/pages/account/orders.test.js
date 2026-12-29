@@ -29,7 +29,7 @@ const REFUND = 'POST /omega/payments/refund';
 const REFUND_REASON = 'Too expensive';
 
 /** An order summary as GET /user/orders hands it back (routes/user/orders/get.js) */
-function orderSummary(id, { type = 'one-time', name = '100 Credits', ago = DAY, status = 'completed', refundable = true, amount = 9.99 } = {}) {
+function orderSummary(id, { type = 'one-time', name = '100 Credits', ago = DAY, status = 'completed', refundable = true, unitAmount = 999, currency = 'USD' } = {}) {
   return {
     id: id,
     type: type,
@@ -38,8 +38,8 @@ function orderSummary(id, { type = 'one-time', name = '100 Credits', ago = DAY, 
     status: status,
     refunded: status === 'refunded',
     refundable: refundable,
-    amount: amount,
-    currency: 'USD',
+    unitAmount: unitAmount,
+    currency: currency,
     frequency: type === 'one-time' ? 'once' : 'monthly',
     provider: 'stripe',
     date: stamp(stamp().timestampUNIX - ago),
@@ -48,13 +48,13 @@ function orderSummary(id, { type = 'one-time', name = '100 Credits', ago = DAY, 
 
 const FREE_ACCOUNT = { subscription: { product: { id: 'basic', name: 'Basic' }, status: 'active' } };
 
-/** Stand both sections up over their markup, `orders` the history the backend answers with. */
-async function ordersPage(orders = []) {
+/** Stand both sections up over their markup, `orders` the history the backend answers with and `refund` what it says of one it made. */
+async function ordersPage(orders = [], refund = undefined) {
   return accountPage({
     html: `${await accountSection('orders')}${await accountSection('refund')}`,
     // Both in the one bundle, as the page imports them, so they share the ONE orders module, which is the point.
     modules: { orders: sectionModule('orders'), refund: sectionModule('refund') },
-    routes: { [ORDERS]: { json: { orders } }, [REFUND]: { json: { success: true } } },
+    routes: { [ORDERS]: { json: { orders } }, [REFUND]: { json: { success: true, refund } } },
   });
 }
 
@@ -123,8 +123,8 @@ describe('account-orders', () => {
 
   test('the orders list renders the purchases the route hands back', async () => {
     const list = await ordersList([
-      orderSummary('1111-2222-3333', { name: '100 Credits', amount: 9.99 }),
-      orderSummary('4444-5555-6666', { name: 'Launch Kit', amount: 49.99, ago: 40 * DAY, status: 'refunded', refundable: false }),
+      orderSummary('1111-2222-3333', { name: '100 Credits', unitAmount: 999 }),
+      orderSummary('4444-5555-6666', { name: 'Launch Kit', unitAmount: 4999, ago: 40 * DAY, status: 'refunded', refundable: false }),
     ]);
 
     assert.ok(list.text.includes('100 Credits'), 'the purchase is named');
@@ -134,6 +134,15 @@ describe('account-orders', () => {
     assert.ok(list.text.includes('Refunded'), 'and a refunded purchase says so');
     assert.strictEqual(list.badge, '2', 'the badge counts them');
     assert.ok(!/NaN|undefined|Invalid Date/.test(list.text), `every row reads as a real purchase: ${list.text}`);
+  });
+
+  test('each purchase shows its price in the currency it was paid in', async () => {
+    const { text } = await ordersList([
+      orderSummary('1111-2222-3333', { unitAmount: 999, currency: 'EUR' }),
+      orderSummary('4444-5555-6666', { unitAmount: 4999, currency: 'USD' }),
+    ]);
+
+    assert.ok(text.includes('€9.99') && text.includes('$49.99'), text);
   });
 
   test('an account with no purchases is told so, not left on the loading copy', async () => {
@@ -176,7 +185,7 @@ describe('account-orders', () => {
   test('the subject picker names each refundable purchase, and the pick from the orders list is honoured', async () => {
     const { call } = await ordersPage([
       orderSummary('5555-5555-5555', { name: '100 Credits' }),
-      orderSummary('6666-6666-6666', { name: 'Launch Kit', amount: 49.99 }),
+      orderSummary('6666-6666-6666', { name: 'Launch Kit', unitAmount: 4999 }),
     ]);
 
     const picker = await call(async ({ account, orders, refund }, stored) => {
@@ -248,6 +257,18 @@ describe('account-orders', () => {
       reason: REFUND_REASON,
       feedback: 'No longer needed',
     }, 'the subscription subject is the ABSENCE of an orderId, never an empty one');
+  });
+
+  test('a refund is told in the currency the backend names, in small letters too', async (t) => {
+    const page = await ordersPage([], { unitAmount: 1000, currency: 'eur', full: true });
+    await page.call(async ({ account, refund }, stored) => {
+      refund.init();
+      await refund.loadData(account.signedIn(stored), null);
+    }, { subscription: { product: { id: 'pro', name: 'Pro' }, status: 'cancelled' } });
+
+    await sendRefund(t, page, 'No longer needed');
+
+    await t.waitFor(async () => assert.match(await page.call(() => document.body.textContent), /Your full refund of €10\.00 has been processed/), wait);
   });
 
   test('one fetch serves both sections', async () => {

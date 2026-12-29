@@ -65,8 +65,7 @@ class Triggers {
     }
 
     // A trigger class means the framework owns this click: no default navigation,
-    // no page-level handler behind it. Both legacy auth listeners did exactly
-    // this, and the markup contract is now the same everywhere.
+    // no page-level handler behind it.
     event.preventDefault();
     event.stopPropagation();
 

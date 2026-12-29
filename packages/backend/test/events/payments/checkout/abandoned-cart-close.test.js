@@ -51,7 +51,7 @@ function premiumOf(status) {
     status,
     trial: { claimed: false },
     cancellation: { pending: false },
-    payment: { provider: 'test', resourceId: RESOURCE_ID, orderId: ORDER_ID, frequency: 'monthly', price: 4.99 },
+    payment: { provider: 'test', resourceId: RESOURCE_ID, orderId: ORDER_ID, frequency: 'monthly', unitAmount: 499, currency: 'USD' },
   };
 }
 

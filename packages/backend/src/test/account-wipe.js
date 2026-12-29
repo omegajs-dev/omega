@@ -76,7 +76,7 @@ async function deleteTestUsers(admin) {
 
   // The emulator's bulk-clear REST API is the one way to clear accounts here: it
   // fires no event. A deleteUser() fires auth:on-delete, which runs late on a cold
-  // emulator and takes the record createTestAccounts() just wrote.
+  // emulator and says goodbye for the account createTestAccounts() just made.
   const projectId = resolveWipeProjectId(admin);
   const response = await fetch(`http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/emulator/v1/projects/${projectId}/accounts`, { method: 'DELETE' });
   if (!response.ok) {

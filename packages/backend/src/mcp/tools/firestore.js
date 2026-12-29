@@ -12,7 +12,7 @@ module.exports = [
   },
   {
     name: 'firestore_write',
-    description: 'Write/merge a Firestore document. Set merge=false to overwrite entirely.',
+    description: 'Write/merge a Firestore document. Set merge=false to replace it whole, and send before with it, the document as firestore_read answered it, so that nothing newer is lost.',
     role: 'admin',
     method: 'POST',
     path: '/omega/admin/firestore',

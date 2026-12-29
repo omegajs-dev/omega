@@ -55,7 +55,7 @@ if (isDevelopment() || isTesting()) { /* localhost URL, isolate userData, suppre
 omega.getApiUrl()  // the app's API URL: the SSOT for calling the backend
 ```
 
-`getApiUrl()` / `getFunctionsUrl()` / `getWebsiteUrl()` resolve to **local** URLs (from the baked dev map, whose floor is the classic hosting / functions / website numbers) in development OR testing, and to production otherwise: `getApiUrl()` is `apiAddress(brand.url, cloud.config.projectId)` from `@omega.js/config/api-address`, `https://api.<brand.url host>` on an owned host and the project's `omega_api` functions url (`https://us-central1-<projectId>.cloudfunctions.net/omega_api`) on a default Pages host ([docs/shared/config.md](../shared/config.md)). They route through `this.getEnvironment()`, so they're correct everywhere without an argument: call them directly. Pass an explicit `environment` arg (`getApiUrl('production')`) only to force a specific environment regardless of the current one, rarely needed, and mainly used by tests to pin a specific environment's mapping.
+`getApiUrl()` / `getWebsiteUrl()` resolve to **local** URLs (from the baked dev map, whose floor is the classic hosting / website numbers) in development OR testing, and to production otherwise: `getApiUrl()` is `apiAddress(brand.url, cloud.config.projectId)` from `@omega.js/config/api-address`, `https://api.<brand.url host>` on an owned host and the project's `omega_api` functions url (`https://us-central1-<projectId>.cloudfunctions.net/omega_api`) on a default Pages host ([docs/shared/config.md](../shared/config.md)). They route through `this.getEnvironment()`, so they're correct everywhere without an argument: call them directly. Pass an explicit `environment` arg (`getApiUrl('production')`) only to force a specific environment regardless of the current one, rarely needed, and mainly used by tests to pin a specific environment's mapping.
 
 There is no helper for a sign-in address: only a sign-in the app started can be finished, so `omega.auth.signIn()` is the one way to open it ([auth.md](auth.md#signing-in)).
 
@@ -64,7 +64,6 @@ Every local answer is delegated to `@omega.js/client/modules/dev-ports.js`, the 
 | Helper | Env channel | Baked channel | Local URL | Neither |
 |---|---|---|---|---|
 | `getApiUrl()` | `OMEGA_HTTPS_PORT`, else `OMEGA_HOSTING_PORT` | `dev.ports.https`, else `dev.ports.hosting` | `https://localhost:<https>` (the mkcert proxy), else `http://127.0.0.1:<hosting>` | throws |
-| `getFunctionsUrl()` | `OMEGA_FUNCTIONS_PORT` | `dev.ports.functions` | `http://127.0.0.1:<port>/<projectId>/us-central1` | throws |
 | `getAuthEmulatorUrl(omega)` (url-helpers export, what `omega.auth` connects a development and a testing run to, [auth.md](auth.md#firebase-bundled)) | `OMEGA_AUTH_PORT` | `dev.ports.auth` | `http://127.0.0.1:<port>` | throws |
 | `getWebsiteUrl()` | `OMEGA_WEBSITE_PORT` | `dev.origin` (the whole origin) first, else `dev.ports.website` | the baked origin, else `https://localhost:<port>` | throws |
 
@@ -72,7 +71,7 @@ Every plain-http emulator answers on `127.0.0.1`, because `localhost` can resolv
 
 The classics still reach these helpers, from the ONE place they are defined: the bundle task bakes `CLASSIC_PORTS` and `CLASSIC_DEV_ORIGIN` (`@omega.js/config`) as the FLOOR of the `dev` map, with the live stack's resolved numbers over them, so a dev artifact always carries a complete map. A read that finds none names the fact it wanted and the build step that writes it. A production build bakes no `dev` at all, which is correct: a packaged app has no local stack to reach.
 
-The first three rows are port chains: each cell names a port, and the helper builds the URL around it. The website row is an ORIGIN chain ([#747](https://github.com/omegajs-dev/omega/issues/747)): the baked `dev.origin` the live website published carries scheme, host AND port, so it is the complete fact and outranks the port cell; only when it is absent does a port compose an origin, over **https**, because `omega dev` fronts its public port with the mkcert proxy by default and a port number alone can never say the scheme. Whenever the website published an origin, that is the same answer `@omega.js/client`'s `getDevWebsiteOrigin()` gives every other surface ([#262](https://github.com/omegajs-dev/omega/issues/262)), and a sign-in opens there too.
+The first two rows are port chains: each cell names a port, and the helper builds the URL around it. The website row is an ORIGIN chain ([#747](https://github.com/omegajs-dev/omega/issues/747)): the baked `dev.origin` the live website published carries scheme, host AND port, so it is the complete fact and outranks the port cell; only when it is absent does a port compose an origin, over **https**, because `omega dev` fronts its public port with the mkcert proxy by default and a port number alone can never say the scheme. Whenever the website published an origin, that is the same answer `@omega.js/client`'s `getDevWebsiteOrigin()` gives every other surface ([#262](https://github.com/omegajs-dev/omega/issues/262)), and a sign-in opens there too.
 
 Resolving local in test mode is required because tests hit the local emulator â€” without it, the app (and tests calling `getApiUrl()`) would leak to the live production server.
 
@@ -80,7 +79,7 @@ Resolving local in test mode is required because tests hit the local emulator â€
 
 ## Where they live
 
-Source: [src/utils/mode-helpers.js](../../packages/desktop/src/utils/mode-helpers.js) for `getEnvironment()` + `is*()` + `getVersion()`; [src/utils/url-helpers.js](../../packages/desktop/src/utils/url-helpers.js) for the URL builders. Both modules export plain functions. [build.js](../../packages/desktop/src/build.js) exports the mode helpers as they are; [main.js](../../packages/desktop/src/main.js) and [preload.js](../../packages/desktop/src/preload.js) both take them as ONE set of methods mixed in from [lib/_environment-mixin.js](../../packages/desktop/src/lib/_environment-mixin.js) (`Object.assign(Omega.prototype, ...)`), and [renderer.js](../../packages/desktop/src/renderer.js) takes the environment four and `getApiUrl()` / `getFunctionsUrl()` from @omega.js/client's base class it extends.
+Source: [src/utils/mode-helpers.js](../../packages/desktop/src/utils/mode-helpers.js) for `getEnvironment()` + `is*()` + `getVersion()`; [src/utils/url-helpers.js](../../packages/desktop/src/utils/url-helpers.js) for the URL builders. Both modules export plain functions. [build.js](../../packages/desktop/src/build.js) exports the mode helpers as they are; [main.js](../../packages/desktop/src/main.js) and [preload.js](../../packages/desktop/src/preload.js) both take them as ONE set of methods mixed in from [lib/_environment-mixin.js](../../packages/desktop/src/lib/_environment-mixin.js) (`Object.assign(Omega.prototype, ...)`), and [renderer.js](../../packages/desktop/src/renderer.js) takes the environment four and `getApiUrl()` from @omega.js/client's base class it extends.
 
 ## How detection works
 
@@ -101,7 +100,7 @@ The lanes above supply that input, and the whole table of who names what lives i
   - every verb in `src/commands/` but `logs` and `version`, as `options.env`, handed on to every function it calls and every program it starts;
   - `build.js` (`isBuildMode`, `getMode`, `getConfig`, `getLiveReloadPort` and the rest) and `distRoot`;
   - the two notarize hooks, beside `run`;
-  - main's and preload's methods: the environment four (`isTesting({ env })`), `getFunctionsUrl`, `getApiUrl` and `getWebsiteUrl(environment, { env })`;
+  - main's and preload's methods: the environment four (`isTesting({ env })`), `getApiUrl` and `getWebsiteUrl(environment, { env })`;
   - the URL helpers those call, `isTestStealth`, and `initialize` of `analytics` and `auto-updater`.
 - The object is complete: a verb handed one that names no `OMEGA_ENVIRONMENT` throws at its first config read, since `build.js` names the word on `process.env` alone.
 - **Read from `process.env` itself**:

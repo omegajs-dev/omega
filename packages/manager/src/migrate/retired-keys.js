@@ -8,7 +8,7 @@ const { TARGETS, TARGET_TYPES, keyPath, itemPath, pathSteps } = require('@omega.
 const { isPlainObject } = require('@omega.js/config/merge');
 const { excludeToInclude } = require('@omega.js/devkit/translation-include');
 const { AGAIN } = require('@omega.js/devkit/migrate-move');
-const { ConvertRefused, oneWrite, unchanged, repoOwner, tokenEnvName, snapFormat } = require('./converters.js');
+const { ConvertRefused, oneWrite, unchanged, repoOwner, tokenEnvName, snapFormat, amountToUnits, pricesToUnits } = require('./converters.js');
 const { productsFeatures } = require('./features-move.js');
 
 // A row: { replacement, why }, an optional `convert(value, at)` answering its
@@ -45,6 +45,11 @@ const RETIRED_KEYS = {
   },
 };
 
+
+/** The row of a setting that held a decimal amount of money, for one reason everywhere. */
+function amountRow(replacement, convert) {
+  return { replacement, convert, why: 'an amount of money is a whole number in the smallest unit of its currency, 999 for $9.99, and its key says so' };
+}
 
 // exact dotted path from the root, a `targets.<type>` row matching every target of that type
 const RETIRED_PATHS = {
@@ -299,11 +304,8 @@ const RETIRED_PATHS = {
     why: 'pacing is per FEATURE now: day pacing is the default on every counted feature, and `usage: { pace: false }` on the catalog entry is the opt-out the product-wide `rateLimit: "monthly"` used to be',
   },
 
-  'payment.products.prices.amount': {
-    replacement: 'payment.products[].prices.once',
-    why: 'one one-time price key: every reader of a one-time price takes `once`, and the config validator refuses `amount` (and `monthly` on a one-time product), so the number moves to `once` inside its own product',
-    convert: oneWrite(unchanged),
-  },
+  'payment.products.prices': amountRow('payment.products[].unitAmount', pricesToUnits),
+  'payment.winback.amount': amountRow('payment.winback.unitAmount', amountToUnits),
 
   'targets.desktop.downloads.enabled': {
     replacement: 'targets.desktop.releases',
@@ -409,6 +411,10 @@ const RETIRED_PATHS = {
     why: 'one public releases repo per brand, with no override: `releases: {}` stays the presence switch for the site\'s download links',
   },
 
+  dataRequest: {
+    replacement: 'targets.backend.records',
+    why: "the list of what else is a person's data is gone: the copy and the deletion of an account find every document whose `owner` is the person, in every collection. Only an exception is named, `targets.backend.records.<collection>`: `keep: true` stays without its owner, `download: false` is in no copy, each with its `reason`",
+  },
   adsense: {
     replacement: 'advertising.providers.adsense.client',
     why: "the AdSense account is the ad provider's own `client` id (ca-pub-…), from which the manager derives the account, so a top-level `adsense` section is read by nothing: write the id as `advertising.providers.adsense.client` if it is not there yet",

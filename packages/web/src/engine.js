@@ -28,7 +28,7 @@ const { readDataIncludes } = require('./data-includes.js');
 const { registerVirtualLayouts, composeSymlinkFarm } = require('./layouts.js');
 const { registerSectionTags, buildSectionLibrary, SECTION_DIRS } = require('./sections.js');
 const { watchHeroAnimations } = require('./hero-animations.js');
-const { registerCollections, BUILT_IN_COLLECTIONS } = require('./collections.js');
+const { registerCollections, everyCollection } = require('./collections.js');
 const { applyCollectionLimits } = require('./limit-collections.js');
 const { readCollections, collectionPages, applyDocumentData } = require('./dynamic-pages.js');
 const { readSocials, socialPages } = require('./social-pages.js');
@@ -190,7 +190,7 @@ function buildConfig(eleventyConfig, options) {
   // plus these are the whole roster: tagging, permalinks, dev sampling and the
   // generated pages below all read this one list.
   const dynamicCollections = readCollections(config.collections);
-  const allCollections = [...BUILT_IN_COLLECTIONS, ...dynamicCollections];
+  const allCollections = everyCollection(dynamicCollections);
 
   // ---- No runtime composition: the page bakes the browser subset of the resolved config
   // whole (OMEGA_BUILD_JSON below) and @omega.js/client maps it onto its own contract.
@@ -379,9 +379,10 @@ function buildConfig(eleventyConfig, options) {
     return chain;
   };
 
-  // ---- The posts made or changed on this computer (local-content.js), development only.
-  // They are no content of the brand's own, so the samples further down stay beside them.
-  const localPosts = environment === 'production' ? new Map() : addLocalPosts(eleventyConfig, { consumerDir: options.consumerDir });
+  // ---- The posts made or changed on this computer, and the one file shown at each address
+  // (local-content.js), development only. Local posts are no content of the brand's own, so
+  // the samples further down stay beside them.
+  const localPosts = environment === 'production' ? new Map() : addLocalPosts(eleventyConfig, { consumerDir: options.consumerDir, collections: dynamicCollections });
 
   // ---- Frontmatter Liquid + collection tagging
   const frontmatter = createFrontmatterResolver({ site });

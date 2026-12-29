@@ -44,7 +44,7 @@ function paidSubscription() {
     product: { id: 'premium', name: 'Premium' },
     status: 'active',
     cancellation: { pending: false },
-    payment: { frequency: 'monthly', price: 9.99 },
+    payment: { frequency: 'monthly', unitAmount: 999, currency: 'USD' },
   };
 }
 
@@ -64,7 +64,7 @@ function cancelledSubscription() {
     product: { id: 'premium', name: 'Premium' },
     status: 'cancelled',
     cancellation: { pending: false },
-    payment: { frequency: 'monthly', price: 9.99 },
+    payment: { frequency: 'monthly', unitAmount: 999, currency: 'USD' },
   };
 }
 
@@ -267,7 +267,7 @@ describe('Payment transition detection (state rules, refund events + idempotency
     // the table, not an accident: the plan route's own tests pin the state it
     // writes, and analytics reads the renewal, but no email fires for it
     const after = paidSubscription();
-    after.payment = { frequency: 'annually', price: 99.99 };
+    after.payment = { frequency: 'annually', unitAmount: 9999, currency: 'USD' };
 
     const detected = transitions.detectSubscriptionTransition(paidSubscription(), after, 'customer.subscription.updated');
 

@@ -23,7 +23,7 @@ describe('Payment journey: declined one-time checkout → purchase-failed, user 
 
     // Resolve first one-time product from config. If none configured, skip the
     // entire journey: this is a config-gap, not a code failure.
-    const oneTimeProduct = config.payment.products.find(p => p.type === 'one-time' && p.prices?.once);
+    const oneTimeProduct = config.payment.products.find(p => p.type === 'one-time' && p.unitAmount?.once);
     if (!oneTimeProduct) {
       return t.skip('No one-time product configured in this brand');
     }

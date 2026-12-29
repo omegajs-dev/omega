@@ -26,7 +26,7 @@ describe('Payment journey: basic → trial → active paid via test provider', (
     // trials when product.trial.days > 0, so a brand with every trial at 0 has
     // nothing to exercise: skip the journey. A config-gap, not a code failure,
     // mirroring journey-cancel.test.js.
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices && p.trial?.days);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount && p.trial?.days);
     if (!paidProduct) {
       return t.skip('No paid product with trial configured in this brand');
     }

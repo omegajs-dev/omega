@@ -137,6 +137,18 @@ describe('ensure-target: the local half every verb runs', () => {
     assert.deepStrictEqual(Object.keys(manifest).filter((key) => /engines/i.test(key)), []);
   });
 
+  test('a script that calls a function by its raw address is named with its line, and the scaffold goes on', async () => {
+    const tmp = stageConsumer();
+    const script = path.join('src', 'essays.js');
+    jetpack.write(path.join(tmp, script), "\nfetch('https://us-central1-acme.cloudfunctions.net/essays');\n");
+    const warnings = [];
+
+    const { written } = await ensureTarget({ projectDir: tmp, warn: (line) => warnings.push(line) });
+
+    assert.ok(warnings.some((line) => line.includes(`${script}:2: `)), `no warning names the call: ${warnings.join(' | ')}`);
+    assert.ok(written.length > 0, 'the defaults tree is written');
+  });
+
   test('refuses a workspace root, loudly, without writing a single file', async () => {
     // A workspace root must never get a whole extension target scaffolded into
     // it (src/, hooks/, workflows, rewritten root scripts). Parity with the

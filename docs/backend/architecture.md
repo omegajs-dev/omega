@@ -85,6 +85,7 @@ omega.push / ctx.push            // Notifications to the brand's phone apps, str
 ctx.user                         // The caller, a User from @omega.js/account
 ctx.usage                        // The counted-feature gate
 ctx.analytics                    // GA4 events as the caller
+ctx.jobs                         // Starts a background job, for work over 60 seconds (background-jobs.md)
 ctx.metadata(metadata, document) // A document's metadata block
 ctx.data                         // The input, validated by services/settings.js
 ```

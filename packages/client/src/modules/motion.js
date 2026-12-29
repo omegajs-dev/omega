@@ -781,4 +781,4 @@ function createMotion() {
   return { start, stop, scan };
 }
 
-export { createMotion, parseCountTarget, formatCount, marqueeCopies, parseColor, rainbowColor };
+export { createMotion, prefersReducedMotion, parseCountTarget, formatCount, marqueeCopies, parseColor, rainbowColor };

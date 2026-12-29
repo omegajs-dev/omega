@@ -53,7 +53,9 @@ async function mailConfirmLink({ ctx, omega, uid }) {
   const brandName = omega.config.brand.name;
 
   await ctx.email.send({
-    to: authUser.email,
+    // The account at the very address the link confirms: to an address alone the mail's record
+    // would be nobody's, and stay behind when the account is deleted
+    to: { auth: { uid, email: authUser.email } },
     sender: 'account',
     categories: ['account/confirm-address'],
     subject: `Confirm your ${brandName} address`,

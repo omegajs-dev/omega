@@ -7,7 +7,7 @@
 const { INTERVAL_PER_CADENCE } = require('@omega.js/config');
 
 /**
- * Each product's stripeProductId, frequency, interval and price, resolved from config.
+ * Each product's stripeProductId, frequency, interval and unitAmount, resolved from config.
  * @param {object} config - The test config (`payment.products`)
  * @returns {{ stripeProductIds: object, products: object }} Both keyed by product id
  */
@@ -18,7 +18,7 @@ function paymentsMeta(config) {
   );
   const productMeta = Object.fromEntries(
     products.map((p) => {
-      const freq = p.prices ? Object.keys(p.prices)[0] : null;
+      const freq = p.unitAmount ? Object.keys(p.unitAmount)[0] : null;
       return [p.id, {
         id: p.id,
         name: p.name,
@@ -26,7 +26,7 @@ function paymentsMeta(config) {
         stripeProductId: p.stripe?.productId || `_test_${p.id}`,
         frequency: freq,
         interval: INTERVAL_PER_CADENCE[freq] || null,
-        price: freq ? p.prices[freq] : 0,
+        unitAmount: freq ? p.unitAmount[freq] : 0,
         trial: p.trial || null,
       }];
     })

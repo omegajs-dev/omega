@@ -55,7 +55,8 @@ function existingOrder() {
         provider: 'test',
         orderId: ORDER_ID,
         resourceId: CHECKOUT_ID,
-        price: 9.99,
+        unitAmount: 999,
+        currency: 'USD',
       },
     },
     metadata: {
@@ -118,7 +119,7 @@ describe('A one-time refund with no order behind it is refused on its own event 
     assert.strictEqual(order.unified.status, 'refunded', 'the purchase is marked refunded');
     assert.strictEqual(order.unified.product.id, 'premium', 'the purchase keeps its product');
     assert.strictEqual(order.resourceId, CHECKOUT_ID, 'the purchase keeps the resource it was bought through');
-    assert.strictEqual(order.unified.payment.refund.amount, '9.99', 'the refund is recorded on the purchase');
+    assert.strictEqual(order.unified.payment.refund.unitAmount, 999, 'the refund is recorded on the purchase');
   });
 
   test('the fetched-resource log reads the v1 `state` spelling, not status=unknown', async () => {

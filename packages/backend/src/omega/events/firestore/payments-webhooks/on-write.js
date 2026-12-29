@@ -3,12 +3,13 @@ import { stamp } from '@omega.js/client/modules/stamp.js';
 import { titleCase } from '@omega.js/client/modules/text-case.js';
 import transitions from './transitions/index.js';
 import { trackPayment, isTrialConversion, resolveFirstCharge } from './analytics.js';
-import { acknowledgeRefusal, refuseRefundWithoutOrder, refuseResourceNotFound, refuseUidMismatch, refuseRefundNotLinked, refuseUserWithoutAuth } from './refusals.js';
+import { ACCOUNT_DELETED, acknowledgeRefusal, completeWithoutPerson, refuseDeletedAccount, refuseRefundWithoutOrder, refuseResourceNotFound, refuseUidMismatch, refuseRefundNotLinked, refuseUserWithoutAuth } from './refusals.js';
 import loadProvider from '../../../libraries/load-provider.js';
-import { hasAuthUser } from '../../../libraries/auth-user.js';
+import { isAccountGone } from '../../../libraries/auth-user.js';
 import { isCapturing } from '../../../libraries/capture-gate.js';
 import { instanceEnv } from '../../../libraries/env.js';
 import { summarizeResults } from '../../../libraries/email/marketing/summarize-results.js';
+import { refundOf } from '../../../libraries/payment/money.js';
 import { takeJob } from '../../../libraries/take-job.js';
 import account from '../../../helpers/account.js';
 import { redactTextForLog } from '../../../helpers/log-redaction.js';
@@ -47,7 +48,9 @@ export default async ({ ctx, context, change }) => {
     return;
   }
 
-  // Hoisted so orderId is available in catch block for audit trail
+  // Whose the event is, as far as the run has found out: what its own payload claimed at first.
+  // Hoisted with orderId, for the audit trail of the catch block
+  let uid = dataAfter.owner;
   let orderId = null;
   let passThruOrderId = null;
   let library = null;
@@ -73,7 +76,6 @@ export default async ({ ctx, context, change }) => {
     // is a CLAIM, not the answer: once the lookup succeeds, the provider's record
     // is what steers the write and this is only what that is checked against.
     const payloadUid = dataAfter.owner;
-    let uid = payloadUid;
     const raw = dataAfter.raw;
     const eventType = dataAfter.event?.type;
     // Where the event belongs: the parser's answer, which placeEvent() may settle below
@@ -275,16 +277,20 @@ export default async ({ ctx, context, change }) => {
     // Mark webhook as completed (include transition name + any refusal for auditing/testing).
     // Both are written on EVERY pass, so a reprocess that now finds its order clears
     // the refusal it was stamped with rather than leaving a stale flag behind.
-    await webhookRef.set({
-      status: 'completed',
-      owner: uid,
-      orderId: orderId,
-      transition: transition,
-      refusal: refusal,
-      metadata: {
-        completed: now,
-      },
-    }, { merge: true });
+    if (refusal?.reason === ACCOUNT_DELETED) {
+      await completeWithoutPerson(webhookRef, refusal, { ctx, orderId, stored: dataAfter });
+    } else {
+      await webhookRef.set({
+        status: 'completed',
+        owner: uid,
+        orderId: orderId,
+        transition: transition,
+        refusal: refusal,
+        metadata: {
+          completed: now,
+        },
+      }, { merge: true });
+    }
 
     ctx.log(`Webhook ${eventId} completed`);
 
@@ -342,16 +348,38 @@ export default async ({ ctx, context, change }) => {
 
     // Mark intent as failed if we resolved the orderId before the error
     if (orderId) {
-      await admin.firestore().doc(`payments-intents/${orderId}`).set({
-        status: 'failed',
-        error: e.message || String(e),
-        metadata: {
-          completed: stamp(),
-        },
-      }, { merge: true });
+      await failIntent({ admin, orderId, uid, error: e });
     }
   }
 };
+
+/**
+ * Mark an order's intent as failed. One that is there keeps its owner, whom the failed run may
+ * not know. One that is made here gets whom the run knows, or nobody.
+ *
+ * @param {object} options
+ * @param {object} options.admin - The firebase-admin handle
+ * @param {string} options.orderId - The order the event named
+ * @param {string|null|undefined} options.uid - Whose the event is, as far as the run found out
+ * @param {Error} options.error - What ended the run
+ * @returns {Promise<void>}
+ */
+async function failIntent({ admin, orderId, uid, error }) {
+  const intentRef = admin.firestore().doc(`payments-intents/${orderId}`);
+
+  await admin.firestore().runTransaction(async (transaction) => {
+    const { exists } = await transaction.get(intentRef);
+
+    transaction.set(intentRef, {
+      ...(exists ? {} : { owner: uid || null }),
+      status: 'failed',
+      error: error.message || String(error),
+      metadata: {
+        completed: stamp(),
+      },
+    }, { merge: true });
+  });
+}
 
 /**
  * Read the resource out of a webhook envelope
@@ -446,13 +474,20 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
   const admin = omega.firebase.admin;
   const isSubscription = category === 'subscription';
 
-  // Staleness check: skip if a newer webhook already wrote to this order
+  // Staleness check: skip if a newer webhook already wrote to this order. Whose it is comes
+  // first, since what a stale event stores would name a deleted person too
   let existingOrder = null;
 
   if (orderId) {
     const existingDoc = await admin.firestore().doc(`payments-orders/${orderId}`).get();
     if (existingDoc.exists) {
       existingOrder = existingDoc.data();
+
+      // Nobody's: the deletion of its account kept it for the books
+      if (existingOrder.owner === null) {
+        return { transition: null, refusal: refuseDeletedAccount({ ctx, eventId, eventType, provider, orderId }) };
+      }
+
       const existingUpdatedUNIX = existingOrder.metadata?.updated?.timestampUNIX || 0;
       if (webhookReceivedUNIX < existingUpdatedUNIX) {
         ctx.log(`Stale webhook ${eventId}: received=${webhookReceivedUNIX}, existing updated=${existingUpdatedUNIX}, skipping`);
@@ -488,7 +523,7 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
   // this project's customer: a QA checkout on the emulator with real test-mode keys
   // delivers its webhooks to the DEPLOYED backend. So an absent doc must prove its uid
   // before anything is written under it.
-  if (!userDoc.exists && !(await hasAuthUser(admin, uid))) {
+  if (await isAccountGone(admin, uid, userDoc)) {
     return {
       transition: null,
       refusal: refuseUserWithoutAuth({ ctx, eventId, eventType, provider, uid, orderId }),
@@ -500,9 +535,17 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
   // with no purchase to merge onto was refused above.
   const isOneTimeRefund = !isSubscription && isRefund;
 
+  // Read checkout context from payments-intents (attribution, trackingConsent, request, discount,
+  // supplemental, and the list price a thing bought once was sold at)
+  let intentData = {};
+  if (orderId) {
+    const intentDoc = await admin.firestore().doc(`payments-intents/${orderId}`).get();
+    intentData = intentDoc.exists ? intentDoc.data() : {};
+  }
+
   // Transform raw resource → unified object, before anything is written: a product the
   // config does not hold throws here, permanently, and leaves the user and the order alone
-  const transformOptions = { config: omega.config, eventName: eventType, eventId: eventId };
+  const transformOptions = { config: omega.config, eventName: eventType, eventId: eventId, intent: intentData, ctx };
   let unified;
 
   if (isOneTimeRefund) {
@@ -520,6 +563,7 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
     const customerName = extractCustomerName(resource, resourceType);
     if (customerName?.first) {
       await admin.firestore().doc(`users/${uid}`).set({
+        owner: uid,
         personal: { name: customerName },
       }, { merge: true });
       ctx.log(`Auto-filled the name of ${uid} from ${resourceType}`);
@@ -538,13 +582,6 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
   }
 
   ctx.log(`Unified ${category}: product=${unified.product.id}, status=${unified.status}`, unified);
-
-  // Read checkout context from payments-intents (attribution, trackingConsent, request, discount, supplemental)
-  let intentData = {};
-  if (orderId) {
-    const intentDoc = await admin.firestore().doc(`payments-intents/${orderId}`).get();
-    intentData = intentDoc.exists ? intentDoc.data() : {};
-  }
 
   // Build the order object (single source of truth for handlers + Firestore)
   const order = {
@@ -598,7 +635,7 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
     // claim lets only one act. With no order there is nothing to claim on, and the
     // dispatch goes out unguarded.
     const claim = orderId
-      ? await transitions.claim({ admin, orderId, transitionName, eventId, now })
+      ? await transitions.claim({ admin, orderId, uid, transitionName, eventId, now })
       : { claimed: true, eventId: eventId };
 
     if (!claim.claimed) {
@@ -678,6 +715,7 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
     }
 
     batch.set(admin.firestore().doc(`users/${uid}`), {
+      owner: uid,
       subscription: subscriptionWrite,
     }, { merge: true });
   }
@@ -706,6 +744,7 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
 
     // Update payments-intents/{orderId} status to match webhook outcome
     batch.set(admin.firestore().doc(`payments-intents/${orderId}`), {
+      owner: uid,
       status: 'completed',
       metadata: {
         completed: now,
@@ -756,7 +795,7 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
  *
  * @param {object} purchase - The unified one-time object already on the order
  * @param {object} options
- * @param {object|null} options.refundDetails - The library's { amount, currency, reason }
+ * @param {object|null} options.refundDetails - The library's { unitAmount, currency, reason }
  * @param {object} options.updatedBy - The refund event's `{ event: { name, id }, date }`
  * @param {{ timestamp: string, timestampUNIX: number }} options.now - This run's stamp
  * @returns {object} Unified one-time object
@@ -768,8 +807,7 @@ function applyRefundToPurchase(purchase, { refundDetails, updatedBy, now }) {
     payment: {
       ...purchase.payment,
       refund: {
-        amount: refundDetails?.amount || null,
-        currency: refundDetails?.currency || 'USD',
+        ...refundOf(refundDetails, purchase.payment),
         reason: refundDetails?.reason || null,
         date: now,
       },

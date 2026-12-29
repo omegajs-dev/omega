@@ -1,9 +1,12 @@
+import { errorWithCode } from '@omega.js/client/modules/error-with-code.js';
 import { mailName } from '../../../libraries/email/constants.js';
+import { dropCopy } from '../../../libraries/person/files.js';
 import { latestRequest } from './_latest.js';
 
 /**
  * DELETE /user/data-request - Cancel a pending data request
- * Deletes the most recent pending data request for the authenticated user.
+ * Deletes the most recent pending data request for the authenticated user, with whatever a job
+ * has written of its copy. A copy that cannot be deleted leaves the request, and is a 500.
  */
 export default async ({ ctx, omega, user }) => {
   const admin = omega.firebase.admin;
@@ -20,8 +23,17 @@ export default async ({ ctx, omega, user }) => {
     return ctx.respond('No pending data request found.', { code: 404 });
   }
 
-  // Delete the request document
+  const copy = { omega, uid, requestId: request.id };
+
+  // A job that was cut off may have written it. With the request gone nobody would look for it
+  await dropCopy(copy).catch((e) => {
+    throw Object.assign(errorWithCode('Your data request could not be cancelled. Please try again later.', 500), { cause: e });
+  });
+
   await admin.firestore().doc(`data-requests/${request.id}`).delete();
+
+  // The copy of a job that completed the request in between
+  await dropCopy(copy);
 
   ctx.log(`Data request cancelled: ${request.id} for user ${uid}`);
 

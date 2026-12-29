@@ -1,8 +1,10 @@
 /**
- * The marketing prune's three stages (events/cron/daily/marketing-prune.js). They
- * live outside the schedule's folder, whose every file the cron runner runs as a job.
+ * The marketing prune's three stages (events/cron/daily/marketing-prune.js), and the way a
+ * deleted person's address leaves its logs. They live outside the schedule's folder, whose
+ * every file the cron runner runs as a job.
  * The contract: docs/backend/marketing-campaigns.md § Contact Pruning.
  */
+const { FieldValue } = require('firebase-admin/firestore');
 const Marketing = require('../../../libraries/email/marketing/index.js');
 const { User } = require('../../../helpers/account.js');
 const { instanceEnv } = require('../../../libraries/env.js');
@@ -20,6 +22,9 @@ const NEWSLETTER_MIN_AGE_DAYS = 180;
 // calls (look up the subscription, then delete it), so 50 keeps the in-flight
 // call count at the same 100 the SendGrid batch loop already uses.
 const NEWSLETTER_DELETE_CHUNK = 50;
+
+// Where the addresses a run took off the lists are kept, `<brand id>/runs/<month>`
+const PRUNE_LOGS = 'marketing-prune-logs';
 
 /**
  * Whether a stage skips its role because it is off, logging why.
@@ -421,7 +426,7 @@ async function logPrunedEmails(admin, ctx, brandId, suffix, payload) {
     const logKey = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
 
     await admin.firestore()
-      .doc(`marketing-prune-logs/${brandId}/runs/${logKey}${suffix}`)
+      .doc(`${PRUNE_LOGS}/${brandId}/runs/${logKey}${suffix}`)
       .set({
         brandId,
         date: now.toISOString(),
@@ -435,10 +440,33 @@ async function logPrunedEmails(admin, ctx, brandId, suffix, payload) {
   }
 }
 
+/**
+ * Take a deleted person's address out of every month's log. The others stay, and so does the
+ * count of how many that month's run took off the lists.
+ * @param {object} options
+ * @param {object} options.admin - firebase-admin instance
+ * @param {string} [options.email] - The address, none for an account without one
+ * @returns {Promise<void>}
+ */
+async function forgetPruned({ admin, email }) {
+  if (!email) {
+    return;
+  }
+
+  const brands = await admin.firestore().collection(PRUNE_LOGS).listDocuments();
+
+  await Promise.all(brands.map(async (brand) => {
+    const { docs } = await brand.collection('runs').where('emails', 'array-contains', email).get();
+
+    await Promise.all(docs.map(({ ref }) => ref.update({ emails: FieldValue.arrayRemove(email) })));
+  }));
+}
+
 module.exports = {
   stageReengage,
   stagePrune,
   stageNewsletterPrune,
+  forgetPruned,
   isNewsletterInactive,
   NEWSLETTER_RECEIVED_FLOOR,
   NEWSLETTER_MIN_AGE_DAYS,

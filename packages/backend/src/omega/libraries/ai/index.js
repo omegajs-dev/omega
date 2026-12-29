@@ -45,13 +45,13 @@ function AI(ctx, key) {
 /**
  * Make an AI request. Dispatches to the configured provider.
  * @param {object} options
- * @param {string} [options.provider='openai'] - openai | anthropic | claude-code | test
- * @param {string} [options.model] - `options.apiKey` overrides the provider's own key
+ * @param {string} [options.provider='openai'] - openai | anthropic | claude-code | test, which alone reads `options.env`
+ * @param {string} [options.model] - beside it `options.maxTokens` and `options.temperature`; `options.apiKey` overrides the provider's own key
  * @param {Array<{role,content}>} [options.messages] - the whole conversation, never beside a prompt
- * @param {object|Array} [options.prompt] - { path|content, settings } or [{ role, path|content, settings }, ...]
- * @param {object} [options.message] - { path|content, settings }
+ * @param {object|Array} [options.prompt] - { path|content, settings } or [{ role, path|content, settings }, ...]; `options.message` is one { path|content, settings }
  * @param {'json'|'text'} [options.response] - `options.schema` is its JSON schema
- * @param {number} [options.maxTokens] - sits beside `options.temperature`; `options.env` is the `test` provider's alone
+ * @param {function(*): void} [options.onPart] - hears `content` as far as it is written, each time there is more
+ * @param {object} [options.user] - the account the request is for (default: the request's own), read by `openai` alone
  * @returns {Promise<{content, output, tokens, raw}>}
  */
 AI.prototype.request = async function (options) {
@@ -79,13 +79,13 @@ AI.prototype.request = async function (options) {
 /**
  * Generate an image through the provider's image() method.
  * @param {object} options
- * @param {string}  options.prompt        - Image description (required)
+ * @param {string}  options.prompt        - Image description (required); `options.n` is how many images (default 1)
  * @param {'openai'} [options.provider='openai'] - the only provider with image()
  * @param {string} [options.model]        - default gpt-image-2; `options.apiKey` overrides the key
  * @param {string} [options.size]         - 1024x1024 | 1536x1024 | 1024x1536 | auto
  * @param {string} [options.quality]      - low | medium | high | auto
  * @param {string} [options.background]   - transparent | opaque | auto
- * @param {number} [options.n]            - how many images (default 1)
+ * @param {object} [options.user]         - the account the picture is for (default: the request's own)
  * @returns {Promise<{buffer, b64, mime, revisedPrompt, model, size, quality, raw}>}
  */
 AI.prototype.image = async function (options) {
@@ -224,7 +224,7 @@ function normalizeOptions(opts) {
 // flatten first, because loadContent templates strings.
 function resolveContent(input, label) {
   const source = input.path ? input : { ...input, content: stringifyContent(input.content) };
-  const content = loadContent(source, noopLog);
+  const content = loadContent(source);
 
   if (content instanceof Error) {
     throw new Error(`AI request: error loading ${label}: ${content.message}`);
@@ -264,10 +264,6 @@ function injectRules(messages, rules) {
     return { ...m, content: existing ? `${rules}\n\n${existing}` : rules };
   });
 }
-
-// loadContent logs each prompt-file read through the caller's logger; the
-// normalize hop runs before a provider's logger exists
-function noopLog() {}
 
 // A messages[] array is "structured" when it carries turns that cannot survive
 // string-flattening: tool results, ctx tool-call turns, or raw

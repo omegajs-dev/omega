@@ -104,7 +104,7 @@ One target at a time. A target is DONE when it builds, its suites are green, the
 1. Rename `assistant` to `ctx` at every call site, and DELETE `respond()`'s `{ sentry: true }` option: codes at or above 500 auto-capture now.
 2. Consumer backends are src-first: legacy `functions/{routes,schemas,lib}` becomes `src/{routes,schemas,lib}`, and `dist/` is staged output.
    - Each function the brand declares itself moves from Cloud Functions v1 to v2: [the table of old and new forms](../shared/breaking-changes.md#2026-12-25-every-backend-function-runs-on-cloud-functions-v2-1533).
-   - The older framework's own functions (`bm_*`) have other names and may stay beside omega's until phase 6. A brand's own v1 function that keeps its name has to be deleted first: `omega deploy` stops on it and prints the command.
+   - The older framework's own functions (`bm_*`) have other names, so the deploy goes past them. `bm_api` may stay beside omega's until phase 6, and those that run by themselves go at the cutover ([the order](#the-order-for-a-brand-with-accounts)). A brand's own v1 function that keeps its name has to be deleted first: `omega deploy` stops on it and prints the command.
 3. Rename every ported test file to `<concern>.test.js`. The runner matches `*.test.js` only, and a plain `.js` suite reports zero tests with no error ([#481](https://github.com/omegajs-dev/omega/issues/481)).
 4. Convert declarative schemas whose fields are named `types` / `default` / `min` and friends to the zod `fields` form: the leaf detection collided with those names and resolved the whole schema to `{}`, so every request 400'd ([#256](https://github.com/omegajs-dev/omega/issues/256)).
 5. Trace the middleware order before ruling that a port changed a route's surface. A consumer route with no settings schema 500s BEFORE its handler in BEM and in OMEGA alike (an empty `schemas/` throws, it does not pass through). Entry-shape drift is the sibling class: a stale cron doc shape means the job silently never runs ([#495](https://github.com/omegajs-dev/omega/issues/495)).
@@ -115,7 +115,7 @@ One target at a time. A target is DONE when it builds, its suites are green, the
    - A suite that could open a socket calls `before(() => emulator())`, both from that door. On a plain `omega test` that arms the [connect trap](../backend/test-framework.md#the-connect-trap), so a connect past loopback fails at home instead of in CI for a reason unrelated to the port.
 10. Run the bulk aid, `npx omega migrate --target=<backend>` at the brand root, check it against the register's [2026-12-17 section](../shared/breaking-changes.md#2026-12-17-old-shapes-move-by-hand-and-what-the-bulk-aid-gets-wrong-1388), and declare every bare require it names ([#600](https://github.com/omegajs-dev/omega/issues/600)). BEM's FLAT install answered a route's bare `require('fs-jetpack')`; OMEGA's does only by hoisting, and the requires that carry this are LAZY, inside the handler, so the module loads fine and the route 500s on the first real request. The leg REPORTS (file, line, fix) and installs nothing, `--execute` included: which version a brand wants is the brand's call. The web leg of the same verb runs the same scan.
 11. Move every EXTERNAL caller before launch. The BEM `command:` wire format and the `/backend-manager/*` URL prefix are both gone: a legacy caller gets a 404. Each `command:` caller takes the one-line move to `POST /omega/admin/firestore` with a Bearer `OMEGA_ADMIN_KEY`, and every other caller of the old prefix repoints at `/omega/*` ([the register](../shared/breaking-changes.md)).
-12. Converge the user DOCUMENTS with `npx omega manage --migration=users --execute` (bare is the audit). The record it backfills, validates and normalizes is derived from `@omega.js/account`'s user schema (`packages/account/src/schema.js`), the one source of the user record's shape: a field missing there is missing everywhere, so fix the schema, never the migration ([migrations.md](migrations.md)).
+12. Read what becomes of the brand's RECORDS with `npx omega manage --migration`, which writes nothing, and settle what it names. The run that writes belongs to the cutover ([the order](#the-order-for-a-brand-with-accounts)). The record the `users` migration backfills, validates and normalizes is derived from `@omega.js/account`'s user schema (`packages/account/src/schema.js`), the one source of the user record's shape: a field missing there is missing everywhere, so fix the schema, never the migration ([migrations.md](migrations.md)).
 
 ### Desktop (`@omega.js/desktop`)
 
@@ -154,12 +154,27 @@ Cutover is per BRAND, not per target. Nothing here runs before every target has 
 
 1. **Decide the Firestore rules posture BEFORE the first backend `omega test`.** This is a launch decision, not a build detail: adopting the compiled artifact changes what the LIVE project enforces ([#522](https://github.com/omegajs-dev/omega/issues/522)), and the backend's `omega test` and `omega dev` stop with exit 1 while `firebase.json` names the legacy rules file. Record the decision on the worksheet, run `npx omega migrate:rules --target=<backend>` deliberately and alone, and re-pin the posture test to the decided state.
 2. **Deploy with the verb.** `omega deploy` at the brand root fans out in dependency order (backend, then web, then extension and desktop), and each target's own deploy verb runs ([../shared/deploys.md § The verb](../shared/deploys.md#the-verb--omega-deploy-on-every-target)). Commits and pushes never publish anything.
+   - A brand whose old backend holds accounts or payments does it in [the order below](#the-order-for-a-brand-with-accounts).
 3. **The real-Stripe step.** Put the REAL key in place, run `npx omega manage`, and CONFIRM the two Dashboard-only latches when the payment service prints their guidance: Radar rules and Enhanced Dispute Protection have no API, so `payment.providers.stripe.radarConfirmed` and `.disputesConfirmed` are the record that a human did it ([payment.md](payment.md)). A brand that skips this launches with the fraud posture unset and nothing to say so.
 4. **Recompose the CI workflows LAST.** The composer's secrets block derives from the env schema, so its list changes whenever the brand's `.env` keys change: one brand's workflow went stale by exactly one secret between compose and commit. Recompose after the final `.env` is settled, diff, commit.
 5. **Run the verify sweep.** `omega pipeline --verify` at the brand root runs `verify:site`, `verify:domain` and `verify:cloudflare` against the live surface and scores them like deploy legs ([../shared/deploys.md § One command, repo to live](../shared/deploys.md#one-command-repo-to-live--manage--deploy--verify-48)). A deployed brand that does not answer from the outside is not cut over.
 
+### The order for a brand with accounts
+
+- The old backend and omega wake on the same payment events and the same sign-ins, and the old one does not know today's shapes. So its own functions go before the records are converted.
+
+1. Before the deploy: `npx omega manage --migration`. It writes nothing to the database. Settle [what it names](migrations.md#what-a-run-cannot-settle).
+   - Look at each line about a cancelled plan with days left before you go on. The old backend also wrote `cancelled` by default, so such a person may never have cancelled. Set the plan by hand if they should keep it.
+2. Deploy the backend ([deploys.md](../shared/deploys.md#the-verb--omega-deploy-on-every-target)), and run `npx omega manage`, which moves the payment services to its address ([payment.md](payment.md)).
+3. Delete what the old backend runs by itself: its sign-in hooks, its triggers on records and its two jobs (`bm_auth*`, `bm_payments*`, `bm_notifications*`, `bm_cron*`), and every trigger of the brand's own that writes `users` or a payment record. `bm_api` may stay until phase 6.
+4. Right after it: `npx omega manage --migration --execute` ([what it writes](migrations.md#how-a-migration-writes)). Until it ends, omega refuses an account with a top-level `plan`.
+5. The command of step 1 again. It has nothing to fix and nothing to name.
+
+- The files each run saves in `.omega/migrations/` on this computer hold people's records. Delete them once the brand is live and checked.
+
 **Exit criteria**
 
+- `npx omega manage --migration` has nothing to fix and names nobody, and no function of the old backend is left that runs by itself.
 - The rules-posture decision is recorded on the worksheet and the live project matches it.
 - `omega deploy` at the brand root exits 0 for every target in one run.
 - The Stripe Radar and dispute latches are `true` in `config/omega.json5`, set by a real confirmation.
@@ -169,7 +184,7 @@ Cutover is per BRAND, not per target. Nothing here runs before every target has 
 ## Phase 6 - Retirement
 
 1. **The legacy repo flips to read-only reference.** It keeps serving history and nothing more (AGENTS.md HARD RULE 1). Nothing in this playbook ever asks for a commit in a legacy repo.
-2. **Delete the orphaned functions.** The `bm_*` Cloud Functions keep RUNNING after the `omega_*` deploy renames them: repoint every trigger, scheduler and webhook first, then delete the old ones from the Firebase project.
+2. **Delete the orphaned functions.** Those that ran by themselves went at the cutover ([the order](#the-order-for-a-brand-with-accounts)). `bm_api` and the rest go now: repoint every caller, scheduler and webhook first, then delete them from the Firebase project.
 3. **Retire the central entry.** The brand's `.brands/<id>/` entry in omega-manager is dead once the brand carries its own `config/omega.json5`. Its DIRECTORY listing inverts rather than disappearing: the brand now PUSHES its own entry into the parent project's `brands` collection on every manage walk ([directory.md](directory.md)), so set `parent` and the opt-in blocks and let the walk write it.
 4. **Legacy infrastructure entries migrate per the standing rulings.** The brand's registry entry on the company server is the `server` service's ([server.md](server.md)); anything else legacy-side is a worksheet row with a named owner, never an orphan.
 5. **Redirect rules live at the edge.** There is no web-config redirect shape (the `targets.web.redirects` key shipped in 0.45.0 and was withdrawn). Legacy dashboard-authored rules move into `edge.providers.cloudflare.rules.redirect` so the zone has a declared source, and `omega manage` then owns the ruleset and REMOVES what config does not name.

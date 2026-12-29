@@ -14,15 +14,8 @@ const ACCOUNT_TIMEOUT = 10000;
  *   within ACCOUNT_TIMEOUT; never rejects
  */
 async function fetchAccount(request, { logger = console } = {}) {
-  let timer;
-
-  // The request's own limit covers its answer, not the token it asks for first
-  const late = new Promise((resolve, reject) => {
-    timer = setTimeout(() => reject(new Error(`no answer in ${ACCOUNT_TIMEOUT / 1000} seconds`)), ACCOUNT_TIMEOUT);
-  });
-
   try {
-    const answer = await Promise.race([request('/omega/user', { timeout: ACCOUNT_TIMEOUT }), late]);
+    const answer = await request('/omega/user', { timeout: ACCOUNT_TIMEOUT });
 
     // A network's own sign-in page answers 200 too, and an empty account would read as Basic
     if (!answer?.user) {
@@ -34,9 +27,7 @@ async function fetchAccount(request, { logger = console } = {}) {
     // A refusal too: the token may be what failed, and Firebase itself ends a session that is over
     logger.error('The account could not be read:', error.message);
     return { failed: true };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
-module.exports = { fetchAccount, ACCOUNT_TIMEOUT };
+module.exports = { fetchAccount };

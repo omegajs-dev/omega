@@ -20,7 +20,7 @@ describe('Payment journey: subscription with discount code', () => {
     assert.ok(userDoc, 'User doc should exist');
     assert.strictEqual(userDoc.subscription?.product?.id, 'basic', 'Should start as basic');
 
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices && p.type === 'subscription');
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount && p.type === 'subscription');
     if (!paidProduct) {
       return t.skip('No paid subscription product configured');
     }

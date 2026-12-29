@@ -11,6 +11,7 @@ const assert = require('node:assert/strict');
 const { describe, test, emulator, assertError } = require('@omega.js/backend/test');
 const { ONE_WEBSITE, TWO_WEBSITES, answerOf, postFile, runAgainst, deleteAgainst } = require('../../../lib/_cms-target-harness.js');
 const {
+  isRepo,
   headOf,
   moveOf,
   listOf,
@@ -367,8 +368,8 @@ describe('DELETE /admin/posts: a read that fails changes no branch', () => {
   const FILES_OF_TWO = { ...FILES, [OTHER]: postFile({ title: 'Another Post' }) };
 
   for (const [named, statuses, matching] of [
-    ['the head of the default branch', [401, 403, 500], () => (call) => headOf('master')(call) || headOf('main')(call)],
-    ['the look for a master branch, with a main beside it', [401], () => headOf('master')],
+    ['the name of the default branch', [401, 403, 500], () => isRepo],
+    ['the head of the default branch', [401, 403, 500], () => headOf('main')],
     ['the head of the deploy branch', [401, 403, 500], () => headOf(SNAPSHOT_REF)],
     ['the list of the posts', [401, 403, 500], (repo) => listOf(POSTS, repo.head('main'))],
     ['the list of the posts on the deploy branch', [401, 403, 500], (repo) => listOf(POSTS, repo.head(SNAPSHOT_REF))],
@@ -388,15 +389,6 @@ describe('DELETE /admin/posts: a read that fails changes no branch', () => {
       }
     });
   }
-
-  test('a repo with neither a master nor a main branch is a 500 that says so', async () => {
-    const repo = githubRepo({ trunk: FILES_OF_TWO, [SNAPSHOT_REF]: FILES_OF_TWO });
-    const run = await deletePost(repo);
-
-    assert.strictEqual(run.sent.code, 500, JSON.stringify(run.sent.body));
-    assert.ok(run.sent.body.includes('No master or main branch on Acme-Org/acme-omega'), run.sent.body);
-    assert.deepStrictEqual(run.calls.filter(isWrite), []);
-  });
 
   for (const [named, folder, branch] of [
     ['the posts', POSTS, 'main'],

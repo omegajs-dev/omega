@@ -5,11 +5,15 @@
  *     description carrying a double quote still yields parseable schema.
  *   - the Giscus embed is gated on comments.giscus.repo: unconfigured brands
  *     (every scaffold) never inject the client script with an empty data-repo.
+ *   - every block of hidden search data can be read, whatever a page, a post or
+ *     a person is called, and names nothing the brand does not have.
  */
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/web/test');
+const path = require('node:path');
+const cheerio = require('cheerio');
+const { describe, test, writeTree } = require('@omega.js/web/test');
 
-const { buildWith: sharedBuildWith, miniData } = require('../lib/build.js');
+const { buildSite, buildWith: sharedBuildWith, miniData } = require('../lib/build.js');
 
 const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'head-foot-test');
 
@@ -18,6 +22,38 @@ function brandSchema(html) {
   const match = html.match(/<script id="omega-schema-brand"[^>]*>([\s\S]*?)<\/script>/);
   if (!match) throw new Error('the page carries no brand schema block');
   return JSON.parse(match[1]);
+}
+
+/** Every block of hidden search data on a page, by its id, ended where a browser ends it. */
+function searchData(html) {
+  const $ = cheerio.load(html);
+  return Object.fromEntries($('script[type="application/ld+json"]').get().map(($block) => [$block.attribs.id, JSON.parse($($block).text())]));
+}
+
+// Words that end a block early, or break it, where they are printed as they are
+const named = (what) => `The "${what}" </script> of ours`;
+
+let namedSite = null;
+
+/** One site whose contact page, app and author are named so, built once for the cases that only read it. */
+function siteOfNames() {
+  const page = (front, body = '') => ['---', ...Object.entries(front).map(([key, value]) => `${key}: ${JSON.stringify(value)}`), '---', body, ''].join('\n');
+
+  namedSite ||= buildSite(path.join(writeTree({
+    'src/pages/contact.md': page({ layout: 'blueprint/contact', permalink: '/contact', meta: { title: named('title'), description: named('description') } }),
+    'src/pages/download.md': page({
+      layout: 'blueprint/download',
+      permalink: '/download',
+      schema: { software_application: { enabled: true, name: named('app'), description: named('app\'s description') } },
+    }),
+    'src/_team/ada-lovelace.md': page({ layout: 'blueprint/team/member', member: { id: 'ada-lovelace', name: named('author') } }),
+    'src/_posts/2026/2026-01-15-bold.md': page({
+      layout: 'blueprint/blog/post',
+      post: { id: 1001, title: 'Bold', description: 'A post.', author: 'ada-lovelace' },
+    }, 'A <b>bold</b> word.'),
+  }, 'omega-search-data-'), 'src'), { ...miniData, brand: { ...miniData.brand, address: { city: 'Berlin' } } }, {}, 'search-data');
+
+  return namedSite;
 }
 
 describe('head-foot-fixes', () => {
@@ -36,6 +72,39 @@ describe('head-foot-fixes', () => {
     assert.ok(match, 'brand schema block present');
     const schema = JSON.parse(match[1]);
     assert.strictEqual(schema.description, 'Mini "quoted" \\ brand', 'quote and backslash survive escaping intact');
+  });
+
+  test('the contact page\'s title and description reach its hidden search data as they were written', async () => {
+    const { name, description } = searchData((await siteOfNames()).get('/contact'))['omega-schema-contact'];
+
+    assert.deepStrictEqual([name, description], [named('title'), named('description')]);
+  });
+
+  test('so do an app\'s name and description, and the name of a post\'s author', async () => {
+    const pages = await siteOfNames();
+    const app = searchData(pages.get('/download'))['omega-schema-software-application'];
+    const post = searchData(pages.get('/blog/bold'))['omega-schema-blog'];
+    const person = searchData(pages.get('/team/ada-lovelace'))['omega-schema-person'];
+
+    assert.deepStrictEqual([app.name, app.description], [named('app'), named('app\'s description')]);
+    assert.deepStrictEqual([post.author.name, person.name], [named('author'), named('author')], 'on the post, and on the author\'s own page');
+  });
+
+  test('a brand with no phone number has the word "undefined" in no block of any page', async () => {
+    const pages = [...await buildWith(miniData)].filter(([, html]) => html.includes('application/ld+json'));
+    assert.notStrictEqual(pages.length, 0, 'the premise: the pages have such blocks');
+
+    assert.deepStrictEqual(pages.filter(([, html]) => JSON.stringify(searchData(html)).includes('undefined')).map(([url]) => url), []);
+  });
+
+  test('the brand block names the city the brand is in', async () => {
+    assert.strictEqual(brandSchema((await siteOfNames()).get('/')).address.addressLocality, 'Berlin');
+  });
+
+  test('the JSON feed holds a post\'s markup as it was written', async () => {
+    const feed = JSON.parse((await siteOfNames()).get('/feeds/posts.json'));
+
+    assert.strictEqual(feed.items.find(({ title }) => title === 'Bold').content_html.trim(), '<p>A <b>bold</b> word.</p>');
   });
 
   test('the synthesized aggregateRating count is seeded into 10k-30k', async () => {
@@ -123,8 +192,8 @@ describe('head-foot-fixes', () => {
       payment: {
         currency: 'EUR',
         products: [
-          { id: 'starter', name: 'Starter', type: 'subscription', prices: { monthly: 12 } },
-          { id: 'team', name: 'Team', type: 'subscription', prices: { monthly: 29 } },
+          { id: 'starter', name: 'Starter', type: 'subscription', unitAmount: { monthly: 1200 } },
+          { id: 'team', name: 'Team', type: 'subscription', unitAmount: { monthly: 2900 } },
         ],
       },
     }, { activeTheme: 'classy' }, 'head-foot-product');
@@ -138,6 +207,18 @@ describe('head-foot-fixes', () => {
     assert.strictEqual(product.offers.priceCurrency, 'EUR', 'in the catalog\'s own currency');
 
     assert.strictEqual(productBlock(pages.get('/')), null, 'the home page sells nothing');
+  });
+
+  test('an app\'s hidden search data is priced in the currency the brand sells in, or in the one its page writes', async () => {
+    const page = (permalink, app) => ['---', 'layout: blueprint/download', `permalink: ${permalink}`, `schema: ${JSON.stringify({ software_application: { enabled: true, ...app } })}`, '---', ''].join('\n');
+    const site = path.join(writeTree({
+      'src/pages/download.md': page('/download', {}),
+      'src/pages/pounds.md': page('/pounds', { price: '9.99', price_currency: 'GBP' }),
+    }, 'omega-app-currency-'), 'src');
+    const pages = await buildSite(site, { ...miniData, payment: { currency: 'EUR' } }, {}, 'app-currency');
+
+    const currencyOn = (url) => searchData(pages.get(url))['omega-schema-software-application'].offers.priceCurrency;
+    assert.deepStrictEqual([currencyOn('/download'), currencyOn('/pounds')], ['EUR', 'GBP']);
   });
 
   // The brand block's type is `site.brand.type`, a key OMEGA's config never

@@ -43,7 +43,9 @@ describe('Webhook pipeline writes are atomic (no split payment state)', () => {
     const { store } = await runEvent({ failPath: (path, data) => path === `payments-orders/${ORDER_ID}` && !!data?.unified });
 
     assert.ok(!store.get(`users/${UID}`)?.subscription, 'the user must not be left paid with no order');
-    assert.deepStrictEqual(Object.keys(store.get(`payments-orders/${ORDER_ID}`)), ['transitions'], 'the order write is the one that failed: only the claim is there');
+    const { transitions, ...rest } = store.get(`payments-orders/${ORDER_ID}`);
+    assert.ok(transitions, 'the claim on the order is there');
+    assert.deepStrictEqual(rest, { owner: UID }, 'the order write is the one that failed: beside the claim the record says only whose it is');
     assert.strictEqual(store.get(`payments-intents/${ORDER_ID}`)?.status, 'failed', 'the failure path still closes the intent');
     assert.strictEqual(store.get(`payments-webhooks/${EVENT_ID}`)?.status, 'failed', 'the webhook is marked failed');
   });

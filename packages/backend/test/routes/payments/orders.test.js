@@ -24,7 +24,7 @@ const order = (id, owner, created) => ({
   unified: {
     product: { id: 'premium', name: 'Premium' },
     status: 'active',
-    payment: { provider: 'stripe', orderId: id, resourceId: `sub_${id}`, price: 19.99, currency: 'EUR', frequency: 'monthly' },
+    payment: { provider: 'stripe', orderId: id, resourceId: `sub_${id}`, unitAmount: 1999, currency: 'EUR', frequency: 'monthly' },
   },
   raw: { customer_email: 'buyer@omegajs-test.dev', shipping: { address: { line1: '12 Analytical Row' } }, card: { fingerprint: 'fingerprint-of-the-card' } },
   request: { ip: '203.0.113.7', userAgent: 'Mozilla/5.0' },
@@ -50,7 +50,7 @@ const OLDEST = {
   status: 'active',
   refunded: false,
   refundable: false,
-  amount: 19.99,
+  unitAmount: 1999,
   currency: 'EUR',
   frequency: 'monthly',
   provider: 'stripe',

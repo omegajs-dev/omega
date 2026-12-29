@@ -2,6 +2,7 @@
 // courtesy), and password reset. Every handler reports through ctx.formManager.
 
 // Libraries
+import { ACCOUNT_DISABLED } from '@omega.js/client/modules/disabled-account.js';
 import { extractBlockingFunctionMessage, isPasswordError, passwordErrorMessage } from '__main_assets__/js/libs/auth/errors.js';
 import { readReturnUrl } from '__main_assets__/js/libs/auth/return-url.js';
 import { trackLogin, trackSignup, trackPasswordReset } from '__main_assets__/js/libs/auth/tracking.js';
@@ -74,6 +75,10 @@ export async function signInWithEmail(ctx, formData, wrong = WRONG_LOGIN) {
       ctx.formManager.throwFieldErrors({ email: 'Please enter a valid email address' });
     }
 
+    if (error.code === 'auth/user-disabled') {
+      throw new Error(ACCOUNT_DISABLED);
+    }
+
     throw error;
   }
 }
@@ -107,6 +112,11 @@ export async function handleEmailSignup(ctx, formData) {
         ctx.formManager.showSuccess('Successfully signed in!');
         return;
       } catch (signInError) {
+        // The account is theirs, and turned off
+        if (signInError.code === 'auth/user-disabled') {
+          throw new Error(ACCOUNT_DISABLED);
+        }
+
         // Couldn't auto-sign-them-in — surface inline on the email field so
         // the user sees exactly which input is the problem.
         ctx.formManager.throwFieldErrors({ email: 'An account with this email already exists' });

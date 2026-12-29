@@ -20,6 +20,18 @@ describe('getDocumentWithOwnerUser()', () => {
     assert.deepStrictEqual([user.auth.uid, user.auth.email, user.subscription.product.id], ['ada', 'ada@example.com', 'plus']);
   });
 
+  test('reads the person from owner, whatever other field a caller names', async () => {
+    const own = await ownFirestore({ docs: {
+      'posts/a': { title: 'First', owner: 'ada', author: 'bob' },
+      'users/ada': { auth: { uid: 'ada', email: 'ada@example.com' } },
+      'users/bob': { auth: { uid: 'bob', email: 'bob@example.com' } },
+    } });
+
+    const { user } = await ownOmega({ admin: own.admin }).utilities.getDocumentWithOwnerUser('posts/a', { owner: 'author' });
+
+    assert.strictEqual(user.auth.uid, 'ada');
+  });
+
   test('refuses a document whose owner has no record', async () => {
     const own = await ownFirestore({ docs: { 'posts/orphan': { owner: 'nobody' } } });
 

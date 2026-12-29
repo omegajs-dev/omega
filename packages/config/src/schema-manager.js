@@ -90,7 +90,7 @@ const MANAGER_RULES = [
     path:        'analytics.providers.google.currency',
     type:        'string',
     required:    false,
-    description: 'The GA4 property reporting currency the analytics service uses when it creates the property.',
+    description: 'The GA4 property reporting currency the analytics service uses when it creates the property. Unset, it is payment.currency.',
   },
   {
     path:        'analytics.providers.google.enhancedMeasurement',

@@ -4,24 +4,44 @@
  * Unit half: composePricing's view-model contract (plan/one-time split, free
  * detection, the FEATURES CATALOG supplying row order/name/icon/definition
  * while each product names only its value, comparison inheritance, honest
- * savings %).
+ * savings %, the real price per month).
  *
  * Integration half: the packaged themes render /pricing from config alone, with
- * the honest empty state on a bare catalog and no invented plans or fake
- * social proof anywhere in the output.
+ * no invented plan or fake social proof. The home page's cards, the hidden search
+ * data and a brand's own text name the same prices.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+const cheerio = require('cheerio');
 const { describe, test, mkTmp, captureConsole } = require('@omega.js/web/test');
-const { composePricing } = require('../../../dist/pricing.js');
+const { composePricing: compose } = require('../../../dist/pricing.js');
 const { catalogWarning } = require('../../../dist/commands/build.js');
 const { buildSite, buildWith: sharedBuildWith, readBuildJson, miniData, BARE } = require('../../lib/build.js');
+const { brandSite } = require('../../lib/brand-site.js');
+const { priceCard } = require('../../lib/price-card.js');
 
 const bareData = JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), 'utf8'));
 
+// A config that has been loaded always names its currency: dollars, unless the brand says otherwise
+const inDollars = (payment) => payment && { currency: 'USD', ...payment };
+
+const composePricing = (payment, features) => compose(inDollars(payment), features);
+
 // This file's builds, by its own name
-const buildWith = (siteData, overrides) => sharedBuildWith(siteData, overrides, 'pricing-test');
+const buildWith = (siteData, overrides) => sharedBuildWith({ ...siteData, payment: inDollars(siteData.payment) }, overrides, 'pricing-test');
+
+/** The whole site of a brand that sells this, every page omega gives it and `files` of its own. */
+const siteSelling = (catalog, files) => brandSite({
+  brand: { id: 'bare', name: 'BareCo', url: 'https://bare.example.com' }, targets: { web: { type: 'web' } }, ...catalog,
+}, { files });
+
+/** The offer in the hidden search data of a pricing page. */
+function offerOf(html) {
+  const $ = cheerio.load(html);
+  const blocks = $('script[type="application/ld+json"]').get().map(($block) => JSON.parse($($block).text()));
+  return blocks.find((block) => block['@type'] === 'Product').offers;
+}
 
 // The top-level `features` catalog: every feature DEFINED once, in the order
 // every surface renders it. `requests` is counted (it carries a `usage` block);
@@ -49,7 +69,7 @@ const CATALOG = {
       tagline: 'best for teams',
       popular: true,
       trial: { days: 14 },
-      prices: { monthly: 9.99, annually: 99.99 },
+      unitAmount: { monthly: 999, annually: 9999 },
       features: { requests: -1, support: true },
     },
     {
@@ -57,13 +77,13 @@ const CATALOG = {
       name: 'Launch Kit',
       type: 'one-time',
       tagline: 'everything to ship day one',
-      prices: { once: 49.99 },
+      unitAmount: { once: 4999 },
     },
   ],
 };
 
 // A plan priced on both toggle cadences, beside which a one-cadence plan's card is read.
-const DUO = { id: 'duo', name: 'Duo', type: 'subscription', prices: { monthly: 10, annually: 100 } };
+const DUO = { id: 'duo', name: 'Duo', type: 'subscription', unitAmount: { monthly: 1000, annually: 10000 } };
 
 /** Heading levels inside <main>, in document order. @returns {number[]} */
 function headingLevels(html) {
@@ -83,14 +103,14 @@ const NO_TRIAL = { products: CATALOG.products.map((product) => ({ ...product, tr
 // trial at all) states nothing universal.
 const MIXED_TRIALS = {
   products: [
-    { id: 'starter', name: 'Starter', type: 'subscription', prices: { monthly: 5 }, trial: { days: 14 } },
-    { id: 'pro', name: 'Pro', type: 'subscription', prices: { monthly: 20 } },
+    { id: 'starter', name: 'Starter', type: 'subscription', unitAmount: { monthly: 500 }, trial: { days: 14 } },
+    { id: 'pro', name: 'Pro', type: 'subscription', unitAmount: { monthly: 2000 } },
   ],
 };
 const UNIFORM_TRIALS = {
   products: [
-    { id: 'starter', name: 'Starter', type: 'subscription', prices: { monthly: 5 }, trial: { days: 14 } },
-    { id: 'pro', name: 'Pro', type: 'subscription', prices: { monthly: 20 }, trial: { days: 14 } },
+    { id: 'starter', name: 'Starter', type: 'subscription', unitAmount: { monthly: 500 }, trial: { days: 14 } },
+    { id: 'pro', name: 'Pro', type: 'subscription', unitAmount: { monthly: 2000 }, trial: { days: 14 } },
   ],
 };
 
@@ -124,7 +144,7 @@ const HIDDEN_QA = {
       type: 'subscription',
       tagline: 'test prints, pulled immediately',
       hidden: true,
-      prices: { monthly: 5 },
+      unitAmount: { monthly: 500 },
       features: { proofs: 5 },
     },
   ],
@@ -149,12 +169,12 @@ describe('pricing', () => {
     assert.strictEqual(premium.url, null, 'paid plans without a url get a checkout button');
     assert.strictEqual(premium.popular, true);
     assert.strictEqual(premium.trialDays, 14);
-    assert.strictEqual(premium.shown.annually.amount, 8, '99.99/12 floors for the card display');
+    assert.strictEqual(premium.shown.annually.unitAmount, 834, '9999/12 rounds up to the cent');
     assert.strictEqual(premium.features[0].value, 'Unlimited', '-1 renders as Unlimited');
     assert.strictEqual(premium.features[1].value, true, 'a perk value renders as a check');
 
     const kit = pricing.oneTime[0];
-    assert.strictEqual(kit.price, 49.99);
+    assert.strictEqual(kit.unitAmount, 4999);
     assert.strictEqual(kit.tagline, 'everything to ship day one');
   });
 
@@ -172,7 +192,7 @@ describe('pricing', () => {
     const pricing = composePricing({
       products: [
         { id: 'basic', name: 'Basic', type: 'subscription', features: { requests: 10, support: false } },
-        { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 5 }, features: { requests: 20, support: true } },
+        { id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { monthly: 500 }, features: { requests: 20, support: true } },
       ],
     }, FEATURES);
 
@@ -214,7 +234,7 @@ describe('pricing', () => {
     const pricing = composePricing({
       products: [
         { id: 'a', name: 'A', type: 'subscription', features: { x: 10 } },
-        { id: 'b', name: 'B', type: 'subscription', prices: { monthly: 5 }, features: { y: true } },
+        { id: 'b', name: 'B', type: 'subscription', unitAmount: { monthly: 500 }, features: { y: true } },
       ],
     }, { x: { name: 'X', usage: {} }, y: { name: 'Y' } });
     const x = pricing.comparison.features.find((f) => f.id === 'x');
@@ -224,9 +244,9 @@ describe('pricing', () => {
   test('composePricing: billing availability + honest savings badge', () => {
     const both = composePricing(CATALOG, FEATURES);
     assert.deepStrictEqual(both.billing, { monthly: true, annually: true });
-    assert.strictEqual(both.savingsPercent, 17, '99.99 vs 9.99*12 → 17%');
+    assert.strictEqual(both.savingsPercent, 17, '9999 vs 999*12 → 17%');
 
-    const monthlyOnly = composePricing({ products: [{ id: 'p', name: 'P', type: 'subscription', prices: { monthly: 5 } }] });
+    const monthlyOnly = composePricing({ products: [{ id: 'p', name: 'P', type: 'subscription', unitAmount: { monthly: 500 } }] });
     assert.deepStrictEqual(monthlyOnly.billing, { monthly: true, annually: false }, 'no toggle without both cadences');
     assert.strictEqual(monthlyOnly.savingsPercent, 0);
   });
@@ -238,47 +258,47 @@ describe('pricing', () => {
   });
 
   test('composePricing: a plan priced only weekly is paid, never shown as free', () => {
-    const [weekly] = composePricing({ products: [{ id: 'weekly', name: 'Weekly', type: 'subscription', prices: { weekly: 3 } }] }).plans;
+    const [weekly] = composePricing({ products: [{ id: 'weekly', name: 'Weekly', type: 'subscription', unitAmount: { weekly: 300 } }] }).plans;
 
     assert.strictEqual(weekly.free, false, 'a price on any cadence makes it a paid plan');
     assert.strictEqual(weekly.url, null, 'so its button goes to checkout, not signup');
   });
 
   test('composePricing: a plan priced { monthly: 0 } is the free plan', () => {
-    const [starter] = composePricing({ products: [{ id: 'starter', name: 'Starter', type: 'subscription', prices: { monthly: 0 } }] }).plans;
+    const [starter] = composePricing({ products: [{ id: 'starter', name: 'Starter', type: 'subscription', unitAmount: { monthly: 0 } }] }).plans;
 
     assert.strictEqual(starter.free, true, 'a real 0 is free, not a missing price');
     assert.strictEqual(starter.url, '/signup', 'so its button goes to signup');
   });
 
-  // What a paid card shows on each side of the billing toggle: the cadence it
-  // bills on, the amount before `/<per>`, and that cadence's price.
+  // What a paid card shows on each side of the billing toggle: the cadence it bills
+  // on, the amount before `/<per>`, that cadence's price, and the line that says so.
   const cardOf = (plan) => ({ per: plan.per, monthly: plan.shown.monthly, annually: plan.shown.annually });
 
   test('composePricing: a plan priced only weekly shows its weekly price under /week on both toggle sides', () => {
-    const [, weekly] = composePricing({ products: [DUO, { id: 'weekly', name: 'Weekly', type: 'subscription', prices: { weekly: 3 } }] }).plans;
-    const side = { cadence: 'weekly', amount: 3, billed: 3 };
+    const [, weekly] = composePricing({ products: [DUO, { id: 'weekly', name: 'Weekly', type: 'subscription', unitAmount: { weekly: 300 } }] }).plans;
+    const side = { cadence: 'weekly', unitAmount: 300, billedUnitAmount: 300, billedLine: 'Billed $3 weekly' };
 
     assert.deepStrictEqual(cardOf(weekly), { per: 'week', monthly: side, annually: side });
   });
 
   test('composePricing: a plan priced only annually shows its twelfth under /month on both toggle sides', () => {
-    const [, yearly] = composePricing({ products: [DUO, { id: 'yearly', name: 'Yearly', type: 'subscription', prices: { annually: 240 } }] }).plans;
-    const side = { cadence: 'annually', amount: 20, billed: 240 };
+    const [, yearly] = composePricing({ products: [DUO, { id: 'yearly', name: 'Yearly', type: 'subscription', unitAmount: { annually: 24000 } }] }).plans;
+    const side = { cadence: 'annually', unitAmount: 2000, billedUnitAmount: 24000, billedLine: 'Billed $240 annually' };
 
     assert.deepStrictEqual(cardOf(yearly), { per: 'month', monthly: side, annually: side });
   });
 
   test('composePricing: a plan priced only monthly shows its monthly price with the annual side checked', () => {
-    const [, solo] = composePricing({ products: [DUO, { id: 'solo', name: 'Solo', type: 'subscription', prices: { monthly: 10 } }] }).plans;
+    const [, solo] = composePricing({ products: [DUO, { id: 'solo', name: 'Solo', type: 'subscription', unitAmount: { monthly: 1000 } }] }).plans;
 
     assert.strictEqual(solo.per, 'month');
-    assert.deepStrictEqual(solo.shown.annually, { cadence: 'monthly', amount: 10, billed: 10 });
+    assert.deepStrictEqual(solo.shown.annually, { cadence: 'monthly', unitAmount: 1000, billedUnitAmount: 1000, billedLine: 'Billed $10 monthly' });
   });
 
   test('composePricing: a plan priced only daily shows its daily price under /day', () => {
-    const [daily] = composePricing({ products: [{ id: 'daily', name: 'Daily', type: 'subscription', prices: { daily: 1 } }] }).plans;
-    const side = { cadence: 'daily', amount: 1, billed: 1 };
+    const [daily] = composePricing({ products: [{ id: 'daily', name: 'Daily', type: 'subscription', unitAmount: { daily: 100 } }] }).plans;
+    const side = { cadence: 'daily', unitAmount: 100, billedUnitAmount: 100, billedLine: 'Billed $1 daily' };
 
     assert.deepStrictEqual(cardOf(daily), { per: 'day', monthly: side, annually: side });
   });
@@ -290,9 +310,9 @@ describe('pricing', () => {
       payment: {
         products: [
           DUO,
-          { id: 'weekly', name: 'Weekly', type: 'subscription', prices: { weekly: 3 } },
-          { id: 'yearly', name: 'Yearly', type: 'subscription', prices: { annually: 240 } },
-          { id: 'daily', name: 'Daily', type: 'subscription', prices: { daily: 1 } },
+          { id: 'weekly', name: 'Weekly', type: 'subscription', unitAmount: { weekly: 300 } },
+          { id: 'yearly', name: 'Yearly', type: 'subscription', unitAmount: { annually: 24000 } },
+          { id: 'daily', name: 'Daily', type: 'subscription', unitAmount: { daily: 100 } },
         ],
       },
     }, {}, 'pricing-cadence-cards');
@@ -309,56 +329,113 @@ describe('pricing', () => {
     assert.ok(text.includes('/week') && text.includes('/day'), 'the weekly and daily cards carry their own unit');
   });
 
-  // price_per_unit divides each toggle side's SHOWN amount by the unit feature's
-  // value, so the annual side reads the floored twelfth, and only a /month card
-  // gets the line at all.
-  test('price_per_unit: a /month card shows both sides per unit, and a weekly-only card shows none', async () => {
-    const tmp = mkTmp('omega-price-per-unit-');
-    const consumerDir = path.join(tmp, 'src');
-    fs.mkdirSync(path.join(consumerDir, 'pages'), { recursive: true });
-    fs.writeFileSync(
-      path.join(consumerDir, 'src.11tydata.json'),
-      JSON.stringify({ pricing: { price_per_unit: { enabled: true, feature_id: 'credits', label: 'credit' } } }),
-    );
-    fs.writeFileSync(
-      path.join(consumerDir, 'pages', 'pricing.md'),
-      ['---', 'layout: blueprint/pricing', 'permalink: /pricing', '---', ''].join('\n'),
-    );
+  // What turns the price per unit on: the folder's data, which reaches a page of the brand's own.
+  const PER_CREDIT = {
+    'src.11tydata.json': JSON.stringify({ pricing: { price_per_unit: { enabled: true, feature_id: 'credits', label: 'credit' } } }),
+    'pages/pricing.md': ['---', 'layout: blueprint/pricing', 'permalink: /pricing', '---', ''].join('\n'),
+  };
+  const CREDITS = { credits: { name: 'Credits', usage: {} } };
 
-    const pages = await buildSite(consumerDir, {
-      ...bareData,
-      features: { credits: { name: 'Credits', usage: {} } },
+  // Each side is divided from the real share of a month, and only a /month card gets the line at all.
+  test('price_per_unit: a /month card shows both sides per unit, and a weekly-only card shows none', async () => {
+    const pages = await siteSelling({
+      features: CREDITS,
       payment: {
         products: [
-          { id: 'duo', name: 'Duo', type: 'subscription', prices: { monthly: 10, annually: 99 }, features: { credits: 4 } },
-          { id: 'weekly', name: 'Weekly', type: 'subscription', prices: { weekly: 3 }, features: { credits: 4 } },
+          { id: 'duo', name: 'Duo', type: 'subscription', unitAmount: { monthly: 1000, annually: 9900 }, features: { credits: 4 } },
+          { id: 'weekly', name: 'Weekly', type: 'subscription', unitAmount: { weekly: 300 }, features: { credits: 4 } },
         ],
       },
-    }, {}, 'pricing-per-unit');
-    const html = pages.get('/pricing');
-    const cards = html.split('omega-price-card__name').slice(1);
-    const card = (name) => cards.find((chunk) => chunk.includes(`>${name}</h3>`));
+    }, PER_CREDIT);
+    const [duo, weekly] = ['Duo', 'Weekly'].map((name) => priceCard(pages.get('/pricing'), name));
 
-    // 10 / 4 credits on the monthly side; floor(99 / 12) = 8, so 8 / 4 on the annual side
-    assert.ok(card('Duo').includes('class="price-per-unit" data-monthly="$2.5" data-annually="$2"'), 'the /month card carries both sides per credit');
-    assert.ok(card('Duo').includes('$2</span> per credit'), 'and shows the annual side at rest, under its label');
-    assert.ok(!card('Weekly').includes('price-per-unit'), 'a weekly-only card shows no per-unit line');
-    assert.strictEqual(html.split('class="price-per-unit"').length, 2, 'one per-unit line on the whole page');
+    assert.deepStrictEqual(duo.sides.perUnit, ['$2.50', '$2.06']);
+    assert.strictEqual(duo.billing, 'Billed $99 annually · $2.06 per credit', 'the annual side is the one at rest');
+    assert.deepStrictEqual(weekly.sides.perUnit, [undefined, undefined]);
   });
 
-  // A card's "$N /month" under the annual toggle FLOORS: a monthly equivalent
-  // never claims more than a twelfth of what is charged.
-  test('composePricing: the monthly equivalent FLOORS, never rounds up', () => {
-    const pricing = composePricing({
-      products: [
-        { id: 'team', name: 'Team', type: 'subscription', prices: { monthly: 79, annually: 790 } },
-        { id: 'scale', name: 'Scale', type: 'subscription', prices: { monthly: 199, annually: 1990 } },
-      ],
+  test('a plan of 9 a month and 90 a year shows its real price per month, and what is billed, on each side', async () => {
+    const pages = await buildWith({
+      ...miniData,
+      payment: { products: [{ id: 'pro', name: 'Pro', type: 'subscription', unitAmount: { monthly: 900, annually: 9000 } }] },
     });
-    const [team, scale] = pricing.plans;
+    const card = priceCard(pages.get('/pricing'), 'Pro');
 
-    assert.strictEqual(team.shown.annually.amount, 65, '790/12 = 65.83 → $65, as the legacy renders showed');
-    assert.strictEqual(scale.shown.annually.amount, 165, '1990/12 = 165.83 → $165');
+    assert.deepStrictEqual([card.amount, card.billing], ['7.50', 'Billed $90 annually'], 'at rest');
+    assert.deepStrictEqual(card.sides.amount, ['9', '7.50']);
+    assert.deepStrictEqual(card.sides.billing, ['Billed $9 monthly', 'Billed $90 annually']);
+    assert.strictEqual(offerOf(pages.get('/pricing')).price, '7.50', 'the hidden search data, a text with both decimals');
+  });
+
+  test('79 a year is 6.59 a month on the pricing page, on the home page and in the hidden search data', async () => {
+    const pages = await siteSelling({
+      payment: { products: [{ id: 'pro', name: 'Pro', type: 'subscription', unitAmount: { annually: 7900 } }] },
+    });
+
+    assert.deepStrictEqual(['/pricing', '/'].map((url) => priceCard(pages.get(url), 'Pro').amount), ['6.59', '6.59']);
+    assert.strictEqual(offerOf(pages.get('/pricing')).price, '6.59');
+  });
+
+  test('a one-time product reads the price it has, with cents or without', async () => {
+    const pages = await buildWith({
+      ...miniData,
+      payment: {
+        products: [
+          { id: 'kit', name: 'Kit', type: 'one-time', unitAmount: { once: 4999 } },
+          { id: 'pack', name: 'Pack', type: 'one-time', unitAmount: { once: 5000 } },
+        ],
+      },
+    });
+
+    assert.deepStrictEqual(['Kit', 'Pack'].map((name) => priceCard(pages.get('/pricing'), name).amount), ['49.99', '50']);
+  });
+
+  test('a page\'s own text takes a price, a limit and the trial from the plans in the config', async () => {
+    const pages = await siteSelling({
+      features: FEATURES,
+      payment: {
+        products: [
+          { id: 'basic', name: 'Basic', type: 'subscription', features: { requests: 100 } },
+          { id: 'pro', name: 'Pro', type: 'subscription', unitAmount: { monthly: 900, annually: 9000 }, trial: { days: 14 }, features: { requests: 5000 } },
+        ],
+      },
+    }, {
+      'pages/offer.md': [
+        '---', 'layout: frontend/core/base', 'permalink: /offer', '---',
+        '{% assign pro = resolved.pricing.plans | where: "id", "pro" | first %}',
+        '{% assign requests = pro.features | where: "id", "requests" | first %}',
+        '{% assign currency = resolved.config.payment.currency %}',
+        '<p id="lowest">{{ resolved.pricing.lowestUnitAmount | omega_price: currency }}</p>',
+        '<p id="price">{{ pro.shown.annually.unitAmount | omega_price: currency }} or {{ pro.unitAmount.monthly | omega_price: currency }}</p>',
+        '<p id="limit">{{ requests.value | omega_commaify }}</p>',
+        '<p id="trial">{{ pro.trialDays }} days</p>',
+        '',
+      ].join('\n'),
+    });
+    const $ = cheerio.load(pages.get('/offer'));
+
+    assert.deepStrictEqual(['lowest', 'price', 'limit', 'trial'].map((id) => $(`#${id}`).text()), ['7.50', '7.50 or 9', '5,000', '14 days']);
+  });
+
+  test('a brand in euros says so on its pricing page, on its home page and on a one-time product', async () => {
+    const pages = await siteSelling({
+      features: CREDITS,
+      payment: {
+        currency: 'EUR',
+        products: [
+          { id: 'pro', name: 'Pro', type: 'subscription', unitAmount: { monthly: 900, annually: 9000 }, features: { credits: 4 } },
+          { id: 'kit', name: 'Kit', type: 'one-time', unitAmount: { once: 4999 } },
+        ],
+      },
+    }, PER_CREDIT);
+    const pro = priceCard(pages.get('/pricing'), 'Pro');
+    const kit = priceCard(pages.get('/pricing'), 'Kit');
+    const home = priceCard(pages.get('/'), 'Pro');
+
+    assert.deepStrictEqual([pro.sign, pro.amount, pro.billing], ['€', '7.50', 'Billed €90 annually · €1.88 per credit']);
+    assert.deepStrictEqual(pro.sides.perUnit, ['€2.25', '€1.88'], 'the price per unit, on each side of the toggle');
+    assert.deepStrictEqual([kit.sign, kit.amount], ['€', '49.99']);
+    assert.deepStrictEqual([home.sign, home.amount, home.billing], ['€', '7.50', 'Billed €90 annually']);
   });
 
   for (const theme of ['classy', 'neobrutalism', 'newsflash']) {
@@ -408,7 +485,7 @@ describe('pricing', () => {
 
     composePricing({
       products: [
-        { id: 'pro', name: 'Pro', type: 'subscription', prices: { monthly: 20 } },
+        { id: 'pro', name: 'Pro', type: 'subscription', unitAmount: { monthly: 2000 } },
         { id: 'basic', name: 'Basic', type: 'subscription' },
       ],
     });
@@ -424,8 +501,8 @@ describe('pricing', () => {
 
     composePricing({
       products: [
-        { id: 'pro', name: 'Pro', type: 'subscription', prices: { monthly: 20 } },
-        { id: 'basic', name: 'Basic', type: 'subscription', prices: { monthly: 5 } },
+        { id: 'pro', name: 'Pro', type: 'subscription', unitAmount: { monthly: 2000 } },
+        { id: 'basic', name: 'Basic', type: 'subscription', unitAmount: { monthly: 500 } },
       ],
     });
     assert.strictEqual(warnings.length, 1, 'non-monotonic prices warn');
@@ -434,8 +511,8 @@ describe('pricing', () => {
     warnings.length = 0;
     composePricing({
       products: [
-        { id: 'basic', name: 'Basic', type: 'subscription', prices: { monthly: 5 } },
-        { id: 'pro', name: 'Pro', type: 'subscription', prices: { monthly: 20 } },
+        { id: 'basic', name: 'Basic', type: 'subscription', unitAmount: { monthly: 500 } },
+        { id: 'pro', name: 'Pro', type: 'subscription', unitAmount: { monthly: 2000 } },
       ],
     });
     assert.strictEqual(warnings.length, 0, 'ascending catalog stays silent');
@@ -445,17 +522,17 @@ describe('pricing', () => {
     const warnings = captureConsole(t, ['warn']);
     const catalog = (weekly) => ({
       products: [
-        { id: 'weekly', name: 'Weekly', type: 'subscription', prices: { weekly } },
-        { id: 'monthly', name: 'Monthly', type: 'subscription', prices: { monthly: 20 } },
+        { id: 'weekly', name: 'Weekly', type: 'subscription', unitAmount: { weekly } },
+        { id: 'monthly', name: 'Monthly', type: 'subscription', unitAmount: { monthly: 2000 } },
       ],
     });
 
-    composePricing(catalog(30));
+    composePricing(catalog(3000));
     assert.strictEqual(warnings.length, 1, '$30 a week outranks $20 a month');
     assert.ok(warnings[0].includes('"weekly"') && warnings[0].includes('"monthly"'), warnings[0]);
 
     warnings.length = 0;
-    composePricing(catalog(3));
+    composePricing(catalog(300));
     assert.strictEqual(warnings.length, 0, '$3 a week sits below $20 a month');
   });
 
@@ -464,8 +541,8 @@ describe('pricing', () => {
       ...miniData,
       payment: {
         products: [
-          { id: 'monthly', name: 'Monthly', type: 'subscription', prices: { monthly: 8 } },
-          { id: 'weekly', name: 'Weekly', type: 'subscription', prices: { weekly: 3 } },
+          { id: 'monthly', name: 'Monthly', type: 'subscription', unitAmount: { monthly: 800 } },
+          { id: 'weekly', name: 'Weekly', type: 'subscription', unitAmount: { weekly: 300 } },
         ],
       },
     }, { activeTheme: 'classy' });
@@ -475,10 +552,22 @@ describe('pricing', () => {
     assert.strictEqual(Number(JSON.parse(block[1]).offers.price), 8);
   });
 
+  test('a year that costs twelve months promises no saving', async () => {
+    const pages = await buildWith({
+      ...miniData,
+      payment: { products: [{ id: 'pro', name: 'Pro', type: 'subscription', unitAmount: { monthly: 1000, annually: 12000 } }] },
+    });
+    const $ = cheerio.load(pages.get('/pricing'));
+    $('script, style').remove();
+
+    assert.strictEqual($('.omega-billing-toggle').text().replace(/\s+/g, ' ').trim(), 'Monthly Annually');
+    assert.doesNotMatch($('main').text(), /\bSave\b/);
+  });
+
   test('classy: monthly-only catalog hides the billing toggle', async () => {
     const pages = await buildWith({
       ...miniData,
-      payment: { products: [{ id: 'solo', name: 'Solo', type: 'subscription', prices: { monthly: 5 } }] },
+      payment: { products: [{ id: 'solo', name: 'Solo', type: 'subscription', unitAmount: { monthly: 500 } }] },
     });
     const html = pages.get('/pricing');
     assert.ok(!html.includes('name="billing"'), 'no toggle without both cadences');
@@ -511,7 +600,7 @@ describe('pricing', () => {
       ['---', 'layout: blueprint/pricing', 'permalink: /pricing', '---', ''].join('\n'),
     );
 
-    const pages = await buildSite(consumerDir, { ...bareData, payment: CATALOG }, {}, 'pricing-guarantee');
+    const pages = await buildSite(consumerDir, { ...bareData, payment: inDollars(CATALOG) }, {}, 'pricing-guarantee');
     const html = pages.get('/pricing');
     assert.ok(html.includes('Backed by our 30-day promise'), 'the brand-stated guarantee renders');
     assert.ok(html.includes('omega-guarantee-icon'), 'with its shield');
@@ -542,7 +631,7 @@ describe('pricing', () => {
     const pricing = composePricing({
       products: [
         ...CATALOG.products,
-        { id: 'partnership', name: 'Partnership', type: 'one-time', enterprise: true, prices: { once: 5000 } },
+        { id: 'partnership', name: 'Partnership', type: 'one-time', enterprise: true, unitAmount: { once: 500000 } },
       ],
     });
 
@@ -649,7 +738,7 @@ describe('pricing', () => {
       ['---', 'layout: blueprint/pricing', 'permalink: /pricing', '---', ''].join('\n'),
     );
 
-    const pages = await buildSite(consumerDir, { ...bareData, payment: CATALOG }, {}, 'pricing-faq-accent');
+    const pages = await buildSite(consumerDir, { ...bareData, payment: inDollars(CATALOG) }, {}, 'pricing-faq-accent');
     const html = pages.get('/pricing');
     assert.ok(html.includes('Billing,'), 'the brand headline reaches the inline head');
     assert.ok(html.includes('<em>in plain words</em>'), 'and so does its accent, on the shared <em> mechanism');
@@ -746,7 +835,7 @@ describe('pricing', () => {
     assert.strictEqual(pricing.trialDays, 14, 'nor a vote on the universal trial number (a trial-free QA tier would zero it)');
 
     const hiddenOneTime = composePricing({
-      products: [...CATALOG.products, { id: 'qa-pack', name: 'QA Pack', type: 'one-time', hidden: true, prices: { once: 5 } }],
+      products: [...CATALOG.products, { id: 'qa-pack', name: 'QA Pack', type: 'one-time', hidden: true, unitAmount: { once: 500 } }],
     });
     assert.deepStrictEqual(hiddenOneTime.oneTime.map((product) => product.id), ['launch-kit'], 'nor a one-time card');
 
@@ -755,7 +844,7 @@ describe('pricing', () => {
     });
     assert.strictEqual(hiddenEnterprise.enterprise, null, 'nor the enterprise row');
 
-    assert.strictEqual(composePricing({ products: [{ id: 'proof-press', name: 'Proof Press', type: 'subscription', hidden: true, prices: { monthly: 5 } }] }), null, 'a catalog of nothing but hidden products renders the honest empty state');
+    assert.strictEqual(composePricing({ products: [{ id: 'proof-press', name: 'Proof Press', type: 'subscription', hidden: true, unitAmount: { monthly: 500 } }] }), null, 'a catalog of nothing but hidden products renders the honest empty state');
   });
 
   test("`omega build`'s empty-catalog warning counts the VISIBLE catalog", () => {
@@ -766,8 +855,8 @@ describe('pricing', () => {
     // WHICH config state it is, or the reader hunts a catalog that is not bare.
     const allHidden = catalogWarning({
       products: [
-        { id: 'proof-press', name: 'Proof Press', type: 'subscription', hidden: true, prices: { monthly: 5 } },
-        { id: 'qa-pack', name: 'QA Pack', type: 'one-time', hidden: true, prices: { once: 5 } },
+        { id: 'proof-press', name: 'Proof Press', type: 'subscription', hidden: true, unitAmount: { monthly: 500 } },
+        { id: 'qa-pack', name: 'QA Pack', type: 'one-time', hidden: true, unitAmount: { once: 500 } },
       ],
     });
     assert.match(allHidden, /lists 2 products, every one marked hidden/, 'an all-hidden catalog warns, named for what it is');

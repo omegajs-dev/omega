@@ -77,7 +77,7 @@ async function ensureProductUser(context, { db, authAdmin, email, resolvePasswor
       // Only the brand's programs use it, so it is a service. Written from here, since that project may
       // not run omega yet. What the product's own account function wrote first is kept, its API key too,
       // and gets a service's agreement.
-      const record = newAccount({ uid, email, kind: 'service' }, {
+      const record = newAccount({ uid, email, kind: 'service', disabled: held?.disabled }, {
         generators: {
           uuid: () => randomUUID(),
           randomId: () => randomBase62(8),

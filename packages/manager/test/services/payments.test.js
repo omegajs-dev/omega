@@ -113,7 +113,7 @@ const REFUSED_STEPS = {
 const STEP_READS = { paypal: ['listWebhooks', 'getProduct'], stripe: ['listWebhookEndpoints', 'getProduct'], chargebee: ['listWebhooks', 'getItem'] };
 
 /** Three products no provider has yet, one price each. */
-const THREE_PRODUCTS = ['Starter', 'Plus', 'Pro'].map((name) => ({ id: name.toLowerCase(), name, type: 'subscription', prices: { monthly: 10 } }));
+const THREE_PRODUCTS = ['Starter', 'Plus', 'Pro'].map((name) => ({ id: name.toLowerCase(), name, type: 'subscription', unitAmount: { monthly: 1000 } }));
 
 /**
  * Each provider over those three, refusing Plus: the products it was asked a price for,
@@ -320,7 +320,7 @@ describe('payment', () => {
   test('payment: skips when no product has prices (free/archived only)', async () => {
     const products = [
       { id: 'free', name: 'Free', type: 'subscription' },
-      { id: 'old', name: 'Old', type: 'subscription', archived: true, prices: { monthly: 3 } },
+      { id: 'old', name: 'Old', type: 'subscription', archived: true, unitAmount: { monthly: 300 } },
     ];
     const result = await runService(brandConfig({ products }), { stripe: fakeStripe() });
     assert.strictEqual(result.status, 'skipped');
@@ -530,7 +530,7 @@ describe('payment', () => {
 
   test('stripe-products: missing everywhere → exact create payloads + prices + config writeback', async () => {
     const products = [
-      { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, prices: { monthly: 10, annually: 100 } },
+      { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, unitAmount: { monthly: 1000, annually: 10000 } },
     ];
     const responses = stripeConverged();
     responses.listAllProducts = []; // nothing to self-heal against
@@ -554,8 +554,8 @@ describe('payment', () => {
       url: BRAND_URL,
     }]]);
     assert.deepStrictEqual(stripe.callsTo('createRecurringPrice').map((c) => c.args), [
-      ['prod_new', 10, 'monthly'],
-      ['prod_new', 100, 'annually'],
+      ['prod_new', 1000, 'monthly', 'USD'],
+      ['prod_new', 10000, 'annually', 'USD'],
     ]);
     const written = readConfigSource(brandRoot);
     assert.ok(written.includes(`{ id: 'plus', stripe: { productId: "prod_new" } }, // Plus`));
@@ -564,7 +564,7 @@ describe('payment', () => {
 
   test('stripe-products: an unconfigured id self-heals by metadata match — no create', async () => {
     const products = [
-      { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, prices: { monthly: 10, annually: 100 } },
+      { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, unitAmount: { monthly: 1000, annually: 10000 } },
     ];
     const responses = stripeConverged();
     responses.listAllProducts = [structuredClone(responses.getProduct('prod_plus'))];
@@ -581,7 +581,7 @@ describe('payment', () => {
 
   test('stripe-products: a self-healed id is also written back into omega.json5', async () => {
     const products = [
-      { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, prices: { monthly: 10, annually: 100 } },
+      { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, unitAmount: { monthly: 1000, annually: 10000 } },
     ];
     const responses = stripeConverged();
     responses.listAllProducts = [structuredClone(responses.getProduct('prod_plus'))];
@@ -599,10 +599,10 @@ describe('payment', () => {
     const responses = stripeConverged();
     responses.listPricesForProduct = (id) => (id === 'prod_plus'
       ? [
-        { id: 'price_m_old', active: true, recurring: { interval: 'month' }, unit_amount: 900 }, // wrong amount
-        { id: 'price_y', active: true, recurring: { interval: 'year' }, unit_amount: 10000 },    // converged
+        { id: 'price_m_old', active: true, recurring: { interval: 'month' }, unit_amount: 900, currency: 'usd' }, // wrong amount
+        { id: 'price_y', active: true, recurring: { interval: 'year' }, unit_amount: 10000, currency: 'usd' },    // converged
       ]
-      : [{ id: 'price_o', active: true, unit_amount: 500 }]);
+      : [{ id: 'price_o', active: true, unit_amount: 500, currency: 'usd' }]);
     responses.archivePrice = { id: 'price_m_old', active: false };
     responses.createRecurringPrice = { id: 'price_m_new' };
     const stripe = fakeStripe(responses);
@@ -611,7 +611,7 @@ describe('payment', () => {
     await runService(config, { stripe, confirmed: true });
 
     assert.deepStrictEqual(stripe.callsTo('archivePrice').map((c) => c.args), [['price_m_old']]);
-    assert.deepStrictEqual(stripe.callsTo('createRecurringPrice').map((c) => c.args), [['prod_plus', 10, 'monthly']]);
+    assert.deepStrictEqual(stripe.callsTo('createRecurringPrice').map((c) => c.args), [['prod_plus', 1000, 'monthly', 'USD']]);
   });
 
   test('stripe-webhook: missing → created with exact URL + events', async () => {
@@ -914,7 +914,7 @@ describe('payment', () => {
 
   test('paypal-products: missing everywhere → exact product + plan create payloads + config writeback', async () => {
     const products = [
-      { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, prices: { monthly: 10, annually: 100 } },
+      { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, unitAmount: { monthly: 1000, annually: 10000 } },
     ];
     const responses = paypalConverged();
     responses.listProducts = []; // nothing to self-heal against
@@ -935,17 +935,17 @@ describe('payment', () => {
       homeUrl: BRAND_URL,
     }]]);
     assert.deepStrictEqual(paypal.callsTo('createPlan').map((c) => c.args), [
-      [{ productId: 'PROD-NEW', name: `${BRAND_NAME} - Plus (Monthly)`, interval: 'monthly', amount: 10, trialDays: 14 }],
-      [{ productId: 'PROD-NEW', name: `${BRAND_NAME} - Plus (Monthly, no trial)`, interval: 'monthly', amount: 10, trialDays: 0 }],
-      [{ productId: 'PROD-NEW', name: `${BRAND_NAME} - Plus (Annually)`, interval: 'annually', amount: 100, trialDays: 14 }],
-      [{ productId: 'PROD-NEW', name: `${BRAND_NAME} - Plus (Annually, no trial)`, interval: 'annually', amount: 100, trialDays: 0 }],
+      [{ productId: 'PROD-NEW', name: `${BRAND_NAME} - Plus (Monthly)`, interval: 'monthly', unitAmount: 1000, currency: 'USD', trialDays: 14 }],
+      [{ productId: 'PROD-NEW', name: `${BRAND_NAME} - Plus (Monthly, no trial)`, interval: 'monthly', unitAmount: 1000, currency: 'USD', trialDays: 0 }],
+      [{ productId: 'PROD-NEW', name: `${BRAND_NAME} - Plus (Annually)`, interval: 'annually', unitAmount: 10000, currency: 'USD', trialDays: 14 }],
+      [{ productId: 'PROD-NEW', name: `${BRAND_NAME} - Plus (Annually, no trial)`, interval: 'annually', unitAmount: 10000, currency: 'USD', trialDays: 0 }],
     ]);
     assert.ok(readConfigSource(brandRoot).includes(`{ id: 'plus', paypal: { productId: "PROD-NEW" } }, // Plus`));
   });
 
   test('paypal-products: an unconfigured id self-heals by exact name match — no create', async () => {
     const products = [
-      { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, prices: { monthly: 10, annually: 100 } },
+      { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, unitAmount: { monthly: 1000, annually: 10000 } },
     ];
     const responses = paypalConverged();
     responses.listProducts = [{ id: 'PROD-PLUS', name: `${BRAND_NAME} - Plus` }]; // summarized list entry
@@ -980,7 +980,7 @@ describe('payment', () => {
 
     assert.deepStrictEqual(paypal.callsTo('deactivatePlan').map((c) => c.args).sort(), [['P-M-STALE'], ['P-Y-DUP']]);
     assert.deepStrictEqual(paypal.callsTo('createPlan').map((c) => c.args), [
-      [{ productId: 'PROD-PLUS', name: `${BRAND_NAME} - Plus (Monthly)`, interval: 'monthly', amount: 10, trialDays: 14 }],
+      [{ productId: 'PROD-PLUS', name: `${BRAND_NAME} - Plus (Monthly)`, interval: 'monthly', unitAmount: 1000, currency: 'USD', trialDays: 14 }],
     ]);
   });
 
@@ -988,7 +988,7 @@ describe('payment', () => {
     // A buyer who is not owed a trial has to land on a plan with no TRIAL cycle
     // to skip, so a trial product carries two active plans per paid interval
     const products = [
-      { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, prices: { monthly: 10 } },
+      { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, unitAmount: { monthly: 1000 } },
     ];
     const responses = paypalConverged();
     responses.listProducts = [];
@@ -1001,8 +1001,8 @@ describe('payment', () => {
     await runService(config, { paypal, options: { provider: 'paypal' }, brandRoot: makeBrandRoot(writebackSource(config)) });
 
     assert.deepStrictEqual(paypal.callsTo('createPlan').map((c) => c.args), [
-      [{ productId: 'PROD-NEW', name: `${BRAND_NAME} - Plus (Monthly)`, interval: 'monthly', amount: 10, trialDays: 14 }],
-      [{ productId: 'PROD-NEW', name: `${BRAND_NAME} - Plus (Monthly, no trial)`, interval: 'monthly', amount: 10, trialDays: 0 }],
+      [{ productId: 'PROD-NEW', name: `${BRAND_NAME} - Plus (Monthly)`, interval: 'monthly', unitAmount: 1000, currency: 'USD', trialDays: 14 }],
+      [{ productId: 'PROD-NEW', name: `${BRAND_NAME} - Plus (Monthly, no trial)`, interval: 'monthly', unitAmount: 1000, currency: 'USD', trialDays: 0 }],
     ]);
     assert.deepStrictEqual(paypal.callsTo('deactivatePlan'), []);
   });
@@ -1011,7 +1011,7 @@ describe('payment', () => {
     // Neither twin is a duplicate or a stale copy of the other, so a second walk
     // over an already-twinned product is read-only
     const products = [
-      { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, prices: { monthly: 10, annually: 100 }, paypal: { productId: 'PROD-PLUS' } },
+      { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, unitAmount: { monthly: 1000, annually: 10000 }, paypal: { productId: 'PROD-PLUS' } },
     ];
     const paypal = fakePaypal(paypalConverged());
     const config = brandConfig({ products });
@@ -1026,7 +1026,7 @@ describe('payment', () => {
     // The pre-twin world's single plan, at a price config has since moved off:
     // it matches neither twin, so it goes and the pair is minted
     const products = [
-      { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, prices: { monthly: 10 }, paypal: { productId: 'PROD-PLUS' } },
+      { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, unitAmount: { monthly: 1000 }, paypal: { productId: 'PROD-PLUS' } },
     ];
     const responses = paypalConverged();
     responses.listPlansForProduct = (id) => (id === 'PROD-PLUS' ? [paypalPlan('P-M-OLD', 'MONTH', '9.00', 14)] : []);
@@ -1039,8 +1039,8 @@ describe('payment', () => {
 
     assert.deepStrictEqual(paypal.callsTo('deactivatePlan').map((c) => c.args), [['P-M-OLD']]);
     assert.deepStrictEqual(paypal.callsTo('createPlan').map((c) => c.args), [
-      [{ productId: 'PROD-PLUS', name: `${BRAND_NAME} - Plus (Monthly)`, interval: 'monthly', amount: 10, trialDays: 14 }],
-      [{ productId: 'PROD-PLUS', name: `${BRAND_NAME} - Plus (Monthly, no trial)`, interval: 'monthly', amount: 10, trialDays: 0 }],
+      [{ productId: 'PROD-PLUS', name: `${BRAND_NAME} - Plus (Monthly)`, interval: 'monthly', unitAmount: 1000, currency: 'USD', trialDays: 14 }],
+      [{ productId: 'PROD-PLUS', name: `${BRAND_NAME} - Plus (Monthly, no trial)`, interval: 'monthly', unitAmount: 1000, currency: 'USD', trialDays: 0 }],
     ]);
   });
 
@@ -1066,7 +1066,7 @@ describe('payment', () => {
   // payments drives buy by id would have no provider objects to buy.
   test('payment: a hidden product is presentation-only — the walk still ensures its provider objects', async () => {
     const products = [
-      { id: 'proof-press', name: 'Proof Press', type: 'subscription', hidden: true, prices: { monthly: 5 } },
+      { id: 'proof-press', name: 'Proof Press', type: 'subscription', hidden: true, unitAmount: { monthly: 500 } },
     ];
 
     const paypalResponses = paypalConverged();
@@ -1087,7 +1087,7 @@ describe('payment', () => {
       homeUrl: BRAND_URL,
     }]]);
     assert.deepStrictEqual(paypal.callsTo('createPlan').map((c) => c.args), [
-      [{ productId: 'PROD-QA', name: `${BRAND_NAME} - Proof Press (Monthly)`, interval: 'monthly', amount: 5, trialDays: 0 }],
+      [{ productId: 'PROD-QA', name: `${BRAND_NAME} - Proof Press (Monthly)`, interval: 'monthly', unitAmount: 500, currency: 'USD', trialDays: 0 }],
     ]);
     assert.ok(readConfigSource(paypalRoot).includes(`{ id: 'proof-press', paypal: { productId: "PROD-QA" } }, // Proof Press`));
 
@@ -1111,7 +1111,7 @@ describe('payment', () => {
       images: [BRANDMARK],
       url: BRAND_URL,
     }]]);
-    assert.deepStrictEqual(stripe.callsTo('createRecurringPrice').map((c) => c.args), [['prod_qa', 5, 'monthly']]);
+    assert.deepStrictEqual(stripe.callsTo('createRecurringPrice').map((c) => c.args), [['prod_qa', 500, 'monthly', 'USD']]);
     assert.ok(readConfigSource(stripeRoot).includes(`{ id: 'proof-press', stripe: { productId: "prod_qa" } }, // Proof Press`));
   });
 
@@ -1211,7 +1211,7 @@ describe('payment', () => {
   // ─── Chargebee ───────────────────────────────────────────────────────────────
   test('chargebee-products: empty site → exact family + item + price create chain', async () => {
     const products = [
-      { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, prices: { monthly: 10, annually: 100 } },
+      { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, unitAmount: { monthly: 1000, annually: 10000 } },
     ];
     const responses = chargebeeConverged();
     responses.getItemFamily = () => {
@@ -1263,8 +1263,8 @@ describe('payment', () => {
     const responses = chargebeeConverged();
     responses.listItemPricesForItem = (id) => (id === `${BRAND_ID}-plus`
       ? [
-        { id: `${BRAND_ID}-plus-monthly`, price: 900, status: 'active', trial_period: 14, external_name: `${BRAND_NAME} - Plus (Monthly)` },
-        { id: `${BRAND_ID}-plus-annually`, price: 10000, status: 'active', trial_period: 14, external_name: `${BRAND_NAME} - Plus (Annually)` },
+        { id: `${BRAND_ID}-plus-monthly`, price: 900, currency_code: 'USD', status: 'active', trial_period: 14, external_name: `${BRAND_NAME} - Plus (Monthly)` },
+        { id: `${BRAND_ID}-plus-annually`, price: 10000, currency_code: 'USD', status: 'active', trial_period: 14, external_name: `${BRAND_NAME} - Plus (Annually)` },
       ]
       : []);
     responses.updateItemPrice = (id) => ({ id });
@@ -1378,7 +1378,7 @@ describe('payment', () => {
   test('stripe-products: an old price that cannot go off sale gets no new one beside it, and the other interval and product are done', async () => {
     const stripe = fakeStripe({
       ...stripeConverged(),
-      listPricesForProduct: (id) => (id === 'prod_plus' ? [{ id: 'price_m_old', active: true, recurring: { interval: 'month' }, unit_amount: 900 }] : []),
+      listPricesForProduct: (id) => (id === 'prod_plus' ? [{ id: 'price_m_old', active: true, recurring: { interval: 'month' }, unit_amount: 900, currency: 'usd' }] : []),
       archivePrice: refuse(new StripeInvalidRequestError({ statusCode: 400, message: 'This price cannot be archived because it is the default price of its product.' })),
       createRecurringPrice: { id: 'price_y_new' },
       createOneTimePrice: { id: 'price_o_new' },
@@ -1387,14 +1387,14 @@ describe('payment', () => {
     const result = await runService(brandConfig({ products: makeProducts({ ids: CONVERGED_IDS }) }), { stripe, confirmed: true });
 
     assert.deepStrictEqual(stripe.callsTo('archivePrice').map((c) => c.args), [['price_m_old']]);
-    assert.deepStrictEqual(stripe.callsTo('createRecurringPrice').map((c) => c.args), [['prod_plus', 100, 'annually']]);
+    assert.deepStrictEqual(stripe.callsTo('createRecurringPrice').map((c) => c.args), [['prod_plus', 10000, 'annually', 'USD']]);
     assert.deepStrictEqual(stripe.callsTo('createOneTimePrice').map((c) => c.args[0]), ['prod_credits']);
     assertRefusedAlone(result, 'stripe-products', /default price of its product/);
     assert.deepStrictEqual(ended(result, 'stripe-products').filter((status) => status === 'failed'), ['failed'], 'the two calls are one change');
   });
 
   test('paypal-products: an old plan that cannot be turned off gets no new one beside it, and the other interval is done', async () => {
-    const products = [{ id: 'plus', name: 'Plus', type: 'subscription', prices: { monthly: 10, annually: 100 }, paypal: { productId: 'PROD-PLUS' } }];
+    const products = [{ id: 'plus', name: 'Plus', type: 'subscription', unitAmount: { monthly: 1000, annually: 10000 }, paypal: { productId: 'PROD-PLUS' } }];
     const paypal = fakePaypal({
       ...paypalConverged(),
       listPlansForProduct: [paypalPlan('P-M-OLD', 'MONTH', '9.00', 0)],
@@ -1412,8 +1412,8 @@ describe('payment', () => {
 
   test('paypal-products: a new plan refused for one product leaves the plans of another one\'s old product on', async () => {
     const products = [
-      { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, prices: { monthly: 10, annually: 100 }, paypal: { productId: 'PROD-PLUS', legacyProductIds: ['PROD-OLD'] } },
-      { id: 'team', name: 'Team', type: 'subscription', prices: { monthly: 20 }, paypal: { productId: 'PROD-TEAM' } },
+      { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, unitAmount: { monthly: 1000, annually: 10000 }, paypal: { productId: 'PROD-PLUS', legacyProductIds: ['PROD-OLD'] } },
+      { id: 'team', name: 'Team', type: 'subscription', unitAmount: { monthly: 2000 }, paypal: { productId: 'PROD-TEAM' } },
     ];
     const converged = paypalConverged();
     const paypal = fakePaypal({
@@ -1570,7 +1570,7 @@ describe('payment', () => {
 
   test('paypal-products: with the old plan off and the new one refused, a line says the product may not be on sale until a run makes it', async (t) => {
     const lines = captureConsole(t, ['log', 'warn', 'error']);
-    const products = [{ id: 'plus', name: 'Plus', type: 'subscription', prices: { monthly: 10 }, paypal: { productId: 'PROD-PLUS' } }];
+    const products = [{ id: 'plus', name: 'Plus', type: 'subscription', unitAmount: { monthly: 1000 }, paypal: { productId: 'PROD-PLUS' } }];
     const paypal = fakePaypal({
       ...paypalConverged(), listPlansForProduct: [paypalPlan('P-M-OLD', 'MONTH', '9.00', 0)], deactivatePlan: null, createPlan: DENIED.paypal,
     });

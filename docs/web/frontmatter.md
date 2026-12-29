@@ -158,7 +158,7 @@ Shipped contracts a page configures the same way a layout does.
 
 | Key | Drives |
 |---|---|
-| `schema` | JSON-LD blocks in `core/foot.html`: `schema.software_application.{enabled, name, description, application_category, operating_system, price, price_currency, features, hash_seed}`, `schema.faq_page.{enabled, items}`, and `schema.product.{enabled, name, description, price}`, the Product with its Offer that the pricing layout switches on: `name` falls back to `brand.name`, `description` to `meta.description`, `price` to `pricing.lowestPrice`, the lowest MONTHLY price a PAID plan sells at: each plan's cheapest monthly equivalent across the cadences it prices (`MONTHS_PER_CADENCE`), rounded to cents, so a weekly plan and a monthly one compare in one unit (a free tier is no offer; 0 when every plan is free). It is composed once in `src/pricing.js`, beside each card's own `prices.atRest` (the amount `plan.shown` gives the toggle side checked at load, in that card's `plan.per` unit), which the offer does not read, and the currency is `payment.currency` |
+| `schema` | JSON-LD blocks in `core/foot.html`: `schema.software_application.{enabled, name, description, application_category, operating_system, price, price_currency, features, hash_seed}`, `schema.faq_page.{enabled, items}`, and `schema.product.{enabled, name, description, price}`, the Product with its Offer that the pricing layout switches on: `name` falls back to `brand.name`, `description` to `meta.description`, `price` to `pricing.lowestUnitAmount` written as a decimal, the lowest MONTHLY price a PAID plan sells at: each plan's cheapest monthly equivalent across the cadences it prices (`pricePerMonth`), rounded up to the cent, so a weekly plan and a monthly one compare in one unit (a free tier is no offer; 0 when every plan is free). It is composed once in `src/pricing.js`, beside each card's own `unitAmount.atRest` (the amount `plan.shown` gives the toggle side checked at load, in that card's `plan.per` unit), which the offer does not read. The currency of both blocks is `payment.currency`, unless `price_currency` names another for the app. A `price` a page writes itself is a decimal, as search engines read it |
 | `redirect` | the `modules/utilities/redirect` layout's target: `redirect.url` (default: the site url) and `redirect.querystring` |
 | `catalog` | this page's entry in `pages.json`, the CATALOG the site's own search box reads: `catalog.include: false` keeps the page out of it, `catalog.category` names the section the entry is filed under (a post falls back to `post.category`). Page-only, with no site-wide default: omega.json5 has no catalog section, and its `search` section is Search Console, a different thing that happens to sit near the same word ([#858](https://github.com/omegajs-dev/omega/issues/858), Ian 2026-09-13). It is a SEARCH-BOX opt-out and nothing else: the page stays indexable and stays in the sitemap. The old spelling `search.include` / `search.category` is gone, and a page still writing `search:` fails the build like any bare config section |
 | `translation` | `translation.include`, this page's own answer to the site's `translation.include` ([#858](https://github.com/omegajs-dev/omega/issues/858), Ian's same-name ruling): the same key, the same shape, one level down, so `true`, `false` or a list of route globs ([#1405](https://github.com/omegajs-dev/omega/issues/1405)). `true` translates a page the site value left out (one post under an untranslated `/blog`), `false` takes one out that it covers, and a list is matched against each built page's own URL (a paginated listing writes `['blog', '!blog/page/**']`). The build stamps the answer on `<html data-omega-translate>` for the post-build pass ([docs/shared/translation.md](../shared/translation.md)). `include` is the ONLY key this bare block may carry: it is a config SECTION name, and anything else under it, or an `include` in another shape, fails the build |
@@ -173,6 +173,45 @@ keys and nothing else from the block. The framework's own automatic exclusions (
 surfaces, `/admin/`, redirect-layout pages, a listing's pages 2..N) are the
 ENGINE's: it resolves one `meta.index` per page and the robots tag, the
 sitemap, `pages.json` and the page lists of `llms.txt` all print that same value.
+
+## Your plans in your own text
+
+- **A price, a limit or a trial in a page's own text comes from the plans in the config, never typed.** Every page reads them as `resolved.pricing`, so a text and the pricing page always say the same.
+
+- Each price is [a whole number in the smallest unit](../shared/config.md#amounts-of-money) of `payment.currency`: 750 is $7.50.
+
+| Key of `resolved.pricing` | What it holds |
+|---|---|
+| `lowestUnitAmount` | the lowest price per month a paid plan comes to, `0` when every plan is free |
+| `trialDays` | the trial every paid plan has, `0` when they differ or none has one |
+| `savingsPercent` | the most a yearly price saves over twelve monthly ones, `0` for nothing |
+| `plans` | the subscription plans, in the config's order |
+| `oneTime` | the one-time products, each with its `unitAmount` and `currency` |
+
+| Key of one plan | What it holds |
+|---|---|
+| `id`, `name`, `tagline` | as in the config |
+| `unitAmount.<cadence>` | the price as written: `monthly`, `annually`, `weekly`, `daily` |
+| `per` | the unit of its card's amount: `month`, or `week` or `day` for a plan sold that way alone |
+| `shown.monthly`, `shown.annually` | what its card shows on each side: the `unitAmount` per that unit, `billedUnitAmount` and `billedLine` ("Billed $90 annually"). A free plan has none |
+| `currency` | `payment.currency` |
+| `trialDays` | its own trial, `0` for none |
+| `features` | each with its `id`, `name` and `value`, the limit of a counted one |
+
+- One plan is picked by its id. In the body of a page:
+
+```liquid
+{% assign pro = resolved.pricing.plans | where: "id", "pro" | first %}
+{% assign requests = pro.features | where: "id", "requests" | first %}
+
+Plans start at {{ resolved.pricing.lowestUnitAmount | omega_money: resolved.config.payment.currency }} a month.
+Pro is {{ pro.shown.annually.unitAmount | omega_money: pro.currency }} a month, billed yearly.
+It takes {{ requests.value | omega_commaify }} requests a month.
+Try it free for {{ pro.trialDays }} days.
+```
+
+- A price is printed through [`omega_money` or `omega_price`](template-kit.md#prices), or $7.50 reads "750".
+- A limit of `-1` means unlimited, so a text that names a limit asks for that first.
 
 ## What is NOT frontmatter
 

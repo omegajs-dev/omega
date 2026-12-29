@@ -7,11 +7,6 @@
 // no real external services, never production. Secrets NEVER live here —
 // the loader hard-fails secret-shaped keys.
 {
-  // The COMPANY this brand belongs to, outside `brand`: the parent's brand.id. It
-  // plays the playground's SUB-BRAND in the company-mode ads proof, so the resolved
-  // company.url is what advertising.providers.inhouse.source 'company' derives
-  // api.<host> from. webhooks: false: an offline testbed has no SendGrid or Beehiiv account.
-  company: { id: "playground", webhooks: false },
   brand: {
     id: "daily-build",
     name: "The Daily Build",
@@ -42,6 +37,11 @@
       social: "/assets/images/brand/social.png",
     },
   },
+  // The COMPANY this brand belongs to, outside `brand`: the parent's brand.id. It
+  // plays the playground's SUB-BRAND in the company-mode ads proof, so the resolved
+  // company.url is what advertising.providers.inhouse.source 'company' derives
+  // api.<host> from. webhooks: false: an offline testbed has no SendGrid or Beehiiv account.
+  company: { id: "playground", webhooks: false },
 
   // Deliberately ABSENT (an offline testbed, no real resources): repo (deploys never
   // run here), download (no desktop or extension target; /download demos notify-me),
@@ -144,21 +144,26 @@
         tagline: "best for the daily deep read",
         popular: true,
         trial: { days: 14 },
-        prices: { monthly: 7.99, annually: 79.99 },
         features: { articles: 1000, ticker: true, briefing: true },
         stripe: { productId: null },
         paypal: { productId: null },
         chargebee: { itemId: null, legacyPlanIds: [] },
+        unitAmount: {
+          monthly: 799,
+          annually: 7999,
+        },
       },
       {
         id: "archive-pass",
         name: "Archive Pass",
         type: "one-time",
         tagline: "every back issue, forever",
-        prices: { once: 29.99 },
         features: { archive: true },
         stripe: { productId: null },
         chargebee: { itemId: null },
+        unitAmount: {
+          once: 2999,
+        },
       },
     ],
   },

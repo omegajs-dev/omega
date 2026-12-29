@@ -41,6 +41,17 @@ describe('consent-region', () => {
     }
   });
 
+  test('so is every zone of an EU country that lies elsewhere: Cyprus, Ceuta and the French islands', async () => {
+    const { requiresOptIn } = await load();
+
+    for (const zone of [
+      'Asia/Nicosia', 'Asia/Famagusta', 'Africa/Ceuta',
+      'America/Guadeloupe', 'America/Martinique', 'America/Cayenne', 'America/Marigot', 'Indian/Reunion', 'Indian/Mayotte',
+    ]) {
+      assert.strictEqual(requiresOptIn(zone), true, `${zone} is in the EU`);
+    }
+  });
+
   test('Brazil is opt-in (LGPD), every one of its zones', async () => {
     const { requiresOptIn } = await load();
 

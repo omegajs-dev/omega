@@ -16,8 +16,8 @@ const MONTH_FROM_NOW = NOW + (30 * 24 * 60 * 60);
 
 const PRODUCTS = [
   { id: 'basic', name: 'Basic', type: 'subscription' },
-  { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10, annually: 100 } },
-  { id: 'pro', name: 'Pro', type: 'subscription', prices: { monthly: 25, annually: 250 } },
+  { id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { monthly: 1000, annually: 10000 } },
+  { id: 'pro', name: 'Pro', type: 'subscription', unitAmount: { monthly: 2500, annually: 25000 } },
 ];
 
 /**
@@ -45,7 +45,7 @@ function paidAccount(subscription) {
     subscription: {
       product: { id: 'premium', name: 'Premium' },
       status: 'active',
-      payment: { frequency: 'monthly', price: 10, provider: 'stripe', resourceId: 'sub_live_premium' },
+      payment: { frequency: 'monthly', unitAmount: 1000, currency: 'USD', provider: 'stripe', resourceId: 'sub_live_premium' },
       expires: { timestampUNIX: MONTH_FROM_NOW },
       ...subscription,
     },

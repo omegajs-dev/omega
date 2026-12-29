@@ -1,0 +1,30 @@
+{
+  "files": [".js", ".mjs", ".cjs", ".html", ".liquid"],
+  "find": [
+    "\\.cloudfunctions\\.net\\b",
+    "\\.run\\.app\\b",
+    "\\bgetFunctionsUrl\\b",
+    "\\bproject\\.functionsUrl\\b",
+    "\\bOMEGA_FUNCTIONS_URL\\b",
+    "\\bhttpsCallable(?:FromURL)?\\b",
+    "https?://(?:\\$\\{[^}]*\\}|\\{\\{[^}]*\\}\\}|(?!\\$\\{|\\{\\{)[^\\s'\"])*\\.(web\\.app|firebaseapp\\.com)\\b"
+  ],
+  "instead": [
+    "This brand's own backend: omega.request('/route'), or omega.getApiUrl() on the backend.",
+    "Another brand: its own address, https://api.<its domain>.",
+    "An outside service: its own address stands in the .env, and the code reads it from there.",
+    "Work over 60 seconds: a background job, src/jobs/<name>.js, which the page follows with omega.jobs.watch('<name>')."
+  ],
+  "allow": {
+    "workers/": "A brand's own Worker: the call comes from Cloudflare itself.",
+    "company/workers/": "A company's own Worker: the call comes from Cloudflare itself.",
+    "packages/config/src/api-address.js": "The API of a brand with no domain of its own.",
+    "packages/manager/src/services/edge/workers/omega-api-proxy.js": "The call comes from Cloudflare itself.",
+    "packages/backend/src/omega/libraries/content/ghostii.js": "Ghostii cannot take an article as a job yet.",
+    "packages/manager/src/devlog/lib/ghostii.js": "Ghostii cannot take an article as a job yet.",
+    "packages/manager/src/services/analytics/ensure/google-firebase-link.js": "It writes a project's own address into Google's settings and calls none.",
+    "packages/manager/src/services/cloud/ensure/authentication.js": "It writes a project's own addresses into Google's settings and calls none.",
+    "packages/web/src/firebase-auth-helpers.js": "The build downloads Google's sign-in files from there, which stand nowhere else.",
+    "packages/backend/src/omega/routes/handler/post/post.js": "It still asks an older backend for its invoices."
+  }
+}

@@ -13,6 +13,7 @@ const { commandOnPath } = require('@omega.js/devkit/command-path');
 const { INTERVAL_PER_CADENCE } = require('@omega.js/config');
 const { spawnOnPath } = require('../../utils/spawn-shell');
 const { stripeListenArgs } = require('../../utils/stripe-listen');
+const { brandCurrency } = require('../../../omega/libraries/payment/money.js');
 const chalk = require('chalk').default;
 
 const { assertDeclaredLane } = require('../../../utils/test-lanes.js');
@@ -95,9 +96,9 @@ function findStripeCli(options) {
 /**
  * What this lane needs to exist in Stripe for a brand's catalogue
  *
- * `resolvePriceId()` finds a price by INTERVAL and AMOUNT among a product's active
- * prices, so a fixture must match the config to the cent. Pure, and a product the
- * lane cannot represent is named, never silently skipped.
+ * `resolvePriceId()` finds a price by INTERVAL, AMOUNT and CURRENCY among a product's
+ * active prices, so a fixture must match the config to the cent. Pure, and a product
+ * the lane cannot represent is named, never silently skipped.
  *
  * @param {object[]} products - `config.payment.products`
  * @param {string} currency - `config.payment.currency`
@@ -106,6 +107,8 @@ function findStripeCli(options) {
 function planFixtures(products, currency) {
   const fixtures = [];
   const unsupported = [];
+  // Stripe names a currency in small letters
+  const stripeCurrency = brandCurrency({ payment: { currency } }).toLowerCase();
 
   for (const product of products || []) {
     if (product.id === 'basic' || product.archived) {
@@ -113,10 +116,10 @@ function planFixtures(products, currency) {
     }
 
     const type = product.type;
-    const prices = product.prices || {};
+    const sold = product.unitAmount || {};
 
     if (type === 'subscription') {
-      for (const [frequency, amount] of Object.entries(prices)) {
+      for (const [frequency, unitAmount] of Object.entries(sold)) {
         const interval = INTERVAL_PER_CADENCE[frequency];
 
         if (!interval) {
@@ -130,17 +133,15 @@ function planFixtures(products, currency) {
           stripeProductId: product.stripe?.productId || null,
           interval: interval,
           frequency: frequency,
-          // Stripe counts in the currency's MINOR unit, and resolvePriceId
-          // compares `unit_amount` against exactly this arithmetic
-          unitAmount: Math.round(Number(amount) * 100),
-          currency: (currency || 'USD').toLowerCase(),
+          unitAmount: unitAmount,
+          currency: stripeCurrency,
         });
       }
 
       continue;
     }
 
-    if (!prices.once && prices.once !== 0) {
+    if (!sold.once && sold.once !== 0) {
       unsupported.push({ productId: product.id, reason: 'a one-time product with no `once` price' });
       continue;
     }
@@ -151,8 +152,8 @@ function planFixtures(products, currency) {
       stripeProductId: product.stripe?.productId || null,
       interval: null,
       frequency: 'once',
-      unitAmount: Math.round(Number(prices.once) * 100),
-      currency: (currency || 'USD').toLowerCase(),
+      unitAmount: sold.once,
+      currency: stripeCurrency,
     });
   }
 
@@ -173,7 +174,7 @@ function planFixtures(products, currency) {
  */
 function findSatisfyingPrice(fixture, prices) {
   return (prices || []).find((price) => {
-    if (price.unit_amount !== fixture.unitAmount) {
+    if (price.unit_amount !== fixture.unitAmount || price.currency !== fixture.currency) {
       return false;
     }
 

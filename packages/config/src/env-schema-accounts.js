@@ -28,7 +28,8 @@ const GITHUB_PERMISSIONS = [
 // A rule step's list is told by its phase, in the address it is read at and in the body it is written with
 const phase = (...names) => new RegExp(names.map((name) => `/phases/${name}/|"phase":"${name}"`).join('|'));
 
-// Edit everywhere, since it reads too: one token then serves every brand of a company
+// Edit everywhere, since it reads too: one token then serves every brand of a company.
+// `optional`: most brands work without it, so only the step that misses it says so
 const CLOUDFLARE_PERMISSIONS = [
   { name: 'Zone > Zone > Edit', for: 'find the brand\'s zone, or make it', on: /^\S+ \/zones(\/[^/\s?]+)?(\?\S*)?( |$)/ },
   { name: 'Zone > DNS > Edit', for: 'write the zone\'s DNS records', on: /^\S+ \S*\/dns_records/ },
@@ -42,6 +43,7 @@ const CLOUDFLARE_PERMISSIONS = [
   { name: 'Zone > Managed Headers > Edit', for: 'write the managed headers', on: /^\S+ \S*\/managed_headers/ },
   { name: 'Zone > Zone WAF > Edit', for: 'write the security rules', on: phase('http_request_firewall_custom') },
   { name: 'Zone > Workers Routes > Edit', for: 'write the worker routes', on: /^\S+ \S*\/workers\/routes/ },
+  { name: 'Zone > SSL and Certificates > Edit', for: 'see whether a certificate reaches the API of a brand on a subdomain', on: /^\S+ \S*(\/acm\/total_tls|\/ssl\/certificate_packs)/, optional: true },
   { name: 'Zone > Cache Purge > Purge', for: 'clear the cache after a deploy', on: /^\S+ \S*\/purge_cache/ },
   { name: 'Account > Workers Scripts > Edit', for: 'upload or remove a worker', on: /^\S+ \S*\/workers\/scripts/ },
   { name: 'Account > Account Settings > Edit', for: 'set up Web Analytics, or find the account', on: /^\S+ (\/accounts( |$|\?)|\S*\/rum\/)/ },
@@ -54,8 +56,8 @@ const META_PERMISSIONS = [
 
 const SENTRY_PERMISSIONS = [
   { name: 'org:read', for: 'find the organization, its teams and its projects', on: /^GET \/organizations\// },
-  { name: 'team:write', for: 'make the brand\'s team', on: /^POST \/organizations\/[^/\s]+\/teams\// },
-  { name: 'project:write', for: 'make a project', on: /^POST \/teams\/\S+\/projects\// },
+  { name: 'team:write', for: 'make or rename the brand\'s team', on: /^(POST \/organizations\/[^/\s]+\/teams|PUT \/teams)\// },
+  { name: 'project:write', for: 'make or rename a project', on: /^(POST \/teams\/\S+\/projects|PUT \/projects)\// },
   { name: 'project:read', for: 'read a project\'s address for reports', on: /^GET \/projects\/\S+\/keys\// },
 ];
 

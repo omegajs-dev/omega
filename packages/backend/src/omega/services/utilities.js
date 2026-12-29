@@ -287,7 +287,6 @@ class Utilities {
 
       // Set defaults
       options = options || {};
-      options.owner = options.owner || 'owner';
       options.log = typeof options.log === 'undefined' ? false : options.log;
 
       // Set resolve/schema options
@@ -327,8 +326,8 @@ class Utilities {
         self.omega.logger.debug(`Document: ${path}`, document);
       }
 
-      // Resolve owner UID
-      const ownerUID = _.get(document, options.owner);
+      // Resolve owner UID: a missing document is refused above, and has none
+      const ownerUID = document?.owner;
 
       // Get the owner user
       const user = await admin.firestore().doc(`users/${ownerUID}`)

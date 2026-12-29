@@ -11,8 +11,8 @@
 const chain = require('@omega.js/client/modules/dev-ports.js');
 const { siteRoute, websiteUrl } = require('@omega.js/client/modules/site-page.js');
 // The API address (api.<brand host>, or the functions address on a default
-// Pages host) and the functions region are @omega.js/config's, the one home.
-const { FUNCTIONS_REGION, apiAddress } = require('@omega.js/config/api-address');
+// Pages host) is @omega.js/config's, the one home.
+const { apiAddress } = require('@omega.js/config/api-address');
 
 // The step that writes the resolved dev map into this surface's artifact, named
 // in every missing-fact error below.
@@ -31,32 +31,6 @@ function localPort(context, name, options) {
 // The same read, REQUIRED, naming this surface's writer on a miss.
 function requiredPort(context, name, options) {
   return chain.requiredPort(bakedPorts(context), name, DEV_FACT_WRITER, options);
-}
-
-/**
- * The Cloud Functions base: the local emulator in development and testing, the
- * project's cloudfunctions.net host in production.
- * @param {object} context - the instance asking (its `config` and `getEnvironment()`).
- * @param {string} [environment] - an override of the running environment.
- * @param {object} [options] - `env`, the env object to read.
- * @returns {string} the functions base URL.
- */
-function getFunctionsUrl(context, environment, options) {
-  const running = environment || context.getEnvironment(options);
-  const projectId = context.config?.cloud?.config?.projectId;
-
-  if (!projectId) {
-    throw new Error('cloud.config.projectId not set in config/omega.json5');
-  }
-
-  // Local for development OR testing; production otherwise. The port rides the
-  // same chain getApiUrl() walks: the OMEGA_*_PORT env channel, then the
-  // baked map, then a loud miss.
-  if (running === 'development' || running === 'testing') {
-    return chain.localFunctionsUrl(bakedPorts(context), projectId, DEV_FACT_WRITER, options);
-  }
-
-  return `https://${FUNCTIONS_REGION}-${projectId}.cloudfunctions.net`;
 }
 
 /**
@@ -132,7 +106,6 @@ function websiteRoute(context, url) {
 module.exports = {
   localPort,
   requiredPort,
-  getFunctionsUrl,
   getApiUrl,
   getAuthEmulatorUrl,
   getWebsiteUrl,

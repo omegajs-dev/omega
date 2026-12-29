@@ -14,6 +14,7 @@ const { findBrandRoot, hasOmegaConfig, loadConfig, targetNameFromDir, writeConfi
 const { ensureStandaloneNodePins } = require('@omega.js/devkit/node-pins');
 const { assertScaffoldable } = require('@omega.js/devkit/scaffold-guard');
 const { nudgeBareRequires } = require('@omega.js/devkit/bare-requires');
+const { nudgeFunctionAddresses } = require('@omega.js/devkit/function-addresses');
 const { projectScripts } = require('@omega.js/devkit/verb-scripts');
 const { writeJson, formatJson } = require('@omega.js/devkit/write-json');
 const { listingId, deriveFirefoxId, listingConfigPath } = require('../../lib/listings.js');
@@ -173,6 +174,9 @@ async function ensureTarget(options) {
     door: (name) => `extension.require('${name}') after import extension from '@omega.js/extension'`,
     warn,
   });
+
+  // Name each call to a function's raw address, which goes around Cloudflare
+  nudgeFunctionAddresses({ root: projectDir, warn });
 
   for (const [label, files] of [['Created', result.written], ['Merged', result.merged], ['Synced', result.changed]]) {
     if (files.length > 0) log(`${label} ${files.join(', ')}`);

@@ -1,10 +1,40 @@
 /**
  * Test: POST /payments/dispute-alert
  * Tests the dispute alert endpoint validates requests and saves to Firestore
+ *
+ * The run's brand sells in dollars, so a case about another currency calls the real
+ * route on an instance of its own, over a Firestore of its own.
  */
 
+const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
+const handler = loadHandler(require.resolve('../../../dist/omega/routes/payments/dispute-alert/post.js'));
+const { callHandler } = require('../../lib/_route-harness.js');
+const { ownFirestore } = require('../../lib/_own-firestore.js');
+const { ownOmega } = require('../../lib/_own-omega.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
+
+/**
+ * Send an alert to a brand that sells in euros
+ * @param {object} sent - What the alert says beside its id, its card and its date
+ * @returns {Promise<{ unitAmount: number, currency: string }>} The sum the saved alert holds
+ */
+async function alertAtEuroBrand(sent) {
+  const own = await ownFirestore();
+  const id = '_test-dispute-euro-brand';
+  const { code, body } = await callHandler({
+    omega: ownOmega({ admin: own.admin, config: { payment: { currency: 'EUR', products: [] } } }),
+    handler,
+    functionName: 'payments-dispute-alert',
+    req: { query: { key: process.env.OMEGA_WEBHOOK_KEY }, body: { id, card: '4242', transactionDate: '2026-03-07', ...sent } },
+  });
+
+  assert.strictEqual(code, 200, `${JSON.stringify(sent)} should be accepted: ${JSON.stringify(body)}`);
+  const { unitAmount, currency } = (await own.read(`payments-disputes/${id}`)).alert;
+
+  return { unitAmount, currency };
+}
+
 describe('Dispute alert endpoint', () => {
   test('rejects-missing-key', async () => {
     const { http } = await emulator();
@@ -76,6 +106,66 @@ describe('Dispute alert endpoint', () => {
     assertError(response, 400, 'Should reject missing transactionDate');
   });
 
+  test('saves-the-currency-an-alert-names', async () => {
+    const { http, firestore } = await emulator();
+    const alertId = '_test-dispute-euros';
+
+    const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
+      id: alertId,
+      card: '4242',
+      amount: '500.00',
+      currency: 'eur',
+      transactionDate: '2026-03-07',
+    });
+
+    assertSuccess(response, 'Should accept an alert in euros');
+
+    const doc = await firestore.get(`payments-disputes/${alertId}`);
+    assert.strictEqual(doc.alert.unitAmount, 50000, 'The amount in the smallest unit');
+    assert.strictEqual(doc.alert.currency, 'EUR', 'In the alert\'s own currency, in capital letters');
+  });
+
+  test('an-alert-with-no-currency-takes-the-brands', async () => {
+    assert.deepStrictEqual(await alertAtEuroBrand({ amount: 29.99 }), { unitAmount: 2999, currency: 'EUR' });
+  });
+
+  test('an-alert-whose-currency-is-no-code-counts-as-one-with-none', async () => {
+    // An alert refused for how it writes its currency is a dispute the brand never hears of
+    for (const [written, currency] of [['$', 'EUR'], ['US Dollar', 'EUR'], ['usd ', 'USD']]) {
+      assert.deepStrictEqual(await alertAtEuroBrand({ amount: 29.99, currency: written }), { unitAmount: 2999, currency }, `"${written}"`);
+    }
+  });
+
+  test('takes-an-amount-with-more-digits-than-its-currency-has', async () => {
+    const { http, firestore } = await emulator();
+    // Chargeblast sends a floating number, and an alert refused for its last
+    // digits is a dispute the brand never hears of
+    const alerts = [
+      { name: 'usd', amount: 128.44000001, currency: 'usd', unitAmount: 12844 },
+      { name: 'jpy', amount: 1000.4, currency: 'jpy', unitAmount: 1000 },
+    ];
+
+    for (const { name, amount, currency, unitAmount } of alerts) {
+      const id = `_test-dispute-digits-${name}`;
+      const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, { id, card: '4242', amount, currency, transactionDate: '2026-03-07' });
+
+      assertSuccess(response, `Should accept ${amount} ${currency}`);
+      assert.strictEqual((await firestore.get(`payments-disputes/${id}`)).alert.unitAmount, unitAmount, `${amount} ${currency} in the smallest unit`);
+    }
+  });
+
+  test('rejects-an-amount-that-is-no-number', async () => {
+    const { http } = await emulator();
+    const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
+      id: '_test-dispute-no-number',
+      card: '4242',
+      amount: 'a lot',
+      transactionDate: '2026-03-07',
+    });
+
+    assertError(response, 400, 'Should reject an amount that is no number');
+  });
+
   test('accepts-valid-chargeblast-alert', async (t) => {
     const { http, firestore } = await emulator();
     const alertId = '_test-dispute-valid';
@@ -116,7 +206,7 @@ describe('Dispute alert endpoint', () => {
     // Verify core normalized alert data
     assert.strictEqual(doc.alert.card.last4, '4242', 'Should extract last4 from full card number');
     assert.strictEqual(doc.alert.card.brand, 'visa', 'Should lowercase card brand');
-    assert.strictEqual(doc.alert.amount, 29.99, 'Amount should be preserved');
+    assert.strictEqual(doc.alert.unitAmount, 2999, 'The decimal of the alert should be saved as a whole number');
     assert.strictEqual(doc.alert.transactionDate, '2026-03-07', 'Should extract date without time');
     assert.strictEqual(doc.alert.provider, 'stripe', 'Provider should be stripe');
 
@@ -212,6 +302,7 @@ describe('Dispute alert endpoint', () => {
     // deterministic way onto the dedup path.
     await firestore.set(`payments-disputes/${alertId}`, {
       id: alertId,
+      owner: null,
       status: 'processing',
     });
 
@@ -234,6 +325,7 @@ describe('Dispute alert endpoint', () => {
     // Pre-seed a failed dispute
     await firestore.set(`payments-disputes/${alertId}`, {
       id: alertId,
+      owner: null,
       status: 'failed',
       error: 'Previous error',
     });
@@ -252,7 +344,7 @@ describe('Dispute alert endpoint', () => {
     // The on-write trigger may already have moved `status` on, so only the retry's rewrite is asserted
     const doc = await firestore.get(`payments-disputes/${alertId}`);
     assert.strictEqual(doc.alert.card.last4, '4242', 'The retry should save the posted card');
-    assert.strictEqual(doc.alert.amount, 29.99, 'The retry should save the posted amount');
+    assert.strictEqual(doc.alert.unitAmount, 2999, 'The retry should save the posted amount');
     assert.notStrictEqual(doc.error, 'Previous error', 'The retry should replace the seeded error');
   });
 
@@ -261,7 +353,7 @@ describe('Dispute alert endpoint', () => {
   const isDuplicate = async ({ name, status = 'no-match', saved, actions = {}, sent }) => {
     const { http, firestore } = await emulator();
     const alertId = `_test-dispute-again-${name}`;
-    await firestore.set(`payments-disputes/${alertId}`, { id: alertId, status, actions, alert: { id: alertId, chargeId: null, paymentIntentId: null, ...saved } });
+    await firestore.set(`payments-disputes/${alertId}`, { id: alertId, owner: null, status, actions, alert: { id: alertId, chargeId: null, paymentIntentId: null, ...saved } });
 
     const response = await http.as('none').post(`omega/payments/dispute-alert?key=${process.env.OMEGA_WEBHOOK_KEY}`, {
       id: alertId,

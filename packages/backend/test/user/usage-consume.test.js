@@ -304,12 +304,23 @@ describe('Usage.consume() — the counted-feature gate', () => {
   });
 
   test('mirrors come from the CATALOG and the account owns the documents', async () => {
-    const { usage, writes, read } = await attach(account({ owns: { teams: ['team-a', 'team-b'] } }));
+    const { usage, writes, read } = await attach(account({ owns: { teams: ['team-a', 'team-b'] } }), {
+      docs: { 'teams/team-a': { name: 'Team A' }, 'teams/team-b': { name: 'Team B' } },
+    });
 
     await usage.consume('saves');
 
     assert.deepStrictEqual(writes[0].paths, ['teams/team-a', 'teams/team-b'], JSON.stringify(writes[0].paths));
     assert.strictEqual((await read('teams/team-b')).usage.saves.monthly, 1, 'the mirror document holds the count');
+  });
+
+  test('a team with no record gets none by a use, and the account and its other team count it all the same', async () => {
+    const { usage, read } = await attach(account({ owns: { teams: ['team-a', 'team-gone'] } }), { docs: { 'teams/team-a': { name: 'Team A' } } });
+
+    await usage.consume('saves');
+
+    assert.strictEqual(await read('teams/team-gone'), undefined);
+    assert.deepStrictEqual([(await read(PERSON)).usage.saves, (await read('teams/team-a')).usage.saves].map(numbersOf), [[1, 1, 1], [1, 1, 1]]);
   });
 
   test('a feature the catalog does not mirror writes nowhere else', async () => {
@@ -543,7 +554,7 @@ describe('requests at once: every use is counted', () => {
 
   test('each team the account owns counts the ten beside the uses it had', async () => {
     const { another, read } = await attach(account({ owns: { teams: ['team-a', 'team-b'] }, usage: { saves: { monthly: 30, daily: 1, total: 500 } } }), {
-      docs: { 'teams/team-a': { name: 'Team A', usage: { saves: { monthly: 5, daily: 2, total: 8 } } } },
+      docs: { 'teams/team-a': { name: 'Team A', usage: { saves: { monthly: 5, daily: 2, total: 8 } } }, 'teams/team-b': { name: 'Team B' } },
     });
 
     await tenAtOnce(another, 'saves');
@@ -593,7 +604,7 @@ describe('requests at once: every use is counted', () => {
   });
 
   test('a team the account names twice counts a use once', async () => {
-    const { usage, read } = await attach(account({ owns: { teams: ['team-a', 'team-a'] } }));
+    const { usage, read } = await attach(account({ owns: { teams: ['team-a', 'team-a'] } }), { docs: { 'teams/team-a': { name: 'Team A' } } });
 
     await usage.consume('saves');
 

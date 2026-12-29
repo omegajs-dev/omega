@@ -19,7 +19,7 @@ const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js
 const {
   DOMAIN, ZONE, brandConfig, fakeApi, dnsZone, cloudflareFetch, handlerContext, runService, runOnly, convergedResponses, rumResponses,
   apiError, forbidden, serverError, missingRuleset,
-} =require('../../lib/edge-fixture.js');
+} = require('../../lib/edge-fixture.js');
 const { reversedKeys } = require('../../lib/reversed-keys.js');
 
 // Tests must never see a real token from the shell environment

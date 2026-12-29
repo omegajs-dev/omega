@@ -12,6 +12,8 @@
  */
 const { buildUser, recordingResponse } = require('../../../lib/_route-harness.js');
 const { stamp } = require('../../../lib/_webhook-harness.js');
+const { ownFirestore } = require('../../../lib/_own-firestore.js');
+const { ownOmega } = require('../../../lib/_own-omega.js');
 const winback = require('../../../../dist/omega/libraries/payment/winback.js');
 
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
@@ -33,7 +35,7 @@ const YEAR = 365 * 24 * 60 * 60;
  * @param {object} omega - The Omega instance
  * @param {object} options - uid, product, provider, resourceId, and the state overrides
  */
-function subscriber(omega, { uid, product, provider, resourceId, orderId, pending, trial, status }) {
+function subscriber(omega, { uid, product, provider, resourceId, orderId, pending, trial, status, unitAmount, currency }) {
   const lastYearUNIX = Math.floor(Date.now() / 1000) - YEAR;
   const nextMonthUNIX = Math.floor(Date.now() / 1000) + (30 * 24 * 60 * 60);
 
@@ -53,6 +55,7 @@ function subscriber(omega, { uid, product, provider, resourceId, orderId, pendin
         resourceId: resourceId === undefined ? 'sub_test_winback_guard' : resourceId,
         orderId: orderId === undefined ? null : orderId,
         frequency: 'monthly',
+        ...(currency ? { unitAmount, currency } : {}),
         startDate: stamp(lastYearUNIX),
       },
     },
@@ -105,7 +108,7 @@ async function withOffer(omega, winbackConfig, fn) {
 
 // The paid subscription product the offer is made against.
 function paidProduct(t, config) {
-  const paid = (config.payment?.products || []).find((p) => p.id !== 'basic' && p.type === 'subscription' && p.prices?.monthly);
+  const paid = (config.payment?.products || []).find((p) => p.id !== 'basic' && p.type === 'subscription' && p.unitAmount?.monthly);
 
   if (!paid) {
     t.skip('No paid subscription product with a monthly price configured in this brand');
@@ -158,7 +161,7 @@ describe('Payment winback endpoint: the save offer apply path', () => {
 
       assert.strictEqual(discount.valid, true, 'it hands downstream a validate()-shaped discount');
       assert.strictEqual(discount.code, 'WINBACK50', 'named for what it is');
-      assert.strictEqual(discount.amount, undefined, 'a percent offer declares no amount at all');
+      assert.strictEqual(discount.unitAmount, undefined, 'a percent offer declares no amount at all');
     });
   });
 
@@ -341,6 +344,7 @@ describe('Payment winback endpoint: the save offer apply path', () => {
     const realApplyOffer = provider.applyOffer;
     const applied = [];
 
+    await firestore.set(`users/${uid}`, { owner: uid });
     provider.applyOffer = async (options) => applied.push(options);
 
     try {
@@ -355,7 +359,7 @@ describe('Payment winback endpoint: the save offer apply path', () => {
       assert.strictEqual(discount?.valid, true, 'The account carries the discount that was applied');
       assert.strictEqual(discount.code, sent.body.discount.code, 'the same one the route answered with');
       assert.strictEqual(discount.duration, sent.body.discount.duration, 'for the same duration');
-      assert.strictEqual(discount.percent > 0 || discount.amount > 0, true, 'and it is worth something: both shapes are written, so a merge can never leave half of an older discount behind');
+      assert.strictEqual(discount.percent > 0 || discount.unitAmount > 0, true, 'and it is worth something: both shapes are written, so a merge can never leave half of an older discount behind');
 
       // The source is the whole reason this is safe to read as a CLAIM: a
       // checkout code sets the same node, and a winback pitch suppressed by
@@ -393,6 +397,51 @@ describe('Payment winback endpoint: the save offer apply path', () => {
       provider.applyOffer = realApplyOffer;
       await firestore.delete(`payments-orders/${orderId}`);
       await firestore.delete(`users/${uid}`);
+    }
+  });
+
+  // ─── a plan in another currency than the brand's ───
+  test('a-flat-offer-reaches-only-a-plan-in-the-brands-currency-and-one-in-per-cent-every-plan', async () => {
+    // A flat amount is a number of the brand's currency, which is worth something
+    // else on a plan that is billed in another one; a share of it is not
+    const product = { id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { monthly: 1999 } };
+    const flat = { enabled: true, unitAmount: 1000, duration: 'once' };
+    const provider = providerModule('test');
+    const realApplyOffer = provider.applyOffer;
+    const applied = [];
+
+    provider.applyOffer = async ({ discount }) => applied.push(discount.code);
+
+    // One subscriber's answer to the brand's offer, and the discount their account then holds
+    const take = async (offer, currency) => {
+      const uid = '_test-winback-currency';
+      const own = await ownFirestore({ docs: { [`users/${uid}`]: { owner: uid } } });
+      const omega = ownOmega({ admin: own.admin, config: { payment: { currency: 'EUR', products: [product], winback: offer } } });
+      const user = subscriber(omega, { uid, product, orderId: '_test-winback-currency-order', unitAmount: 1599, currency });
+
+      return { ...(await acceptOfferReadingProperties(omega, user)), held: (await own.read(`users/${uid}`)).subscription?.discount };
+    };
+
+    try {
+      const refused = await take(flat, 'USD');
+
+      assert.strictEqual(refused.sent.code, 400, `Should refuse a flat offer on a dollar plan, got ${refused.sent.code}`);
+      assert.strictEqual(refused.properties?.additional?.code, 'currency-changed', 'with a code the billing card can branch on');
+      assert.match(`${refused.sent.body}`, /This offer is not available for a plan billed in USD/);
+      assert.deepStrictEqual(applied, [], 'and nothing reached the provider');
+
+      const given = await take(flat, 'EUR');
+
+      assert.strictEqual(given.sent.code, 200, `Should give it on a euro plan, got ${given.sent.code}: ${given.sent.body}`);
+      assert.strictEqual(given.sent.body.discount.unitAmount, 1000, 'the page is told what comes off');
+      assert.strictEqual(given.held.unitAmount, 1000, 'and the account holds it');
+
+      const inPerCent = await take({ enabled: true, percent: 50, duration: 'once' }, 'USD');
+
+      assert.strictEqual(inPerCent.sent.code, 200, `Should give a share off on any plan, got ${inPerCent.sent.code}: ${inPerCent.sent.body}`);
+      assert.deepStrictEqual(applied, ['WINBACK10OFF', 'WINBACK50']);
+    } finally {
+      provider.applyOffer = realApplyOffer;
     }
   });
 

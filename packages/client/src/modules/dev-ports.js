@@ -11,7 +11,6 @@
  */
 import { devFactMissing, envName, parsePort } from '@omega.js/config/dev-facts';
 import { processEnv } from '@omega.js/config/environment';
-import { FUNCTIONS_REGION } from './api-address.js';
 
 /**
  * One local port, from whichever channel this context has. A browser context
@@ -61,18 +60,6 @@ export function localApiUrl(ports, writer, options) {
   return httpsPort
     ? `https://localhost:${httpsPort}`
     : `http://127.0.0.1:${requiredPort(ports, 'hosting', writer, options)}`;
-}
-
-/**
- * The local Cloud Functions base, on the functions emulator (plain http, 127.0.0.1).
- * @param {object} [ports] - the resolved `dev.ports` map this context was given.
- * @param {string} projectId - the Firebase project the emulator serves.
- * @param {string} writer - the build step that writes the map on the caller's surface.
- * @param {object} [options] - See localPort.
- * @returns {string} the local functions base URL.
- */
-export function localFunctionsUrl(ports, projectId, writer, options) {
-  return `http://127.0.0.1:${requiredPort(ports, 'functions', writer, options)}/${projectId}/${FUNCTIONS_REGION}`;
 }
 
 /**

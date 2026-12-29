@@ -14,6 +14,7 @@ const {
   daysInMonth,
   resolveFeature,
   resolveFeatures,
+  resolveProduct,
   nextReset,
 } = require('../../src/index.js');
 const { stamp } = require('../../src/stamp.js');
@@ -145,6 +146,16 @@ describe('features', () => {
     const rows = resolveFeatures({ catalog: CATALOG, product: PRODUCT, account: {}, now: IN_MARCH });
 
     assert.deepStrictEqual(rows.map((row) => row.id), ['saves', 'exports', 'support']);
+  });
+
+  test('the product of a plan is the one the config sells by that id, else the free one', () => {
+    const free = { id: 'basic', features: { saves: 5 } };
+    const products = [PRODUCT, free];
+
+    assert.strictEqual(resolveProduct('premium', { products }), PRODUCT);
+    assert.strictEqual(resolveProduct('old-gold', { products }), free);
+    assert.strictEqual(resolveProduct(undefined, { products }), free);
+    assert.deepStrictEqual(resolveProduct('premium', { products: undefined }), {});
   });
 
   test('nextReset names the UTC boundary each counter resets at', () => {

@@ -1,16 +1,18 @@
 /**
  * The `users/{uid}` base record: `ensureUserDoc` is its one writer, whoever made the
  * account. The created event calls it, and so does the first request of a person who has
- * no record, so no single missed call leaves an account without one. `removeUserDoc` is
- * the other end (docs/backend/common-operations.md).
+ * no record, so no single missed call leaves an account without one. The other end is the
+ * deletion of all that a gone account left (docs/backend/personal-data.md).
  *
  * The opposite direction (a doc with no auth user) is never healed: the payment
  * guards refuse it and the users migration cleans it up.
  */
 
+const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const { mergeValue } = require('@omega.js/config/merge');
 const { getAuthUser } = require('./auth-user.js');
-const { User, newAccount } = require('../helpers/account.js');
+const { holdDeletion, startDeletion } = require('./person/deletion-job.js');
+const { ACCOUNT_DISABLED, User, newAccount } = require('../helpers/account.js');
 
 // The slow work of a finished sign-up, one job per account, its id the uid
 const SIGNUP_JOBS = 'users-signups';
@@ -32,6 +34,20 @@ const LOST_AFTER_MS = 24 * 60 * 60 * 1000;
  */
 function isUserDoc(data) {
   return !!data?.auth?.uid;
+}
+
+/**
+ * Why an account that is turned off is let in nowhere: whoever lets somebody in by a key, a
+ * token or a record asks this of the record in hand. The words are the sign-in page's.
+ *
+ * @param {object|null} data - The doc data, or null when there is none
+ * @returns {Error|null} The `code: 401` refusal, its `uid` the account's for the log line of
+ *   whoever answers it, or null for an account that is on
+ */
+function disabledAccountError(data) {
+  return data?.auth?.disabled === true
+    ? Object.assign(errorWithCode(ACCOUNT_DISABLED, 401), { uid: data.auth.uid })
+    : null;
 }
 
 /**
@@ -63,6 +79,7 @@ function buildUserDoc({ ctx, user, kind = 'person', tag }) {
     name: extractProviderName(user),
     kind,
     created: user.metadata?.creationTime,
+    disabled: user.disabled,
   }, { generators: User.generators });
 
   record.metadata = { ...record.metadata, ...ctx.metadata({ tag }) };
@@ -107,10 +124,19 @@ async function ensureUserDoc({ ctx, admin, uid, user, kind, tag }) {
     return result;
   }
 
-  if (!await stillExists({ ctx, admin, uid })) {
-    ctx.warn(`users/${uid} removed again: the account was deleted while its record was written`);
-    await removeUserDoc({ ctx, admin, uid });
+  const now = await accountNow({ ctx, admin, uid, authUser });
+
+  if (!now) {
+    ctx.warn(`users/${uid} goes again: the account was deleted while its record was written`);
+    await holdDeletion({ ctx, admin, uid });
+    await startDeletion({ admin, uid });
     return { doc: null, wrote: false };
+  }
+
+  // Turned off or on since `authUser` was read: an event that comes late brings an old copy
+  if (now.disabled !== authUser.disabled) {
+    await retried(ctx, `Marking users/${uid}`, () => admin.firestore().doc(`users/${uid}`).update({ 'auth.disabled': now.disabled }));
+    result.doc.auth.disabled = now.disabled;
   }
 
   ctx.log(`Made users/${uid} (tag=${tag}, kind=${kind || 'person'})`);
@@ -148,37 +174,16 @@ function writeUserDoc({ admin, uid, record, kind }) {
 }
 
 /**
- * Whether the account is still in Auth. A question nobody answered is no proof that it is
- * gone, so the record then stays.
+ * The account as Auth holds it now, null when it is gone. A question nobody answered is no
+ * proof of that, so the copy in hand then counts, and the record stays.
  */
-async function stillExists({ ctx, admin, uid }) {
+async function accountNow({ ctx, admin, uid, authUser }) {
   try {
-    return !!await retried(ctx, `Reading the account ${uid}`, () => getAuthUser(admin, uid));
+    return await retried(ctx, `Reading the account ${uid}`, () => getAuthUser(admin, uid));
   } catch (e) {
     ctx.error(`users/${uid} kept: Auth did not say whether the account still exists:`, e);
-    return true;
+    return authUser;
   }
-}
-
-/**
- * Remove an account's record and its sign-up job together, so a request that lands
- * between the two finds no record and writes neither.
- *
- * @param {object} options
- * @param {object} options.ctx - The Context to log through
- * @param {object} options.admin - The firebase-admin app
- * @param {string} options.uid - The account
- * @returns {Promise<void>}
- */
-async function removeUserDoc({ ctx, admin, uid }) {
-  await retried(ctx, `Removing users/${uid}`, () => {
-    const batch = admin.firestore().batch();
-
-    batch.delete(admin.firestore().doc(`users/${uid}`));
-    batch.delete(admin.firestore().doc(`${SIGNUP_JOBS}/${uid}`));
-
-    return batch.commit();
-  });
 }
 
 /**
@@ -230,4 +235,4 @@ function extractProviderName(user) {
   };
 }
 
-module.exports = { ensureUserDoc, removeUserDoc, buildUserDoc, isUserDoc, SIGNUP_JOBS };
+module.exports = { ensureUserDoc, buildUserDoc, isUserDoc, disabledAccountError, SIGNUP_JOBS };

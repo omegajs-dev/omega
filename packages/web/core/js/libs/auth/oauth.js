@@ -4,10 +4,11 @@
 // (Google auto-creates accounts during signin attempts).
 
 // Libraries
+import { ACCOUNT_DISABLED } from '@omega.js/client/modules/disabled-account.js';
 import omega from '@omega.js/web/runtime';
 import { signInWithEmail } from '__main_assets__/js/libs/auth/email.js';
 import { extractBlockingFunctionMessage, isUserError } from '__main_assets__/js/libs/auth/errors.js';
-import { markOrphanedAccount } from '__main_assets__/js/libs/auth/orphan.js';
+import { deleteOnly, markOrphanedAccount } from '__main_assets__/js/libs/auth/orphan.js';
 import { providerName } from '__main_assets__/js/libs/auth/provider-name.js';
 import { followReturnUrl } from '__main_assets__/js/libs/auth/return-url.js';
 import { pageOf } from '__main_assets__/js/libs/auth/routes.js';
@@ -78,7 +79,7 @@ function takePendingRedirect() {
  * Google's signInWithPopup/Redirect auto-creates accounts. If a user lands on
  * /signin with a Google account that doesn't exist yet, Firebase creates one
  * before we can stop it. This reverses that: delete the auth user, sign out,
- * surface an inline error.
+ * surface an inline error. Somebody another tab signs in meanwhile stays.
  */
 export async function reverseAccidentalSignup(ctx, newUser) {
   logger.warn('Reversing accidental signup from /signin (new Google account created with no consent on record)');
@@ -90,7 +91,7 @@ export async function reverseAccidentalSignup(ctx, newUser) {
   window.__OMEGA_REVERSING_SIGNUP = true;
 
   try {
-    await newUser.delete();
+    await deleteOnly(newUser);
   } catch (e) {
     // A failed delete leaves a live account with no consent on record, and nothing
     // about the account says so later, so the uid is marked HERE, in the only place
@@ -103,7 +104,12 @@ export async function reverseAccidentalSignup(ctx, newUser) {
 
   try {
     const { getAuth, signOut } = await import('@firebase/auth');
-    await signOut(getAuth());
+    const auth = getAuth();
+
+    // A clean delete has ended its session already
+    if (auth.currentUser?.uid === newUser.uid) {
+      await signOut(auth);
+    }
   } catch (e) {
     logger.error('Failed to sign out after accidental signup:', e);
   }
@@ -113,8 +119,8 @@ export async function reverseAccidentalSignup(ctx, newUser) {
     ctx.formManager.ready();
   }
 
-  // Clear the flag now that signOut() has fired its auth-state-change
-  // with user=null. Future state changes (e.g. user re-clicks Continue
+  // Clear the flag now that the delete, or signOut() after a failed one, has
+  // fired its auth-state-change with user=null. Future state changes (e.g. user re-clicks Continue
   // with Google after seeing the error) get normal listener processing.
   window.__OMEGA_REVERSING_SIGNUP = false;
 }
@@ -337,6 +343,8 @@ export async function handleRedirectResult(ctx) {
       ctx.formManager.showError('Popup was blocked. Please allow popups for this site and try again.');
     } else if (error.code === 'auth/operation-not-allowed') {
       ctx.formManager.showError('This sign-in method is not enabled.');
+    } else if (error.code === 'auth/user-disabled') {
+      ctx.formManager.showError(ACCOUNT_DISABLED);
     } else if (error.code && error.code !== 'auth/cancelled-popup-request') {
       ctx.formManager.showError(`Authentication error: ${error.message}`);
     }
@@ -448,7 +456,7 @@ export async function signInWithProvider(ctx, providerId, action = 'signin') {
     } else if (error.code === 'auth/operation-not-allowed') {
       throw new Error('This sign-in method is not enabled. Please contact support.');
     } else if (error.code === 'auth/user-disabled') {
-      throw new Error('This account has been disabled. Please contact support.');
+      throw new Error(ACCOUNT_DISABLED);
     }
 
     throw error;

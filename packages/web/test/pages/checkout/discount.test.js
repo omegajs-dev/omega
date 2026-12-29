@@ -9,10 +9,11 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
+const { clientConfig } = require('../../../dist/vendor/config/index.js');
 const { checkoutModules, DISCOUNT } = require('../../lib/checkout-boot.js');
 
 // The plan the summary prices against: $100 a year, the state's default cycle.
-const PRODUCT = { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10, annually: 100 } };
+const PRODUCT = { id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { monthly: 1000, annually: 10000 } };
 
 // The same plan sold with a free trial, for the cases where the trial is what
 // changes the sentence the receipt writes.
@@ -60,30 +61,49 @@ describe('checkout-discount', () => {
 
     assert.strictEqual(bindings.checkout.discount.hasDiscount, true, 'the receipt shows a discount row');
     assert.strictEqual(bindings.checkout.discount.label, '20%', 'labelled by the percent it takes off');
-    assert.strictEqual(bindings.checkout.discount.amount, '20.00', '20% of $100');
+    assert.strictEqual(bindings.checkout.discount.amount, '$20.00', '20% of $100, the whole price with its sign');
     assert.strictEqual(bindings.order.total, '$80.00', 'and the total is what the card will be charged');
   });
 
+  test('discount: half a cent goes up, as the backend charges it, and the lines still add up', async () => {
+    // Half of 1999 is 999.5: the backend charges 1000, so 999 came off
+    const { applyCode } = await checkoutFor({ id: 'kit', name: 'Kit', type: 'one-time', unitAmount: { once: 1999 } });
+    const { bindings } = await applyCode('half', { valid: true, code: 'HALF', percent: 50, duration: 'once' });
+
+    assert.deepStrictEqual([bindings.checkout.pricing.subtotal, bindings.checkout.discount.amount, bindings.order.total], ['$19.99', '$9.99', '$10.00']);
+  });
+
   test('discount: an amount code is money off, not an undefined percent', async () => {
-    // The backend also issues FLAT codes, `{ amount: 10, duration: 'once' }` with
-    // no `percent` key at all (the seeded WELCOME10OFF): reading only
+    // The backend also issues FLAT codes, `{ unitAmount: 1000, duration: 'once' }`
+    // with no `percent` key at all (the seeded WELCOME10OFF): reading only
     // `result.percent` says "undefined% off" and reports no discount, while the
     // backend charges one.
     const { applyCode } = await checkoutFor();
-    const { ui, state, bindings } = await applyCode('welcome10off', { valid: true, code: 'WELCOME10OFF', amount: 10, duration: 'once' });
+    const { ui, state, bindings } = await applyCode('welcome10off', { valid: true, code: 'WELCOME10OFF', unitAmount: 1000, duration: 'once' });
 
     assert.strictEqual(ui.success, true, 'a valid flat code is applied');
     assert.strictEqual(ui.message, 'Discount applied: $10.00 off', 'and says what it takes off, in the page\'s money format');
-    assert.strictEqual(state.discountAmount, 10, 'the amount is what the receipt prices against');
     assert.strictEqual(state.discountPercent, 0, 'there is no percent in this shape');
 
     assert.strictEqual(bindings.checkout.discount.hasDiscount, true, 'the receipt shows the discount the backend WILL charge');
-    assert.strictEqual(bindings.checkout.discount.amount, '10.00', '$10 off the first charge');
+    assert.strictEqual(bindings.checkout.discount.amount, '$10.00', '$10 off the first charge');
     assert.strictEqual(bindings.checkout.discount.label, 'WELCOME10OFF', 'labelled by the code: "$10.00" beside "-$10.00" says it twice');
     assert.strictEqual(bindings.order.total, '$90.00', '$100 less $10 due today');
     assert.match(bindings.order.termsText, /first payment only/, 'and the first-payment-only note still rides along');
 
     assert.ok(!JSON.stringify(bindings).includes('undefined'), 'no binding renders the word undefined');
+  });
+
+  test('discount: a brand in euros refuses a charge of nothing in euros too', async () => {
+    // PayPal alone, so a code that covers the whole price leaves no way to pay
+    const { payment } = clientConfig({ payment: { currency: 'EUR', providers: { paypal: { clientId: 'paypal-client-id' } } } });
+    const { applyCode, bindings: open } = await checkoutModules({ config: { payment } });
+    await open({ product: PRODUCT, providers: payment.providers, capabilities: payment.capabilities });
+
+    const { bindings } = await applyCode('hundredoff', { valid: true, code: 'HUNDREDOFF', unitAmount: 10000, duration: 'once' });
+
+    assert.strictEqual(bindings.checkout.discount.error, true, 'the premise: the code is refused');
+    assert.ok(bindings.checkout.discount.errorMessage.includes('can take a €0.00 charge'), bindings.checkout.discount.errorMessage);
   });
 
   test('discount: a once code discounts today and leaves the renewal at list price', async () => {
@@ -97,7 +117,7 @@ describe('checkout-discount', () => {
     assert.strictEqual(percent.bindings.order.total, '$85.00', 'the discount comes off today');
     assert.match(percent.bindings.order.termsText, /renew on .* for \$100\.00/, 'the terms line quotes the list-price renewal we will actually charge');
 
-    const amount = await applyCode('welcome10off', { valid: true, code: 'WELCOME10OFF', amount: 10, duration: 'once' });
+    const amount = await applyCode('welcome10off', { valid: true, code: 'WELCOME10OFF', unitAmount: 1000, duration: 'once' });
 
     assert.strictEqual(amount.bindings.order.total, '$90.00', 'the flat shape comes off today the same way');
     assert.match(amount.bindings.order.termsText, /renew on .* for \$100\.00/, 'and its terms line leaves the renewal at list price too');
@@ -150,7 +170,6 @@ describe('checkout-discount', () => {
     assert.strictEqual(ui.message, 'Invalid discount code', 'with the message the bindings show');
     assert.strictEqual(state.discountCode, null, 'nothing is carried into the intent call');
     assert.strictEqual(state.discountPercent, 0, 'and the receipt keeps full price');
-    assert.strictEqual(state.discountAmount, 0, 'in either shape');
     assert.strictEqual(bindings.checkout.discount.hasDiscount, false, 'so the receipt shows no discount row');
     assert.strictEqual(bindings.order.total, '$100.00', 'and charges full price');
   });

@@ -87,7 +87,7 @@ describe('A Stripe webhook run reads each Stripe record once', () => {
       return Stripe.getRefundDetails(subscription, { raw: envelope, refundId: placed.refundId || null, eventType: 'charge.refunded', resourceType: placed.resourceType, records: placed.records, ctx });
     });
 
-    assert.deepStrictEqual(details, { amount: '4.99', currency: 'USD', reason: 'requested_by_customer' }, 'the amount, currency and reason Stripe holds for the charge');
+    assert.deepStrictEqual(details, { unitAmount: 499, currency: 'USD', reason: 'requested_by_customer' }, 'the amount, currency and reason Stripe holds for the charge');
     assert.strictEqual(readsOf(stripe, 'charges.retrieve', CHARGE_ID), 1, 'read once, by placement');
   });
 
@@ -140,7 +140,7 @@ describe('A Stripe webhook run reads each Stripe record once', () => {
       return Stripe.getRefundDetails(subscription, { raw: envelope, refundId: placed.refundId, eventType: placed.type, resourceType: placed.resourceType, records: placed.records, ctx });
     });
 
-    assert.deepStrictEqual(details, { amount: '4.99', currency: 'USD', reason: 'requested_by_customer' }, 'the amount, currency and reason Stripe holds for the charge');
+    assert.deepStrictEqual(details, { unitAmount: 499, currency: 'USD', reason: 'requested_by_customer' }, 'the amount, currency and reason Stripe holds for the charge');
   });
 
   test('a one-time refund reads its charge once and still merges onto its purchase', async () => {
@@ -152,7 +152,7 @@ describe('A Stripe webhook run reads each Stripe record once', () => {
     assert.strictEqual(store.get(`payments-webhooks/${EVENT_ID}`).transition, 'purchase-refunded', 'the purchase\'s refund is detected');
     assert.strictEqual(readsOf(stripe, 'charges.retrieve', CHARGE_ID), 1, 'the charge placement read is the event\'s resource');
     assert.strictEqual(order.unified.status, 'refunded', 'the purchase reads as refunded');
-    assert.strictEqual(order.unified.payment.refund.amount, '4.99', 'with the amount Stripe holds');
+    assert.strictEqual(order.unified.payment.refund.unitAmount, 499, 'with the amount Stripe holds');
   });
 
   test('a one-time refund writes no placement and logs none', async () => {

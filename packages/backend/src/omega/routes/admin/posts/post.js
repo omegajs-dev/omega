@@ -3,29 +3,20 @@
  * Admin/blogger endpoint to write a post and its images into the website's files, together
  */
 import moment from 'moment';
-import jetpack from 'fs-jetpack';
 import powertools from 'node-powertools';
-import { v4 as uuidv4 } from 'uuid';
 import path from 'path';
 import lodash from 'lodash';
-import fetch from 'wonderful-fetch';
+import { errorWithCode } from '@omega.js/client/modules/error-with-code.js';
 
 import { cleanBody } from './clean-body.js';
-import deduplicateImageAlts from './deduplicate-image-alts.js';
-import { applyImageCDNParams, formatImageDownloadError, convertToJpeg, resizeImage } from './images.js';
 import { renderPost } from './render-post.js';
+import { storePictures } from './store-pictures.js';
 import { cmsWriteContext, sitePath } from '../../../helpers/web-target.js';
-import { failureCode } from '../../../helpers/site-files/index.js';
-import { POSTS_DIR, picturesFolder } from '../../../helpers/post-files.js';
+import { wholeFolder, failureCode } from '../../../helpers/site-files/index.js';
+import { claimAddress } from '../../../helpers/post-address.js';
+import { POSTS_DIR, picturesFolder, picturesShownBy, postNameOf, readPostFile } from '../../../helpers/post-files.js';
 
 const { get, set } = lodash;
-
-const IMAGE_REGEX = /(?:!\[(.*?)\]\((.*?)\))/img;
-
-// Non-JPG raster sources are converted to JPEG at ingest rather than rejected:
-// stock CDNs beyond Unsplash (Pexels, Pixabay) commonly serve png/webp.
-// Anything not in this list (and not already .jpg) is still rejected.
-const CONVERTIBLE_IMAGE_EXTS = ['.png', '.webp'];
 
 export default async ({ ctx, omega, user, data, analytics }) => {
   // WHICH website of the brand, and its files: the one web target by default, the
@@ -34,14 +25,14 @@ export default async ({ ctx, omega, user, data, analytics }) => {
 
   const now = ctx.meta.startTime.timestamp;
 
-  // Check for required values
-  if (!data.title) {
+  // Check for required values. One of blanks alone is none
+  if (!data.title?.trim()) {
     return ctx.respond('Missing required parameter: title', { code: 400 });
   }
   if (!data.url) {
     return ctx.respond('Missing required parameter: url', { code: 400 });
   }
-  if (!data.description) {
+  if (!data.description?.trim()) {
     return ctx.respond('Missing required parameter: description', { code: 400 });
   }
   if (!data.headerImageURL) {
@@ -53,6 +44,12 @@ export default async ({ ctx, omega, user, data, analytics }) => {
 
   // Fix URL: drop a leading blog/, then slugify (which handles slashes and special characters)
   data.url = omega.utilities.slugify(data.url.replace(/^\/*blog\//i, ''));
+  if (!data.url) {
+    return ctx.respond('The address has nothing left in it: send a url with some of a to z or 0 to 9', { code: 400 });
+  }
+
+  // The post this is, for whoever has its address. Only an id that was sent says it is the same one
+  const claim = { target, slug: data.url, id: data.id };
 
   // Fix body
   data.body = cleanBody(data.body, data.title);
@@ -64,35 +61,33 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   data.id = data.id || Math.round(new Date(now).getTime() / 1000);
 
   // Where the post lands. An empty postPath is no part of it: the year's folder holds the post itself
-  const postFile = sitePath(target, [POSTS_DIR, moment.utc(now).format('YYYY'), data.postPath, `${data.date}-${data.url}.md`].filter(Boolean).join('/'));
-  Object.assign(data, { directory: path.posix.dirname(postFile), path: postFile });
+  const newFile = sitePath(target, [POSTS_DIR, moment.utc(now).format('YYYY'), data.postPath, `${data.date}-${data.url}.md`].filter(Boolean).join('/'));
 
-  ctx.log('main(): Creating post...', data.directory);
+  // Asked before a picture is downloaded. A post that was sent before is there, and stays that one
+  const prepare = async () => {
+    const sentBefore = await claimAddress(files, claim);
 
-  // Download all images and collect file data
-  const imageFiles = await downloadImages(ctx, data, target).catch(e => e);
-  if (imageFiles instanceof Error) {
-    return ctx.respond(imageFiles.message, { code: 400 });
+    ctx.log('main(): Creating post...', sentBefore || newFile);
+
+    return sentBefore
+      ? storedPost(files, { path: sentBefore, id: data.id, target })
+      : newPost(ctx, { data, path: newFile, target });
+  };
+  const post = await prepare().catch(e => e);
+  if (post instanceof Error) {
+    return ctx.respond(post.message, { code: failureCode(post) });
   }
 
-  // Rewrite body to use @post/ prefix for extracted images
-  for (const file of imageFiles) {
-    if (file.originalUrl) {
-      data.body = data.body.split(file.originalUrl).join(`@post/${file.filename}`);
-    }
-  }
-
-  // Generate post content from template
-  const formattedContent = renderPost(data);
-
-  // The answer holds each list as JSON text
+  // The answer says what the file holds, each list as JSON text
+  Object.assign(data, post.holds);
   listsToText(data);
 
+  // Asked of each branch again, for a post that came meanwhile. One that has this post stays as
+  // it is, so an edit of it is not lost, and one that lacks it gets it
+  const pick = async (place) => (await claimAddress(place, claim) ? null : []);
+
   // The post comes last, so its images are there before it is
-  const written = await files.write([
-    ...imageFiles.map(({ path: imagePath, bytes }) => ({ path: imagePath, bytes })),
-    { path: data.path, bytes: Buffer.from(formattedContent) },
-  ], `📦 admin/posts:create ${data.path}`).catch(e => e);
+  const written = await files.write(post.files, `📦 admin/posts:create ${data.path}`, { pick }).catch(e => e);
   if (written instanceof Error) {
     return ctx.respond(written.message, { code: failureCode(written) });
   }
@@ -107,100 +102,51 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   return ctx.respond(data, { log: false });
 };
 
-// Helper: Download all images and return file data (nothing is written yet)
-async function downloadImages(ctx, data, target) {
-  const files = [];
-  const folder = picturesFolder(target, data.id);
-
-  const matches = data.body.matchAll(IMAGE_REGEX);
-  const images = Array.from(matches).map(match => ({
-    src: match[2] || '',
-    alt: match[1] || uuidv4(),
-    header: false,
-  }));
-
-  // Add heading image to beginning
-  images.unshift({
-    src: data.headerImageURL,
-    alt: data.url,
-    header: true,
-  });
-
-  // Deduplicate alt-text across different image URLs (mutates images in place,
-  // returns rewritten body). See deduplicate-image-alts.js for full rationale.
-  const dedup = deduplicateImageAlts(images, data.body);
-  data.body = dedup.body;
-
-  ctx.log('downloadImages(): images', images);
-
-  if (!images.length) {
-    return files;
-  }
-
-  for (let index = 0; index < images.length; index++) {
-    const image = images[index];
-
-    // Download image
-    const download = await downloadImage(ctx, image.src, image.alt).catch(e => e);
-
-    ctx.log('downloadImages(): download', download);
-
-    if (download instanceof Error) {
-      if (image.header) {
-        throw download;
-      } else {
-        ctx.warn('downloadImages(): Skipping NON-HEADER image download due to error', download);
-        continue;
-      }
-    }
-
-    files.push({
-      path: `${folder}/${download.filename}`,
-      filename: download.filename,
-      bytes: jetpack.read(download.path, 'buffer'),
-      originalUrl: image.header ? null : image.src,
-    });
-  }
-
-  return files;
+// Helper: What a file's place says of it
+function placeOf(file) {
+  return { path: file, directory: path.posix.dirname(file), date: postNameOf(file).date };
 }
 
-// Helper: Download image
-async function downloadImage(ctx, src, alt) {
-  const hyphenated = ctx.omega.utilities.slugify(alt);
-
-  // Request a server-side resize from supported CDNs so we never download
-  // a massive original (e.g. 5184×3456 → ~71MB decoded). This keeps peak
-  // memory well within the function's 512 MB, which other requests share.
-  const url = applyImageCDNParams(src);
-
-  ctx.log(`downloadImage(): src=${src}, url=${url}, alt=${alt}, hyphenated=${hyphenated}`);
-
-  const result = await fetch(url, {
-    method: 'get',
-    download: `${ctx.tmpdir}/${hyphenated}`,
-  }).catch(e => {
-    throw new Error(formatImageDownloadError(src, e));
+// Helper: The files of a new post, its pictures downloaded. The text shows its own from the
+// post's folder. A header picture that cannot be had is the caller's to change, so a 400
+async function newPost(ctx, { data, path: file, target }) {
+  const pictures = await storePictures(ctx, {
+    body: data.body,
+    header: { src: data.headerImageURL, alt: data.url },
+    folder: picturesFolder(target, data.id),
+    isNew: true,
+  }).catch((e) => {
+    throw errorWithCode(e.message, 400);
   });
 
-  result.filename = path.basename(result.path);
-  result.ext = path.extname(result.path);
+  return {
+    holds: { ...placeOf(file), body: pictures.body },
+    files: [...pictures.files, { path: file, bytes: Buffer.from(renderPost({ ...data, body: pictures.body })) }],
+  };
+}
 
-  ctx.log('downloadImage(): Result', result.path);
+// Helper: The files of a post that is there already, for a branch that lacks them. Nothing of the
+// request is in them, so the answer holds the words that ARE stored, and says that they were
+async function storedPost(files, { path: file, id, target }) {
+  const { sha, bytes } = await files.read(file);
+  const text = bytes.toString();
+  const { parsed: { layout = null, post }, body } = readPostFile(text);
+  const fields = ['title', 'description', 'author', 'id', 'tags', 'categories', 'source'].map((name) => [name, post[name] ?? null]);
+  const folder = await wholeFolder(files, picturesFolder(target, id));
+  const shown = picturesShownBy({ path: file, text, files: folder, target });
 
-  // Convert supported non-JPG formats in place (mutates result.path/filename/ext)
-  if (CONVERTIBLE_IMAGE_EXTS.includes(result.ext)) {
-    await convertToJpeg(ctx, result);
-  }
-
-  if (result.ext !== '.jpg') {
-    throw new Error(`Images must be .jpg, .png, or .webp (got ${result.ext}): ${src}`);
-  }
-
-  // Resize in place if the long edge exceeds IMAGE_MAX_DIMENSION
-  await resizeImage(ctx, result.path);
-
-  return result;
+  return {
+    holds: {
+      ...placeOf(file),
+      existed: true,
+      layout,
+      ...Object.fromEntries(fields),
+      body,
+      // Which address the picture came from is kept nowhere, so the answer names none
+      headerImageURL: undefined,
+    },
+    files: [...folder.filter((picture) => shown.includes(picture.path)), { path: file, sha }],
+  };
 }
 
 // Helper: Turn each list of the payload into its JSON text, in place
@@ -214,4 +160,3 @@ function listsToText(payload) {
     }
   });
 }
-

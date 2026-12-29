@@ -13,6 +13,7 @@ const { User } = require('../helpers/account.js');
 const { networkOf } = require('../helpers/address.js');
 const printAs = require('../helpers/print-as.js');
 const { resolvedLimit } = require('../helpers/resolved-config.js');
+const { mergeAllExisting } = require('../libraries/existing-doc.js');
 const { lookUp } = require('../libraries/look-up.js');
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 
@@ -210,14 +211,10 @@ class Usage {
   getProduct(id) {
     const self = this;
 
-    const products = self.ctx.omega.config.payment?.products || [];
-
     // A keyed counter's document carries no subscription, so it is basic
     id = id || (self.key ? 'basic' : self.user.plan);
 
-    return products.find((product) => product.id === id)
-      || products.find((product) => product.id === 'basic')
-      || {};
+    return features.resolveProduct(id, { products: self.ctx.omega.config.payment?.products });
   }
 
   /**
@@ -306,8 +303,10 @@ class Usage {
     }
 
     const ref = self.ctx.omega.firebase.admin.firestore().doc(`${ANONYMOUS_COLLECTION}/${key}`);
+    // Whose the record is stands beside the counters, and counts nothing
+    const { owner, ...counters } = (await lookUp(() => ref.get())).data() || {};
 
-    return (await lookUp(() => ref.get())).data() || {};
+    return counters;
   }
 
   /**
@@ -416,7 +415,7 @@ class Usage {
         const isFirst = !(await transaction.get(ref)).data()?.told;
 
         if (isFirst) {
-          transaction.set(ref, { told: true }, { merge: true });
+          transaction.set(ref, { owner: null, told: true }, { merge: true });
         }
 
         return isFirst;
@@ -555,7 +554,7 @@ class Usage {
    * sum, so requests that read the same number cannot write over each other.
    * @param {string} feature - Feature id, counted in memory before: `last` is that use's
    * @param {number} amount - How many uses to add
-   * @returns {object} { usage: { <feature>: counters } }, or { <feature>: counters } for a key
+   * @returns {object} { usage: { <feature>: counters } }, or { owner: null, <feature>: counters } for a key
    */
   countersPatch(feature, amount) {
     const self = this;
@@ -571,7 +570,7 @@ class Usage {
     };
 
     return self.key
-      ? { [feature]: counters }
+      ? { owner: null, [feature]: counters }
       : { usage: { [feature]: counters } };
   }
 
@@ -678,29 +677,37 @@ class Usage {
     const paths = self.key
       ? [`${ANONYMOUS_COLLECTION}/${self.key}`]
       : [...new Set([`users/${self.user.auth.uid}`, ...self.mirrorPaths(feature)])];
+    let written = paths;
 
     try {
       await self.clearLeftovers(feature, paths);
 
       const firestore = self.ctx.omega.firebase.admin.firestore();
       const patch = self.countersPatch(feature, amount);
-      const batch = firestore.batch();
 
-      paths.forEach((path) => batch.set(firestore.doc(path), patch, { merge: true }));
+      if (self.key) {
+        // A visitor's first use makes their record, and the day's first one the day's
+        const batch = firestore.batch();
 
-      if (total) {
-        // Heavy (it brings Firestore's client), and only a stored use needs it
-        const { FieldValue } = require('firebase-admin/firestore');
+        paths.forEach((path) => batch.set(firestore.doc(path), patch, { merge: true }));
 
-        batch.set(firestore.doc(`${ANONYMOUS_COLLECTION}/${totalKey}`), { daily: FieldValue.increment(amount) }, { merge: true });
+        if (total) {
+          // Heavy (it brings Firestore's client), and only a stored use needs it
+          const { FieldValue } = require('firebase-admin/firestore');
+
+          batch.set(firestore.doc(`${ANONYMOUS_COLLECTION}/${totalKey}`), { owner: null, daily: FieldValue.increment(amount) }, { merge: true });
+        }
+
+        await batch.commit();
+      } else {
+        // An account that was deleted meanwhile stays gone, and what it owned with it
+        written = await mergeAllExisting(paths.map((path) => ({ ref: firestore.doc(path), data: patch })));
       }
-
-      await batch.commit();
     } catch (e) {
       throw self.ctx.report(e, { code: 500 });
     }
 
-    self.log(`Usage.write(): Wrote ${feature} to ${paths.length} document(s)`, self.user.usage[feature]);
+    self.log(`Usage.write(): Wrote ${feature} to ${written.length} document(s)${written.length < paths.length ? `, ${paths.length - written.length} are gone` : ''}`, self.user.usage[feature]);
   }
 
   /**

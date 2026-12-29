@@ -37,7 +37,7 @@ function subscription() {
     expires: stamp(nowUNIX + 20 * DAY),
     trial: { claimed: false },
     cancellation: { pending: false },
-    payment: { provider: 'test', orderId: ORDER_ID, resourceId: RESOURCE_ID, frequency: 'monthly', price: 4.99, startDate: stamp(nowUNIX - 30 * DAY) },
+    payment: { provider: 'test', orderId: ORDER_ID, resourceId: RESOURCE_ID, frequency: 'monthly', unitAmount: 499, currency: 'USD', startDate: stamp(nowUNIX - 30 * DAY) },
   };
 }
 

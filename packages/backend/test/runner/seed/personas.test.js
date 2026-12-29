@@ -35,9 +35,10 @@ describe('Seeded personas carry legitimate billing data', () => {
       const plan = planBought(subscription, config);
 
       assert.ok(plan, `Persona '${key}' names a plan the catalog does not carry`);
-      assert.ok(payment.frequency && plan.prices[payment.frequency] !== undefined, `Persona '${key}' must be billed at a cadence the catalog sells ${plan.id} at (got ${payment.frequency})`);
-      assert.strictEqual(payment.price, plan.prices[payment.frequency], `Persona '${key}' must quote the catalog price for ${plan.id}/${payment.frequency}`);
-      assert.ok(payment.price > 0, `Persona '${key}' bought a paid plan, so its price cannot be 0`);
+      assert.ok(payment.frequency && plan.unitAmount[payment.frequency] !== undefined, `Persona '${key}' must be billed at a cadence the catalog sells ${plan.id} at (got ${payment.frequency})`);
+      assert.strictEqual(payment.unitAmount, plan.unitAmount[payment.frequency], `Persona '${key}' must quote the catalog price for ${plan.id}/${payment.frequency}`);
+      assert.ok(payment.unitAmount > 0, `Persona '${key}' bought a paid plan, so its price cannot be 0`);
+      assert.strictEqual(payment.currency, config.payment.currency, `Persona '${key}' must be billed in the currency the brand sells in`);
     }
   });
 
@@ -99,7 +100,7 @@ describe('Seeded personas carry legitimate billing data', () => {
       assert.strictEqual(fixture.doc.productId, bought, `The order for '${key}' names the plan that was bought`);
       assert.strictEqual(fixture.doc.unified.product.id, bought, `The order's unified product for '${key}' is the plan that was bought`);
       assert.strictEqual(fixture.doc.unified.status, account.properties.subscription.status, `The order for '${key}' mirrors the subscription's state`);
-      assert.ok(fixture.doc.unified.payment.price > 0, `The order for '${key}' records what was paid`);
+      assert.ok(fixture.doc.unified.payment.unitAmount > 0, `The order for '${key}' records what was paid`);
       assert.ok(fixture.doc.unified.payment.frequency, `The order for '${key}' records the cadence it was bought on`);
 
       // The blocks a real order carries: the cancel/refund requests the routes
@@ -145,7 +146,7 @@ describe('Seeded personas carry legitimate billing data', () => {
     assert.strictEqual(fixture.orderId, '_test-order-project-subscriber', 'The fixture is the order the project persona names');
     assert.strictEqual(fixture.doc.owner, '_test-project-subscriber', 'The order belongs to the project persona');
     assert.strictEqual(fixture.doc.productId, plan.id, 'The order names the plan the persona actually holds, not the catalog default');
-    assert.strictEqual(fixture.doc.unified.payment.price, plan.prices[Object.keys(plan.prices)[0]], 'The order records the catalog price of that plan');
+    assert.strictEqual(fixture.doc.unified.payment.unitAmount, plan.unitAmount[Object.keys(plan.unitAmount)[0]], 'The order records the catalog price of that plan');
   });
 
   // A plan the catalog does not sell has no price to quote, so the seeder
@@ -174,7 +175,7 @@ describe('Seeded personas carry legitimate billing data', () => {
 
     assert.strictEqual(payment.provider, 'test', 'The seeded payment record is left as written');
     assert.strictEqual(payment.frequency, undefined, 'A plan with no catalog price gets no cadence written onto it');
-    assert.strictEqual(payment.price, undefined, 'A plan with no catalog price gets no price written onto it');
+    assert.strictEqual(payment.unitAmount, undefined, 'A plan with no catalog price gets no price written onto it');
   });
 
   // The counterpart guard: a persona that never bought anything must stay
@@ -399,7 +400,7 @@ describe('Seeded personas carry legitimate billing data', () => {
     assert.strictEqual(payment.provider, 'test', 'The persona is held at the TEST provider: demo-safe, never a live one');
 
     assert.ok(payment.startDate.timestampUNIX < Math.floor(Date.now() / 1000), 'The persona subscribed in the past, not this instant');
-    assert.ok(payment.price > 0, 'The persona pays what the catalog charges');
+    assert.ok(payment.unitAmount > 0, 'The persona pays what the catalog charges');
 
     // And the purchase behind it exists, like any real subscriber's.
     const fixture = buildOrderFixture('premium-active', config);
@@ -540,9 +541,9 @@ describe('Seeded personas carry legitimate billing data', () => {
   });
 
   // The devices an account is signed in on. Sessions are the one part
-  // of an account that lives OUTSIDE the user doc (a Realtime Database record
-  // an app writes while it is signed in), so account creation alone leaves the
-  // security panel showing the browser in front of you and nothing else.
+  // of an account that lives OUTSIDE the user doc (a Realtime Database record a
+  // brand's own app writes while somebody is signed in), so account creation alone
+  // leaves the security panel showing the browser in front of you and nothing else.
   test('personas-are-signed-in-on-their-other-devices', async () => {
     const withSessions = Object.keys(TEST_ACCOUNTS)
       .map((key) => [key, buildSessionFixtures(key, TEST_ACCOUNTS)])
@@ -560,10 +561,10 @@ describe('Seeded personas carry legitimate billing data', () => {
       for (const id of ids) {
         const session = sessions[id];
 
-        // The route finds a user's sessions with `orderByChild('uid')`
-        // (routes/user/sessions/get.js), so a record whose uid is not the
-        // persona's is a session nothing will ever return.
-        assert.strictEqual(session.uid, TEST_ACCOUNTS[key].uid, `Session ${id} must belong to persona '${key}'`);
+        // The route finds a user's sessions with `orderByChild('owner')`
+        // (routes/user/sessions/get.js), so a record whose owner is not the
+        // persona is a session nothing will ever return.
+        assert.strictEqual(session.owner, TEST_ACCOUNTS[key].uid, `Session ${id} must belong to persona '${key}'`);
 
         assert.ok(session.platform, `Session ${id} must name the platform it runs on: the panel renders the device from it`);
         assert.ok(session.ip, `Session ${id} must record where it connected from`);
@@ -630,7 +631,7 @@ function leafAt(source, path) {
  * failing a brand for a feature it does not use.
  */
 function paidPlan(config) {
-  return (config.payment?.products || []).find((product) => product.id !== 'basic' && product.prices) || null;
+  return (config.payment?.products || []).find((product) => product.id !== 'basic' && product.unitAmount) || null;
 }
 
 /**
@@ -641,7 +642,7 @@ function otherPaidPlan(config) {
   const first = paidPlan(config);
 
   return (config.payment?.products || []).find((product) => {
-    return product.type === 'subscription' && product.prices && product.id !== first?.id;
+    return product.type === 'subscription' && product.unitAmount && product.id !== first?.id;
   }) || null;
 }
 
@@ -670,5 +671,5 @@ function planBought(subscription, config) {
   const paidProduct = getFirstPaidProduct(config);
   const id = subscription.product?.id !== 'basic' ? subscription.product?.id : paidProduct.id;
 
-  return products.find((product) => product.id === id && product.prices) || null;
+  return products.find((product) => product.id === id && product.unitAmount) || null;
 }

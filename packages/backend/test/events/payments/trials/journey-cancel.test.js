@@ -26,7 +26,7 @@ describe('Payment journey: trial → cancel during trial → immediate cancellat
 
     // Resolve first paid product with trial from config. If the brand has none
     // configured, skip the entire journey: this is a config-gap, not a code failure.
-    const trialProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices && p.trial?.days);
+    const trialProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount && p.trial?.days);
     if (!trialProduct) {
       return t.skip('No paid product with trial configured in this brand');
     }

@@ -24,6 +24,8 @@ function toUser(record) {
   return {
     uid: record.localId,
     email: record.email,
+    // Identity Toolkit leaves the field out of an account that was never turned off
+    disabled: record.disabled === true,
     providerData: (record.providerUserInfo || []).map((p) => ({ providerId: p.providerId })),
     metadata: {
       creationTime: record.createdAt ? new Date(Number(record.createdAt)).toISOString() : null,

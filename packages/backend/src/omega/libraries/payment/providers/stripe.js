@@ -1,8 +1,11 @@
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { STRIPE_API_VERSION, intervalFor, cadenceFor } = require('@omega.js/config');
+const { moneyText } = require('@omega.js/config/amounts');
+const { couponIdOf } = require('../discount-codes.js');
 const fetchFailure = require('../fetch-failure.js');
+const { brandCurrency } = require('../money.js');
 const assertRefundLinkage = require('../refund-linkage.js');
-const { toProduct, productById, unresolvedProduct, resolvePrice } = require('../products.js');
+const { toProduct, productById, unresolvedProduct, resolveCharge, resolveSubscriptionCharge } = require('../products.js');
 const { envReader, instanceEnv } = require('../../env.js');
 const assertLicensedPayments = require('../license.js');
 const isAlreadyGone = require('../provider-errors.js');
@@ -238,7 +241,7 @@ const Stripe = {
    *
    * @param {object} resource - The resource already fetched from Stripe (the record the charge must link back to)
    * @param {object} [options] - { raw, refundId, eventType, resourceType, records, ctx }: `records.charge` is the charge placement read
-   * @returns {Promise<{ amount: string|null, currency: string, reason: string|null }>}
+   * @returns {Promise<{ unitAmount: number|null, currency: string|null, reason: string|null }>}
    */
   async getRefundDetails(resource, options = {}) {
     // The charge the one-time path already fetched IS the answer, and it was fetched
@@ -274,15 +277,14 @@ const Stripe = {
    * is its own API: it holds the charge already and must never reach for Stripe's.
    *
    * @param {object} charge - A Stripe charge object
-   * @returns {{ amount: string|null, currency: string, reason: string|null }}
+   * @returns {{ unitAmount: number|null, currency: string|null, reason: string|null }}
    */
   toRefundDetails(charge) {
-    const amountCents = charge?.amount_refunded;
     const latestRefund = charge?.refunds?.data?.[0];
 
     return {
-      amount: amountCents ? (amountCents / 100).toFixed(2) : null,
-      currency: charge?.currency?.toUpperCase() || 'USD',
+      unitAmount: charge?.amount_refunded || null,
+      currency: charge?.currency?.toUpperCase() || null,
       reason: latestRefund?.reason || null,
     };
   },
@@ -296,6 +298,7 @@ const Stripe = {
    * @param {object} options.config - @omega.js/backend config (must contain products array)
    * @param {string} options.eventName - Name of the webhook event (e.g., 'customer.subscription.updated')
    * @param {string} options.eventId - ID of the webhook event (e.g., 'evt_xxx')
+   * @param {object} [options.ctx] - The run's Context, for the line on a price that names no amount
    * @returns {object} Unified subscription object
    */
   toUnifiedSubscription(rawSubscription, options) {
@@ -323,8 +326,8 @@ const Stripe = {
     // Resolve start date
     const startDate = resolveStartDate(rawSubscription);
 
-    // Resolve price from config
-    const price = resolvePrice(product.id, frequency, config);
+    // Resolve what is charged from the subscription's own price
+    const charge = resolveSubscriptionCharge(chargedOn(rawSubscription), { provider: 'stripe', resourceId: rawSubscription.id, productId: product.id, frequency, config, ctx: options.ctx });
 
     return {
       product: product,
@@ -337,7 +340,7 @@ const Stripe = {
         orderId: rawSubscription.metadata?.orderId || null,
         resourceId: rawSubscription.id || null,
         frequency: frequency,
-        price: price,
+        ...charge,
         startDate: startDate,
         updatedBy: {
           event: {
@@ -394,17 +397,17 @@ const Stripe = {
 
   /**
    * Resolve the Stripe price ID by fetching active prices from the Stripe product
-   * and matching by interval + amount.
-   *
-   * @param {object} product - Product object from config (must have .prices and .stripe.productId)
+   * and matching by interval, amount and currency.
+   * @param {object} product - Product object from config (must have .unitAmount and .stripe.productId)
    * @param {string} productType - 'subscription' or 'one-time'
-   * @param {string} frequency - 'monthly', 'annually', etc. (subscriptions) — ignored for one-time
-   * @param {object} [options]
+   * @param {string} frequency - 'monthly', 'annually', etc. (subscriptions), ignored for one-time
+   * @param {object} options
+   * @param {string} options.currency - What the price is in, in capital letters
    * @param {object} [options.env] - The env object init() reads the key from (default `process.env`)
    * @returns {Promise<string>} Stripe price ID
    * @throws {Error} If product is archived, missing Stripe product ID, or no matching price found
    */
-  async resolvePriceId(product, productType, frequency, { env } = {}) {
+  async resolvePriceId(product, productType, frequency, { currency, env }) {
     if (product.archived) {
       throw new Error(`Product ${product.id} is archived`);
     }
@@ -416,54 +419,33 @@ const Stripe = {
     }
 
     const key = productType === 'subscription' ? frequency : 'once';
-    const expectedAmount = product.prices?.[key];
+    const unitAmount = product.unitAmount?.[key];
 
-    if (!expectedAmount) {
+    if (!unitAmount) {
       throw new Error(`No price configured for ${product.id}/${key}`);
     }
-
-    const amountCents = Math.round(expectedAmount * 100);
 
     // Fetch active prices from Stripe for this product
     const stripe = this.init({ env });
 
-    const prices = [];
+    // A one-time price recurs on no interval
+    const interval = productType === 'subscription' ? intervalFor(frequency) : undefined;
+
     for await (const price of stripe.prices.list({ product: stripeProductId, active: true, limit: 100 })) {
-      prices.push(price);
-    }
-
-    // Match by interval + amount
-    if (productType === 'subscription') {
-      const interval = intervalFor(frequency);
-      const match = prices.find(p =>
-        p.recurring?.interval === interval
-        && p.unit_amount === amountCents
-      );
-
-      if (!match) {
-        throw new Error(`No active Stripe price for ${product.id}/${frequency} at $${expectedAmount} (product: ${stripeProductId})`);
+      if (price.recurring?.interval === interval && price.unit_amount === unitAmount && price.currency === currency.toLowerCase()) {
+        return price.id;
       }
-
-      return match.id;
     }
 
-    // One-time: match by amount, no recurring
-    const match = prices.find(p => !p.recurring && p.unit_amount === amountCents);
-
-    if (!match) {
-      throw new Error(`No active Stripe price for ${product.id}/once at $${expectedAmount} (product: ${stripeProductId})`);
-    }
-
-    return match.id;
+    throw new Error(`No active Stripe price for ${product.id}/${key} at ${moneyText(unitAmount, currency)} (product: ${stripeProductId})`);
   },
 
   /**
    * Resolve or create a Stripe coupon for a discount
    *
-   * The id is deterministic, so the same discount always finds the same coupon. Never
-   * change its form: coupons live in a brand's account would stop resolving.
    * `duration` varies because a brand's save offer can be configured as `forever`.
-   * Stripe rejects an `amount_off` coupon with no `currency` beside it.
+   * Stripe rejects an `amount_off` coupon with no `currency` beside it, and a `name`
+   * past 40 characters, so a flat one's says no more than its amount.
    *
    * @param {object} discount - A discount-codes validate() result (or the save offer as one)
    * @param {object} ctx - Assistant instance for logging + the brand's currency
@@ -472,14 +454,11 @@ const Stripe = {
   async resolveCoupon(discount, ctx) {
     const stripe = this.init({ env: instanceEnv(ctx.omega) });
 
-    const isAmount = discount.amount > 0;
+    const isFlat = discount.unitAmount > 0;
     const duration = discount.duration || 'once';
-    const currency = ctx.omega?.config?.payment?.currency || 'USD';
-    const scope = duration.toUpperCase();
+    const currency = brandCurrency(ctx.omega?.config);
     const appliesTo = duration === 'once' ? 'first payment' : 'every payment';
-    const couponId = isAmount
-      ? `BEM_${discount.code}_${discount.amount}AMTOFF_${scope}`
-      : `BEM_${discount.code}_${discount.percent}OFF_${scope}`;
+    const couponId = couponIdOf(discount, currency);
 
     try {
       // Check if coupon already exists
@@ -499,11 +478,11 @@ const Stripe = {
     await stripe.coupons.create({
       id: couponId,
       duration: duration,
-      ...(isAmount
+      ...(isFlat
         ? {
-          amount_off: Math.round(discount.amount * 100),
+          amount_off: discount.unitAmount,
           currency: currency.toLowerCase(),
-          name: `${discount.code} (${discount.amount.toFixed(2)} ${currency.toUpperCase()} off ${appliesTo})`,
+          name: `${discount.code} (${moneyText(discount.unitAmount, currency)} off)`,
         }
         : {
           percent_off: discount.percent,
@@ -522,17 +501,18 @@ const Stripe = {
    * Mirrors subscription structure: { product, status, payment: { ... } }
    *
    * @param {object} rawResource - Raw Stripe resource (session, invoice, etc.)
-   * @param {object} options
+   * @param {object} options - toUnifiedSubscription()'s, and:
+   * @param {object} [options.intent] - The checkout's payments-intents doc, for the list price
    * @returns {object} Unified one-time payment object
    */
   toUnifiedOneTime(rawResource, options) {
     options = options || {};
     const config = options.config || {};
 
-    // Resolve product + price from config
+    // Resolve the product from config, and the price from the checkout it was bought at
     const productId = rawResource.metadata?.productId;
     const product = productById(productId, config, { provider: 'stripe', resourceType: rawResource.object || 'payment', resourceId: rawResource.id });
-    const price = resolvePrice(productId, 'once', config);
+    const charge = resolveCharge(options.intent, { productId, frequency: 'once', config });
 
     return {
       product: product,
@@ -541,7 +521,7 @@ const Stripe = {
         provider: 'stripe',
         orderId: rawResource.metadata?.orderId || null,
         resourceId: rawResource.id || null,
-        price: price,
+        ...charge,
         updatedBy: {
           event: {
             name: options.eventName || null,
@@ -694,6 +674,16 @@ function resolveFrequency(raw) {
   }
 
   return namingResource({ provider: 'stripe', resourceType: 'subscription', resourceId: raw.id }, () => cadenceFor(interval));
+}
+
+/**
+ * What the subscription's own price charges, whole numbers on both sides. A price in tiers
+ * names no `unit_amount`.
+ */
+function chargedOn(raw) {
+  const price = raw.items?.data?.[0]?.price;
+
+  return { unitAmount: price?.unit_amount, currency: price?.currency };
 }
 
 /**

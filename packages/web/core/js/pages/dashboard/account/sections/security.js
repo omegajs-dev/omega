@@ -227,31 +227,6 @@ async function updateActiveSessions(account) {
     return;
   }
 
-  // Add last activity session if different from current (fallback)
-  if (account?.lastActivity) {
-    const lastSession = {
-      isCurrent: false,
-      device: getDeviceFromUserAgent(account.lastActivity.client?.userAgent),
-      browser: getBrowserFromUserAgent(account.lastActivity.client?.userAgent),
-      platform: account.lastActivity.client?.platform,
-      mobile: account.lastActivity.client?.mobile,
-      language: account.lastActivity.client?.language,
-      ip: account.lastActivity.geolocation?.ip,
-      city: account.lastActivity.geolocation?.city,
-      region: account.lastActivity.geolocation?.region,
-      country: account.lastActivity.geolocation?.country,
-      timestamp: account.lastActivity.timestamp,
-      timestampUNIX: account.lastActivity.timestampUNIX,
-    };
-
-    // Only add if it's different from current session (different IP or timestamp)
-    if (!sessions[0]
-        || (lastSession.ip !== sessions[0].ip
-        || lastSession.timestampUNIX !== sessions[0].timestampUNIX)) {
-      sessions.push(lastSession);
-    }
-  }
-
   // Display active sessions
   if (sessions.length === 0) {
     $sessionsList.innerHTML = '<p class="text-muted text-center py-3">No active sessions found.</p>';

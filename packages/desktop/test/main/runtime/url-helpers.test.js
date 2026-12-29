@@ -15,8 +15,8 @@ const ENVIRONMENTS = ['development', 'testing', 'production'];
 const LOCAL = ['development', 'testing'];
 // The two variables that publish the API's local port, named to remove each from a case's env.
 const API_PORTS = ['OMEGA_HTTPS_PORT', 'OMEGA_HOSTING_PORT'];
-// Every variable of the port channel: cleared, it is the state a packaged main process is in.
-const NO_PORTS = [...API_PORTS, 'OMEGA_FUNCTIONS_PORT', 'OMEGA_WEBSITE_PORT', 'OMEGA_AUTH_PORT'];
+// Every variable these helpers read a port from: cleared, it is the state a packaged main process is in.
+const NO_PORTS = [...API_PORTS, 'OMEGA_WEBSITE_PORT', 'OMEGA_AUTH_PORT'];
 
 const BRAND = { id: 'demo', url: 'https://playground.omegajs.dev' };
 const CLOUD = { config: { projectId: 'demo-app' } };
@@ -96,40 +96,6 @@ describe('url-helpers (cross-context)', () => {
         assert.strictEqual(production, name === 'production');
         assert.strictEqual([development, testing, production].filter(Boolean).length, 1);
       }
-    });
-
-    test('getFunctionsUrl: dev returns localhost:5001/<projectId>/us-central1', step(() => {
-      omega.config.cloud = omega.config.cloud || {};
-      omega.config.cloud.config = omega.config.cloud.config || {};
-      const orig = omega.config.cloud.config.projectId;
-      omega.config.cloud.config.projectId = 'demo-app';
-      try {
-        return withClassicBakedPorts(omega, () => omega.getFunctionsUrl('development'));
-      } finally { omega.config.cloud.config.projectId = orig; }
-    }), (value) => assert.strictEqual(value, 'http://127.0.0.1:5001/demo-app/us-central1'));
-
-    test('getFunctionsUrl: prod returns us-central1-<projectId>.cloudfunctions.net', step(() => {
-      omega.config.cloud = omega.config.cloud || {};
-      omega.config.cloud.config = omega.config.cloud.config || {};
-      const orig = omega.config.cloud.config.projectId;
-      omega.config.cloud.config.projectId = 'demo-app';
-      try {
-        return omega.getFunctionsUrl('production');
-      } finally { omega.config.cloud.config.projectId = orig; }
-    }), (value) => assert.strictEqual(value, 'https://us-central1-demo-app.cloudfunctions.net'));
-
-    test('getFunctionsUrl: throws when projectId missing', step(() => {
-      const orig = omega.config.cloud?.config?.projectId;
-      if (omega.config.cloud?.config) delete omega.config.cloud.config.projectId;
-      try {
-        const message = thrownBy(() => omega.getFunctionsUrl('production'));
-        return { threw: message !== null, message };
-      } finally {
-        if (orig !== undefined) omega.config.cloud.config.projectId = orig;
-      }
-    }), ({ threw, message }) => {
-      assert.strictEqual(threw, true);
-      assert.match(message, /cloud\.config\.projectId/);
     });
 
     test('getApiUrl: dev returns http://127.0.0.1:5002 from the baked classic map', step(() => {
@@ -299,9 +265,8 @@ describe('url-helpers (cross-context)', () => {
     // base is a silent connection refusal or a hit on a neighbouring project's stack.
     test('neither channel → a throw naming the port and the bundle task, for each local URL', step(() => {
       const env = published();
-      return withConfig(omega, { dev: undefined, brand: BRAND, cloud: CLOUD }, () => LOCAL.map((environment) => ({
+      return withConfig(omega, { dev: undefined, brand: BRAND }, () => LOCAL.map((environment) => ({
         hosting: thrownBy(() => omega.getApiUrl(environment, { env })),
-        functions: thrownBy(() => omega.getFunctionsUrl(environment, { env })),
         website: thrownBy(() => omega.getWebsiteUrl(environment, { env })),
         auth: thrownBy(() => helpers.getAuthEmulatorUrl(omega, { env })),
       })));
@@ -315,15 +280,15 @@ describe('url-helpers (cross-context)', () => {
       }
     });
 
-    test('getFunctionsUrl and getWebsiteUrl: a BUMPED baked port answers, and the env port wins over it', step(() => {
-      const env = published({ OMEGA_FUNCTIONS_PORT: '5021', OMEGA_WEBSITE_PORT: '4002' });
-      return withConfig(omega, { dev: { ports: { functions: 5011, website: 4001 } }, cloud: CLOUD }, () => [published(), env].map((each) => [
-        omega.getFunctionsUrl('development', { env: each }),
+    test('getApiUrl and getWebsiteUrl: a BUMPED baked port answers, and the env port wins over it', step(() => {
+      const env = published({ OMEGA_HOSTING_PORT: '5022', OMEGA_WEBSITE_PORT: '4002' });
+      return withConfig(omega, { dev: { ports: { hosting: 5012, website: 4001 } } }, () => [published(), env].map((each) => [
+        omega.getApiUrl('development', { env: each }),
         omega.getWebsiteUrl('development', { env: each }),
       ]));
     }), ([baked, fromEnv]) => {
-      assert.deepStrictEqual(baked, ['http://127.0.0.1:5011/demo-app/us-central1', 'https://localhost:4001']);
-      assert.deepStrictEqual(fromEnv, ['http://127.0.0.1:5021/demo-app/us-central1', 'https://localhost:4002']);
+      assert.deepStrictEqual(baked, ['http://127.0.0.1:5012', 'https://localhost:4001']);
+      assert.deepStrictEqual(fromEnv, ['http://127.0.0.1:5022', 'https://localhost:4002']);
     });
 
     // lib/auth.js connects a TESTING run's auth to this URL, on 127.0.0.1 like
@@ -336,16 +301,14 @@ describe('url-helpers (cross-context)', () => {
     }), (value) => assert.deepStrictEqual(value, ['http://127.0.0.1:9109', 'http://127.0.0.1:9119']));
 
     test('production ignores every local channel', step(() => {
-      const env = published({ OMEGA_HOSTING_PORT: '5022', OMEGA_FUNCTIONS_PORT: '5021', OMEGA_WEBSITE_PORT: '4002' });
-      const dev = { ports: { hosting: 5012, functions: 5011, website: 4001 }, origin: 'https://localhost:4123' };
-      return withConfig(omega, { dev, brand: BRAND, cloud: CLOUD }, () => [
+      const env = published({ OMEGA_HOSTING_PORT: '5022', OMEGA_WEBSITE_PORT: '4002' });
+      const dev = { ports: { hosting: 5012, website: 4001 }, origin: 'https://localhost:4123' };
+      return withConfig(omega, { dev, brand: BRAND }, () => [
         omega.getApiUrl('production', { env }),
-        omega.getFunctionsUrl('production', { env }),
         omega.getWebsiteUrl('production', { env }),
       ]);
     }), (value) => assert.deepStrictEqual(value, [
       'https://api.playground.omegajs.dev',
-      'https://us-central1-demo-app.cloudfunctions.net',
       'https://playground.omegajs.dev',
     ]));
 

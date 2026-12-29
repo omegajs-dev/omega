@@ -20,7 +20,7 @@ function tryParse(input) {
 }
 
 // Reconstruct the request's public URL. "req.originalUrl" does NOT carry the
-// path in all cases (like when calling https://us-central1-{id}.cloudfunctions.net/fn)
+// path in all cases (like a function called by its own address, whose name it leaves out)
 function tryUrl(self, req) {
   try {
     const omega = self.omega;
@@ -29,15 +29,14 @@ function tryUrl(self, req) {
     const host = req.get('host');
     const forwardedHost = req.get('x-forwarded-host');
     const reqPath = req.path;
-    const functionsUrl = omega.getFunctionsUrl();
 
     if (projectType === 'firebase') {
-      // Non-production (development OR testing) reconstructs the URL from the local
-      // functions URL; production uses the request host.
+      // Non-production (development OR testing): the functions emulator serves a
+      // function under its project and region; production at the root of its host.
       if (!self.isProduction()) {
         return forwardedHost
           ? `${protocol}://${forwardedHost}${reqPath}`
-          : `${functionsUrl}/${self.meta.name}`;
+          : `${protocol}://${host}/${omega.project.projectId}/${omega.project.resourceZone}/${self.meta.name}`;
       } else {
         return forwardedHost
           ? `${protocol}://${forwardedHost}${reqPath}`

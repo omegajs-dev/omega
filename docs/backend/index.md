@@ -106,7 +106,7 @@ The test runner calls `initialize({ runnerHost: true })`: that alone turns off t
 | `events.run(name, payload)` | Run an event handler through the dispatcher (a relative name loads `<cwd>/events/<name>.js`) |
 | `require(name)` | Resolve a dependency from the framework's own module context |
 | `getEnvironment()`, `isDevelopment()`, `isProduction()`, `isTesting()` | The environment ([environment-detection.md](environment-detection.md)) |
-| `getFunctionsUrl()`, `getApiUrl()`, `getWebsiteUrl()`, `getParentUrl()`, `getParentApiUrl()`, `isParent()` | The URL helpers, local in development and testing |
+| `getApiUrl()`, `getWebsiteUrl()`, `getParentUrl()`, `getParentApiUrl()`, `isParent()` | The URL helpers, local in development and testing |
 
 ### `Context` (`ctx`)
 
@@ -117,7 +117,8 @@ One class for routes, events and cron (`src/omega/context.js`, its methods mixed
   - `id` stands in the front of every line of the request. It is Google's own id of the call, else the first part of its trace id, else a fresh one.
   - `uid` is the account the lines name, or `null`: the one `forUser()` gave, else the signed-in caller. An event's context is given its account as it is made, so its usage counter names it too ([logging.md](../shared/logging.md#whose-line-it-is)).
   - `tmpdir` is the request's own folder, its uploaded files in it. It is removed once the request has answered, so a handler that goes on working after its answer copies what it needs first.
-- **Request services**, each built on first read: `ctx.user` (a `User` from `@omega.js/account`, signed out until `authenticate()` resolves the caller), `ctx.usage`, `ctx.analytics`, `ctx.email`, `ctx.ai`, `ctx.push` (the instance's own), and `ctx.metadata(metadata, document)`.
+  - `callerId` tells callers apart for a service outside: the signed-in caller's uid, else the request's address, else the id the context was given (a background job's own), else `unknown`.
+- **Request services**, each built on first read: `ctx.user` (a `User` from `@omega.js/account`, signed out until `authenticate()` resolves the caller), `ctx.usage`, `ctx.analytics`, `ctx.email`, `ctx.ai`, `ctx.jobs`, `ctx.push` (the instance's own), and `ctx.metadata(metadata, document)`.
 - **Methods**: `log warn error info debug notice critical emergency` and `setLogPrefix()`; `respond(payload, options)`, `redirect(url, options)`, `report(error, options)`; `authenticate(options)`; `parseMultipart(options)`; and `getEnvironment()` with the three checks, forwarded from the instance.
 - **Work for somebody else**: `ctx.forUser(uid)` answers a context whose lines and mails name that account, with its own `email`, `analytics`, `ai` and `metadata`.
   - The request, the caller, the usage counter and the answer are shared. So `ctx.user` is still who called.
@@ -139,11 +140,12 @@ Every handler receives ONE object and destructures what it needs; everything in 
 export default async ({ ctx, omega, user, data, usage, analytics }) => { };       // routes
 export default async ({ ctx, omega, user, context, change, snapshot }) => { };    // auth and Firestore events
 export default async ({ ctx, omega, context }) => { };                            // cron jobs
+export default async ({ ctx, omega, user, data, job, files, progress }) => { };   // background jobs
 ```
 
 - Every handler file (route, schema, event, cron job, auth hook, payment transition, the consumer `mcp.js`) is an ES module with one default export, the form a web page module already takes.
 - ONE loader, `loadHandler(filePath)` (`src/omega/libraries/load-handler.js`), reads the default export of routes, schemas, events, cron jobs, auth hooks and payment transitions through devkit's one read; a CommonJS handler is refused by name: `<file> must be an ES module with one default export (export default async (...) => {})`.
-- A route goes through `loadRoute(filePath)` beside it, which also reads its [`privateBody`](routes.md#a-route-whose-body-is-somebody-elses-words).
+- A route goes through `loadRoute(filePath)` beside it, which also reads its [`privateBody`](routes.md#a-route-whose-body-is-somebody-elses-words), and a background job through `loadJob(filePath)`, which also reads its [`failed` and `fromPage`](background-jobs.md#the-jobs-file).
 - The same loader reads the consumer's other files: a payment provider (`payment-providers/<productId>.js`, a class), the settings `defaults.js` (a function) and a connection provider (`connections/<name>.js`, an object, `loadHandler(file, 'object')`).
   - A payment provider's `productId` is lowercase letters, digits and hyphens: `providerPath()` of `libraries/load-provider.js` builds its path, and the admin payment route answers any other id 400, loading nothing.
 - The consumer `mcp.js` is read by the same devkit check with the array kind (`src/mcp/utils.js`); its refusal: [mcp.md](mcp.md#consumer-mcp-tools).
@@ -174,6 +176,7 @@ A route answers through `ctx.respond()`. An event's `user` is the trigger's Auth
 | `user.js` | `omega` | Installs the id generators on `@omega.js/account`'s `User`, so every `new User(doc)` mints real ids |
 | `usage.js` | `ctx` | `ctx.usage`: the counted-feature gate ([usage-rate-limiting.md](usage-rate-limiting.md)) |
 | `analytics.js` | `ctx` | `ctx.analytics`: GA4 events as the caller |
+| `jobs.js` | `ctx` | `ctx.jobs`: starts a [background job](background-jobs.md), for work that takes longer than a request may |
 | `metadata.js` | `ctx` | `ctx.metadata()`: a document's metadata block |
 | `settings.js` | `ctx` | The pipeline's validation step into `ctx.data` |
 
@@ -205,6 +208,9 @@ Email and AI live in `src/omega/libraries/email/` and `libraries/ai/`: `omega.em
 
 Every request (the deployed `omega_api`, a consumer's own function through `omega.routes.run()`, the custom server) passes ONE ordered list of named steps in `src/omega/pipeline.js`: the route guard, the dev-only guard, the options, multipart, the request log, wakeup, the handler load, authenticate, usage, the user log, analytics, validation, trim, sanitize, the handler. Each step returns true when it ended the request. The options a consumer's `omega.routes.run()` passes (`authenticate`, `setupUsage`, `setupAnalytics`, `validate`, `includeUnknown`, `sanitize`, `schema`, `parseMultipart`, `routesDir`, `schemasDir`) are in [routes.md](routes.md#the-pipeline-options).
 
+- **One check stands before them all**: a deployed backend that holds the brand's edge key ends a request that did not come through `api.<domain>` with a 403 ([the API answers at one address](routes.md#the-api-answers-at-one-address)). The MCP endpoint has it too.
+  - A browser's question ahead of a call from another site (CORS preflight) is answered at every address.
+
 ### The one schema system
 
 A route's schema file exports a function of the request, `({ user, body, query, path, method, headers, geolocation })`, and returns a plain field declaration (`{ limit: { type: 'number', default: 10, max: 100 } }`). ONE adapter, `src/omega/helpers/schema.js`, turns it into a zod schema and validates with it; a split on the plan, the request or the input is ordinary code in the function. A sent value of the wrong type is refused 400 naming the field, bar the legal string forms a query string or a form carries; the author's default coerces and is never judged. The vocabulary, the full example and the split kinds: [schemas.md](schemas.md).
@@ -217,7 +223,7 @@ A route's schema file exports a function of the request, `({ user, body, query, 
 | `context.js`, `context/` | The `Context` class; its logging, response, authentication, parsing and client-info concerns |
 | `pipeline.js` | The request pipeline's steps |
 | `router.js` | `omega_api`'s dispatch: the MCP endpoint, else the framework's route (a consumer route rides its own function) |
-| `framework-dirs.js` | The framework's own `routes/` and `schemas/` paths, `resolveRoutePath()` (a request's route path in them) and `schemasDirOf()` (the schemas folder of a served path, the framework's or the brand's), a leaf the router, the custom server and the MCP tools load |
+| `framework-dirs.js` | The framework's own `routes/`, `schemas/` and `jobs/` paths, `resolveRoutePath()` (a request's route path in them) and `schemasDirOf()` (the schemas folder of a served path, the framework's or the brand's), a leaf the router, the custom server and the MCP tools load |
 | `events.js` | The event dispatcher behind every trigger and `omega.events.run()` |
 | `cron.js` | The cron runner: the framework's jobs, then the consumer's `hooks/cron/<schedule>/` |
 | `server.js` | Custom-server mode: the same routes on an express app |
@@ -242,6 +248,8 @@ Custom mode serves the SAME routes, with the same schemas, request pipeline, ser
 - **It has no triggers and no schedules.** Those are Cloud Functions, and this mode exports none: no auth, Firestore or cron handler runs, a hook of your own included.
   - A sign-up ends with its record. `POST /omega/user/activity` writes the job of [the slow work](auth-hooks.md#the-steps-of-a-sign-up) and nothing runs it: no welcome mail, no referral, no mailing list, no `on-signup` hook.
   - A payment webhook is saved to `payments-webhooks/{eventId}` and nothing reads it, so no order or plan changes.
+  - A [background job](background-jobs.md) cannot be started: `ctx.jobs.start()` throws and says why.
+  - A deleted account loses its sign-in alone, and a data request stays `pending`: nothing runs what [the two](personal-data.md) need.
 
 What it takes away is the **Firebase lane**, and `src/cli/utils/project-type.js` is the ONE home of that list. Each verb refuses loudly, names the mode, names the lane that replaces it, and exits 1 — a refusal that read green would look like a deploy that happened:
 
@@ -333,8 +341,9 @@ The key inventory (owner, targets, generated-or-third-party, required, descripti
 - Its pre-flight runs once, in its own process (`src/cli/utils/test-run.js`): the install check, hosting health, project match, the persona seed, the accounts' rules roles, the connect trap, then each `test/_init.js` `setup()`.
   - `test/_init.js` is devkit's factory, an ES module's default export, `export default ({ projectRoot, config, omega, ctx }) => ({ accounts?, setup?(ctx) })`, and a broken one fails the run naming the file.
 - It writes the run's facts to one file named by `OMEGA_TEST_RUN`, then starts `workkit test --pool=1` in the target through devkit's `runScopes`: each suite file in its own process, one at a time, ending on the kit's totals line.
+- After the last suite it holds the documents the suites left to [omega's field names](firestore.md#the-fields-every-document-shares). A green run that breaks them exits 1 ([the check](test-framework.md#the-check-of-the-documents)).
 - A suite registers cases with `describe` and `test` from `@omega.js/backend/test` and checks with `node:assert/strict` (`assertSuccess` and `assertError` for omega's response shape).
-- `await emulator()` answers the run's helpers, built once per file: `http` (`http.as('<persona>')` signs in), `accounts`, `firestore`, `cron`, `admin`, `omega`, `ctx` (a real `Context` on it), `rules`, `config` and `payments`.
+- `await emulator()` answers the run's helpers, built once per file: `http` (`http.as('<persona>')` signs in), `accounts`, `firestore`, `cron`, `jobs`, `admin`, `omega`, `ctx` (a real `Context` on it), `rules`, `config` and `payments`.
 - `--filter`, `--lane` and `--extended` shape the run, and the verb's one tee, `logs/test.log`, holds the runner's output too.
 
 **A plain run reaches nothing past this machine.**
@@ -480,7 +489,7 @@ firestore.rules                                  ← the brand's, pure rules lan
   - To let an admin's browser write nothing, give that second path a block of your own with `allow create, update, delete: if false;`. The backend is held to no rule and writes on.
 - **The hooks are gone.** `protectedFields()` and `canWriteUser()` (the 0.36.0 model) retired with rules v3: no lint, no re-seed, no injection.
   - No check converts a source still carrying one; the frozen `migrate:rules` does, and a brand already on `dist/firestore.rules` converts by hand ([the register](../shared/breaking-changes.md#2026-12-19-omega-stops-reading-the-old-shapes-left-outside-migrate-1395)).
-- **The framework helpers** (`templates/firestore.framework.rules` is the SSOT). The naming convention is the API: **`is*` is a predicate** about the caller or about this write — `isAuthenticated()`, `isUser(identity)`, `isOwner()`, `isAdmin()`, `isEmailVerified()`, `isWritingAny(fields)`, `isWritingField(field)`, `isCreatingField(field)`, `isUpdatingField(field)`, `isWritingFrameworkField()` — and **`get*` hands back a value** to compare against: `getAuthUid()`, `getAuthEmail()`, `getRoles()`, `getExistingData()`, `getIncomingData()`. Four things to know: `getRoles()` bills ONE document read per call and is the only helper that costs anything (so every `isAdmin()` costs one too); `isEmailVerified()` reads the AUTH TOKEN (`request.auth.token.get('email_verified', false)`) and no stored field — unforgeable, unbilled, and true on the caller's very first request; `isUser()`'s EMAIL arm requires that verified token (anyone can sign up claiming any address, so an unproven claim never matches an email-keyed doc) while its uid arm does not; and `isOwner()` reads the STORED `owner` once the document exists and the INCOMING one on a create, so an update can never hand ownership to whoever is writing. `getExistingData()` reads an ABSENT document as the empty map — `resource` is null on a create and reading through it errors, which denies the whole rule, so this is what makes every field helper mean the same thing on create and on update. Field lists are TOP-LEVEL: protecting `xp.total` means listing `'xp'`.
+- **The framework helpers** (`templates/firestore.framework.rules` is the SSOT). The naming convention is the API: **`is*` is a predicate** about the caller or about this write (`isAuthenticated()`, `isUser(identity)`, `isOwner()`, `isAdmin()`, `isEmailVerified()`, `isWritingAny(fields)`, `isWritingField(field)`, `isCreatingField(field)`, `isUpdatingField(field)`, `isWritingFrameworkField()`), and **`get*` hands back a value** to compare against: `getAuthUid()`, `getAuthEmail()`, `getRoles()`, `getExistingData()`, `getIncomingData()`. Four things to know: `getRoles()` bills ONE document read per call and is the only helper that costs anything (so every `isAdmin()` costs one too), and on that same read [an account that is turned off](common-operations.md#an-account-that-is-turned-off) has no roles, so `isAdmin()` is false for it; `isEmailVerified()` reads the AUTH TOKEN (`request.auth.token.get('email_verified', false)`) and no stored field, so it is unforgeable, unbilled, and true on the caller's very first request; `isUser()`'s EMAIL arm requires that verified token (anyone can sign up claiming any address, so an unproven claim never matches an email-keyed doc) while its uid arm does not; and `isOwner()` reads the STORED `owner` once the document exists and the INCOMING one on a create, so an update can never hand ownership to whoever is writing. `getExistingData()` reads an ABSENT document as the empty map: `resource` is null on a create and reading through it errors, which denies the whole rule, so this is what makes every field helper mean the same thing on create and on update. Field lists are TOP-LEVEL: protecting `xp.total` means listing `'xp'`.
 - **The framework's `match /users/{uid}` declares `read` and `create, update`, never `write`.** `allow write` covers delete too, and a delete carries no incoming data for the field guard to read — so an owner deleting their own user document used to be denied by an evaluation ERROR. With only those two ops named, no block allows a client to delete one, so the rule denies it. A brand tightening that block names the same ops (`allow write` beside it would widen, and the compiler says so).
 - **Migration**: `npx omega migrate:rules --target=<name>` detects a legacy `// ========== OMEGA Rules (vX.Y.Z) ==========` block, extracts the non-managed region into the new source ONCE, and retargets `firebase.json`; a 0.36.0 hook-era file migrates the same way, once. It is a RUN-ALONE verb, never another verb's side effect ([#522](https://github.com/omegajs-dev/omega/issues/522)): while `firebase.json` still names the brand's own rules file, that brand deploys the legacy posture deliberately, and adopting the compiled artifact changes what the live project enforces (the framework half joins, and a legacy `allow write` becomes `allow create, update`: a client deleting its own user doc flips allowed → denied). The "firestore rules in JSON" check STOPS there: `omega test` and `omega dev` exit 1, name the value, and write nothing. Once `firebase.json` points at `dist/firestore.rules`, the checks only seed a missing or empty source and compile it.
 - **`database.rules.json` keeps the marker model** ([below](#realtime-database-rules-omegas-block)) and `storage.rules` stays a copy-if-missing deny-all scaffold: SETTLED ([#351](https://github.com/omegajs-dev/omega/issues/351), 2026-08-18): neither has a framework half a brand needs to tighten, RTDB rules are a JSON tree with no function language to splice (the brand owns its sibling keys outright), and compiling either would add machinery with no merge semantics to buy. The three rules surfaces deliberately run three models.
@@ -496,16 +505,16 @@ See [docs/backend/cli-firestore-auth.md](cli-firestore-auth.md) and [docs/backen
   - The verb prints a `Synced` or `Created` line naming the file. Commit it: the live project gets the rules at the brand's next backend deploy.
   - A custom-server backend has no such file.
 - **A file with no block is left alone**, since only the brand can say where in it the block goes. Every verb warns, naming the file, a deploy ships it as it stands, and `omega test` and `omega dev` stop on it. Add the template's block, or delete the file so the next verb writes it.
-- **The block holds two trees, `sessions` and `gatherings`, with the same rules.** Each keeps its records in rooms (`sessions/app/<id>`), one per device a user is signed in on.
-  - A signed-in user reads, creates, changes and deletes a record whose `uid` is their own, and no other.
-  - A list is asked for by owner, on one room: `orderByChild('uid').equalTo(<own uid>)`. Any other list is refused.
-  - A write leaves the user's own uid in the record, or deletes it.
-  - A record with no uid, or an empty one, is the backend's alone. omega's routes read and write both trees through the Admin SDK, which no rule stops.
+- **The block holds one tree, `sessions`.** It keeps its records in rooms (`sessions/app/<id>`), one per device a user is signed in on. A brand's own app writes them. No page and no app of omega's does.
+  - A signed-in user reads, creates, changes and deletes a record whose [`owner`](firestore.md#the-fields-every-document-shares) they are, by their uid, and no other.
+  - A list is asked for by owner, on one room: `orderByChild('owner').equalTo(<own uid>)`. Any other list is refused.
+  - A write leaves the user's own uid as `owner` in the record, or deletes it.
+  - A record with no `owner`, or an empty one, is the backend's alone. omega's routes read and write the tree through the Admin SDK, which no rule stops.
   - The next user of a device cannot write over the last one's record. An app deletes its record before it signs its user out.
-- **A brand's own rules go outside the block**, under other names than those two, since one file cannot hold a name twice.
-  - A file that does names the rule on every verb, a deploy's included: `database.rules.json holds "gatherings" twice, in omega's block and outside it, and Firebase refuses such a file`. `omega test` and `omega dev` stop on it, before the emulator that would refuse it.
+- **A brand's own rules go outside the block**, under any name but `sessions`: one file cannot hold a name twice.
+  - A file that does names the rule on every verb, a deploy's included: `database.rules.json holds "sessions" twice, in omega's block and outside it, and Firebase refuses such a file`. `omega test` and `omega dev` stop on it, before the emulator that would refuse it.
   - omega changes nothing in the brand's part. Take your own rule out, or give it another name.
-  - Realtime Database rules cascade, so a `.read: true` or `.write: true` at the top of `rules` opens omega's two trees as well.
+  - Realtime Database rules cascade, so a `.read: true` or `.write: true` at the top of `rules` opens omega's tree as well.
   - An agent may edit them too. In a brand, the [guard hook](../../agent-plugins/claude/README.md#the-guard-hook) refuses only an edit that touches the block.
   - An agent cannot add the block to a file that has none. It deletes the file, runs any verb, and puts the brand's own rules back outside the block.
 
@@ -590,11 +599,13 @@ Deep references live in `docs/backend/`, beside this guide. **Whenever you make 
 
 - [docs/backend/routes.md](routes.md): recipes for routes (the `{ ctx, omega, user, data, usage, analytics }` handler, how a route is named, lists with pages, ownership checks, the table of omega's records, firebase.json rewrites and ordering, the `src/index.js` entry, `omega.routes.run()` and the pipeline options), event handlers and `omega.events.run()`, cron jobs
 - [docs/backend/schemas.md](schemas.md): the one schema system: a function of the request returning a plain declaration, the full example, the three split kinds, the field vocabulary, ID generation and `path` ids, the required-vs-default footgun
-- [docs/backend/firestore.md](firestore.md): path style, NO subcollections, batch reads (~500 cursor pagination), `metadata.{created,updated}` timestamps, response format + redaction, the raw database routes
+- [docs/backend/firestore.md](firestore.md): path style, NO subcollections, the fields every document shares and what holds a brand to them, batch reads (~500 cursor pagination), `metadata.{created,updated}` timestamps, response format + redaction, the raw database routes
 - [docs/backend/migration.md](migration.md): legacy-project migration: runtime config → top-level env vars, config reads → `process.env.*`, constructor routes and tiered schemas → the current format
 - [docs/backend/sanitization.md](sanitization.md): the pipeline's trim-only default and a field's way out of it (`trim: false`); opt-in HTML strip (`{ sanitize: true }`) with per-field opt-out (`sanitize: false`); manual `utilities.sanitize()` for HTML-insertion sites
+- [docs/backend/background-jobs.md](background-jobs.md): work that takes longer than the 60 seconds of a request: the job's file in `src/jobs/`, its start from a page or a route, its parts while it works, its ends, its files, `omega.jobs` on the page, a job in a test
+- [docs/backend/personal-data.md](personal-data.md): what a person can get and what goes with their account, how a brand's own collection joins in and what an exception says (`keep`, `remove`, `download`), how the deletion runs and is started again, how the copy is made, kept and handed out
 - [docs/backend/auth-hooks.md](auth-hooks.md): the steps of a sign-up, and the consumer hooks `before-create`/`before-signin`/`on-create`/`on-signup`/`on-delete`
-- [docs/backend/common-operations.md](common-operations.md): inside-the-handler patterns: authenticate, an account's record, making an account from code, reading one or listing them, changing one's plan, roles or sign-in, read/write Firestore, error handling, send response
+- [docs/backend/common-operations.md](common-operations.md): inside-the-handler patterns: authenticate, an account's record, making an account from code, reading one or listing them, changing one's plan, roles or sign-in, deleting one, read/write Firestore, error handling, send response
 
 ### Built-in Routes
 
@@ -612,7 +623,7 @@ Deep references live in `docs/backend/`, beside this guide. **Whenever you make 
 - [docs/backend/ghostii.md](ghostii.md) — Blog auto-publisher (Ghostii provider): source types (`$brand` / `$feed:` / `$parent` / URL / text), provider-based architecture, per-entry API overrides, RSS/Atom feed parser, unified `content-sources` Firestore tracking, `sourceContent` pass-through to Ghostii API
 - [docs/backend/email-system.md](email-system.md): unified MJML email rendering pipeline: shared preparation (`prepare.js`), composable template system (`base.js` blocks), the email templates (card, plain, order, feedback), no SendGrid dynamic templates: everything rendered server-side
 - [docs/backend/usage-rate-limiting.md](usage-rate-limiting.md) — the counted-feature gate ([#647](https://github.com/omegajs-dev/omega/issues/647)): ONE call, `await ctx.usage.consume('<feature>')`, checks both counters (month and the day's share of it), refuses with a 429 naming which one hit, else counts and writes. What a feature IS lives once in the top-level `features` catalog and each product names only its VALUE; per-user overrides on the user doc win over the plan's number; mirrors are declared in the catalog, not at the call site; anonymous counting is explicit (`usage.forKey(ip)`); `usage.forUser(uid)` counts against a named account; init is lazy, so a route that never counts pays nothing
-- [docs/backend/ai-library.md](ai-library.md): `omega.ai` / `ctx.ai`, the unified entry for OpenAI and Anthropic (text via `.request()`, images via `.image()` → `gpt-image-2`)
+- [docs/backend/ai-library.md](ai-library.md): `omega.ai` / `ctx.ai`, the unified entry for OpenAI and Anthropic (text via `.request()`, whole or in parts with `onPart`, images via `.image()` → `gpt-image-2`)
 - [docs/backend/marketing-fields.md](marketing-fields.md) — adding custom fields to SendGrid + Beehiiv via the @omega.js/backend/OMEGA SSOT pair
 - [docs/backend/stripe-webhook-forwarding.md](stripe-webhook-forwarding.md) — auto-started Stripe CLI forwarding for local dev, and the shared key the forwarded deliveries carry
 

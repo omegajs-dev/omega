@@ -11,6 +11,7 @@ const { mkTmp } = require('@omega.js/backend/test');
 const { ownFirestore } = require('./_own-firestore.js');
 const { ownOmega, ownContext } = require('./_own-omega.js');
 const { recordingResponse } = require('./_route-harness.js');
+const { person } = require('./_signup-lane.js');
 
 // What every lane runs on: a named brand with no connection switched off or capped
 const CONFIG = { brand: { name: 'Test Brand' }, connections: {} };
@@ -58,11 +59,12 @@ function laneRequest(omega) {
  * @param {Object<string, string>} options.providers - Each provider file's source, by name
  * @param {Object<string, object>} [options.docs] - The documents the lane starts with, by path
  * @param {object} [options.config] - Config keys over the lane's own
+ * @param {string[]} [options.people] - The uids that have an account, as everybody who connects has
  * @returns {Promise<object>} The own Firestore's `admin`, `read`, `all` and `changed`, the `omega` and `ctx` a
  *   route takes, the `redirects` and `logs` it made, and `answered()`, the last thing it answered
  */
-async function connectionsLane({ providers, docs = {}, config }) {
-  const own = await ownFirestore({ docs });
+async function connectionsLane({ providers, docs = {}, config, people = [] }) {
+  const own = await ownFirestore({ docs, authUsers: people.map((uid) => person(uid)) });
   const omega = brandOmega(providers, { admin: own.admin, config });
 
   return { ...own, omega, ...laneRequest(omega) };

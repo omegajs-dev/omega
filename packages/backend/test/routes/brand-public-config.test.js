@@ -37,7 +37,7 @@ function brandConfig() {
     repo: { provider: 'github', owner: 'Acme' },
     cloud: { config: WEB_CONFIG, billingAccount: KEPT_IN.billingAccount, organizationId: KEPT_IN.organizationId },
     payment: {
-      products: [{ id: 'pro', name: 'Pro', type: 'subscription', prices: { monthly: 9 } }],
+      products: [{ id: 'pro', name: 'Pro', type: 'subscription', unitAmount: { monthly: 900 } }],
       providers: { stripe: { publishableKey: 'pk_test_acme', radar: [{ action: 'block', predicate: KEPT_IN.fraudRule }] } },
     },
     targets: { backend: { type: 'backend' } },

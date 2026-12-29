@@ -3,7 +3,7 @@
  *
  * `POST /payments/intent` WRITES a validate() result into `payments-intents/{orderId}`,
  * and Firestore refuses a document holding an `undefined` value. So every code in the
- * table carries the ONE shape it has (percent or amount), and no key is undefined: that
+ * table carries the ONE shape it has (percent or unitAmount), and no key is undefined: that
  * would turn a discounted checkout into a 500.
  *
  * Each result is written to a project of the case's own on the emulator.
@@ -50,9 +50,9 @@ describe('Discount codes: the validate() contract', () => {
 
       if (entry.percent !== undefined) {
         assert.strictEqual(result.percent, entry.percent, `${code} should report its percent`);
-        assert.strictEqual('amount' in result, false, `${code} is percent-based: it must not carry an amount key at all`);
+        assert.strictEqual('unitAmount' in result, false, `${code} is percent-based: it must not carry an amount key at all`);
       } else {
-        assert.strictEqual(result.amount, entry.amount, `${code} should report its amount`);
+        assert.strictEqual(result.unitAmount, entry.unitAmount, `${code} should report its amount`);
         assert.strictEqual('percent' in result, false, `${code} is amount-based: it must not carry a percent key at all`);
       }
 
@@ -67,9 +67,9 @@ describe('Discount codes: the validate() contract', () => {
     // params, the order email's promo line), so a code carrying both, or
     // neither, has no defined meaning at any of them.
     for (const [code, entry] of Object.entries(DISCOUNT_CODES)) {
-      const shapes = [entry.percent, entry.amount].filter((v) => v !== undefined);
+      const shapes = [entry.percent, entry.unitAmount].filter((v) => v !== undefined);
 
-      assert.strictEqual(shapes.length, 1, `${code} should declare exactly one of percent/amount, found ${shapes.length}`);
+      assert.strictEqual(shapes.length, 1, `${code} should declare exactly one of percent/unitAmount, found ${shapes.length}`);
       assert.ok(shapes[0] > 0, `${code}'s discount should be a positive number`);
     }
   });

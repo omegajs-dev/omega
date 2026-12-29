@@ -1,7 +1,9 @@
 /**
  * Test: the frequent cron starts a job again that failed or was left behind, gives up after
- * the fifth try, and leaves one that came in long ago alone. One sweep serves both kinds of
- * job, a payment provider's webhook and the slow work of a sign-up, so each case runs on both.
+ * the fifth try, and leaves one that came in long ago alone. One sweep serves a payment
+ * provider's webhook, the slow work of a sign-up and the deletion of a person's documents, so
+ * each case runs on all three. A brand's background job goes by its own numbers: cut off once
+ * it runs again, twice it ends as failed.
  *
  * The real scheduled function over a project of the case's own on the emulator, where no
  * trigger answers a job put back. A job's age is Firestore's own time of its last write, so
@@ -12,6 +14,8 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { signupLane } = require('../lib/_signup-lane.js');
+const { jobsLane, jobDoc, usedTimes, personOf } = require('../lib/_jobs-lane.js');
+const { meetAtReads } = require('../lib/_firestore-faults.js');
 
 const MINUTE = 60 * 1000;
 const DAY = 24 * 60 * MINUTE;
@@ -22,6 +26,7 @@ const KINDS = {
     id, provider: 'test', owner: 'ada', raw: { id }, event: { type: 'customer.subscription.updated', category: 'subscription', resourceType: 'subscription', resourceId: 'sub-1' }, metadata: { created: stamp() },
   }),
   'users-signups': (id) => ({ id, owner: id, done: {}, metadata: { created: stamp() } }),
+  'users-deletions': (id) => ({ id, owner: id, metadata: { created: stamp() } }),
 };
 
 /** What the sweep decides about, of one job. */
@@ -108,3 +113,63 @@ for (const [collection, build] of Object.entries(KINDS)) {
     });
   });
 }
+
+describe('the sweep of background jobs', () => {
+  /** A project holding a job of Ada's in each state, by name, each counted as an essay, 31 minutes after. */
+  const holding = async (t, states) => {
+    const jobs = Object.entries(states).map(([id, state]) => [`background-jobs/${id}`, jobDoc(id, state)]);
+    const lane = await jobsLane(t, { docs: { ...Object.fromEntries(jobs), 'users/ada': personOf('ada', usedTimes('essays', jobs.length)) } });
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() + (31 * MINUTE) });
+
+    return lane;
+  };
+
+  test('a job that waits or was cut off, untouched for 31 minutes, is started again with no part of the last run, and stays counted', async (t) => {
+    const lane = await holding(t, { waiting: {}, running: { status: 'processing', progress: 'Once upon' } });
+
+    await lane.sweep();
+
+    const jobs = [await lane.job('waiting'), await lane.job('running')];
+    assert.deepStrictEqual(jobs.map(({ status, retryCount, progress, error }) => ({ status, retryCount, progress, error })), [
+      { status: 'pending', retryCount: 1, progress: null, error: null },
+      { status: 'pending', retryCount: 1, progress: null, error: null },
+    ]);
+    assert.deepStrictEqual(await lane.used(), [2, 2, 2]);
+  });
+
+  test('a job cut off for the second time ends as failed and gives its use back once, also when two sweeps meet', async (t) => {
+    const lane = await holding(t, { waiting: { retryCount: 1 }, running: { status: 'processing', retryCount: 1, progress: 'Once upon' } });
+    meetAtReads(lane.admin, 2, ['background-jobs/running']);
+
+    await Promise.all([lane.sweep(), lane.sweep()]);
+    await lane.sweep();
+
+    for (const id of ['waiting', 'running']) {
+      const { status, error, progress, use } = await lane.job(id);
+      assert.deepStrictEqual({ status, error, progress, use }, { status: 'failed', error: 'This was cut off twice and was stopped. Please try again.', progress: null, use: null }, id);
+    }
+    assert.deepStrictEqual(await lane.used(), [0, 0, 0]);
+  });
+
+  test('a job left behind by an account that is turned off by now is not started again: it ends as failed and says so, and its use is given back', async (t) => {
+    const lane = await holding(t, { waiting: {}, running: { status: 'processing', progress: 'Once upon' } });
+    await lane.admin.firestore().doc('users/ada').update({ 'auth.disabled': true });
+
+    await lane.sweep();
+
+    for (const id of ['waiting', 'running']) {
+      const { status, error, progress, use } = await lane.job(id);
+      assert.deepStrictEqual({ status, error, progress, use }, { status: 'failed', error: 'This account has been disabled. Please contact support.', progress: null, use: null }, id);
+    }
+    assert.deepStrictEqual(await lane.used(), [0, 0, 0]);
+  });
+
+  test('a job that threw is left as it ended', async (t) => {
+    const lane = await holding(t, { threw: { status: 'failed', error: 'Pick another topic', use: null } });
+    const ended = await lane.job('threw');
+
+    await lane.sweep();
+
+    assert.deepStrictEqual(await lane.job('threw'), ended);
+  });
+});

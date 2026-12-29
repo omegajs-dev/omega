@@ -2,39 +2,21 @@
   "rules": {
     // ========== OMEGA Rules (v0.0.0) ==========
 
-    // A client reads, creates, changes and deletes its own records alone: the ones whose uid is its own.
-    // gatherings says what sessions says, word for word: this kind of file cannot share a text.
+    // A client reads, creates, changes and deletes its own records alone: the ones it is the owner of.
     "sessions": {
       ".read": false,
       ".write": false,
       "$room": {
-        // A list is asked for by uid, the caller's own
-        ".read": "auth != null && query.orderByChild == 'uid' && query.equalTo == auth.uid",
+        // A list is asked for by owner, the caller's own id
+        ".read": "auth != null && query.orderByChild == 'owner' && query.equalTo == auth.uid",
         ".write": false,
-        ".indexOn": ["uid"],
+        ".indexOn": ["owner"],
         "$id": {
-          ".read": "auth != null && data.child('uid').val() == auth.uid",
+          ".read": "auth != null && data.child('owner').val() == auth.uid",
           // The record there now, if any, and the one the write leaves, if any, are the caller's
           ".write": "auth != null
-            && (!data.exists() || data.child('uid').val() == auth.uid)
-            && (!newData.exists() || newData.child('uid').val() == auth.uid)"
-        }
-      }
-    },
-    "gatherings": {
-      ".read": false,
-      ".write": false,
-      "$room": {
-        // A list is asked for by uid, the caller's own
-        ".read": "auth != null && query.orderByChild == 'uid' && query.equalTo == auth.uid",
-        ".write": false,
-        ".indexOn": ["uid"],
-        "$id": {
-          ".read": "auth != null && data.child('uid').val() == auth.uid",
-          // The record there now, if any, and the one the write leaves, if any, are the caller's
-          ".write": "auth != null
-            && (!data.exists() || data.child('uid').val() == auth.uid)
-            && (!newData.exists() || newData.child('uid').val() == auth.uid)"
+            && (!data.exists() || data.child('owner').val() == auth.uid)
+            && (!newData.exists() || newData.child('owner').val() == auth.uid)"
         }
       }
     },

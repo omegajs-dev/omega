@@ -199,6 +199,19 @@ function resolveTargetCustomOwned(entry) {
 }
 
 /**
+ * The check the brand-root deploy runs on one website, IN-PROCESS, before
+ * anything is written: `@omega.js/web/deploy`'s `refuseSharedAddresses`, which
+ * throws on two files with one address.
+ *
+ * @param {object} entry - A discoverTargets entry of a website ({ name, dir, path, target, custom, projectType }).
+ * @returns {{ kind: 'framework'|'skip'|'error', framework?: string,
+ *   refuseSharedAddresses?: Function, detail?: string }}
+ */
+function resolveTargetAddressCheck(entry) {
+  return resolveTargetEntry(entry, 'deploy', 'refuseSharedAddresses', 'a custom target has no pages of omega\'s');
+}
+
+/**
  * Load one named export of a target's framework subpath, from where the
  * target declares the dependency. The one mechanism behind the in-process
  * entries (the scaffold, the migration), so their answers cannot drift.
@@ -241,4 +254,4 @@ function resolveTargetEntry(entry, subpath, exported, customDetail) {
   return { kind: 'framework', framework: target.name, [exported]: loaded };
 }
 
-module.exports = { resolveFrameworkBin, resolveFrameworkPackage, isFrameworkScript, resolveTargetRun, resolveTargetCommand, resolveTargetScaffold, resolveTargetMigrate, resolveTargetCustomOwned };
+module.exports = { resolveFrameworkBin, resolveFrameworkPackage, isFrameworkScript, resolveTargetRun, resolveTargetCommand, resolveTargetScaffold, resolveTargetMigrate, resolveTargetCustomOwned, resolveTargetAddressCheck };

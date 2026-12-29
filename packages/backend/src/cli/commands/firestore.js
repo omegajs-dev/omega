@@ -4,6 +4,9 @@ const { confirm } = require('@omega.js/devkit/prompt');
 const { initFirebase } = require('./firebase-init');
 const { resolveTarget } = require('../utils/target');
 
+// Loaded at the call: every verb loads this file, and firebase-admin is a peer a fresh target may lack
+const firestoreJson = () => require('../../omega/helpers/firestore-json.js');
+
 class FirestoreCommand extends BaseCommand {
   async execute() {
     const argv = this.main.argv;
@@ -75,7 +78,7 @@ class FirestoreCommand extends BaseCommand {
         return;
       }
 
-      this.output({ id: doc.id, path: doc.ref.path, data: doc.data() }, argv);
+      this.output({ id: doc.id, path: doc.ref.path, data: firestoreJson().toJson(doc.data()) }, argv);
     } catch (error) {
       this.logError(`Failed to read document: ${error.message}`);
     }
@@ -105,7 +108,8 @@ class FirestoreCommand extends BaseCommand {
     const merge = argv.merge !== false; // merge by default, --no-merge to overwrite
 
     try {
-      await admin.firestore().doc(docPath).set(data, { merge });
+      const firestore = admin.firestore();
+      await firestore.doc(docPath).set(firestoreJson().documentFromJson(data, { firestore }), { merge });
       this.logSuccess(`Document written to ${target}: ${docPath} (merge: ${merge})`);
       this.output(data, argv);
     } catch (error) {
@@ -154,7 +158,7 @@ class FirestoreCommand extends BaseCommand {
       const results = snapshot.docs.map(doc => ({
         id: doc.id,
         path: doc.ref.path,
-        data: doc.data(),
+        data: firestoreJson().toJson(doc.data()),
       }));
 
       this.log(chalk.gray(`  Found ${results.length} document(s)\n`));

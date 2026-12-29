@@ -1,11 +1,13 @@
 /**
- * Which config product a payment resource names, for every provider library.
+ * Which config product a payment resource names and what was charged for it, for every
+ * provider library.
  *
  * A resource whose product matches no config.payment.products entry is our own broken
  * invariant: the checkout stamps the product on everything it creates. So it fails
  * where it is read, permanently, and is never turned into another product
  * (docs/backend/payment-system.md § Product Resolution).
  */
+const { brandCurrency, moneyOf } = require('./money.js');
 
 /**
  * The one shape every provider's product match returns
@@ -59,21 +61,67 @@ function productById(productId, config, { provider, resourceType, resourceId }) 
 }
 
 /**
- * Resolve the display price for a product/frequency from config
+ * What the config says a product costs at a frequency
  *
  * @param {string} productId - Product ID (e.g., 'premium')
  * @param {string} frequency - 'monthly', 'annually', or 'once'
  * @param {object} config - App config
- * @returns {number} Price amount (e.g., 4.99) or 0
+ * @returns {number} A whole number in the currency's smallest unit (e.g., 499), or 0
  */
-function resolvePrice(productId, frequency, config) {
-  const product = config.payment?.products?.find(p => p.id === productId);
+function resolveUnitAmount(productId, frequency, config) {
+  const product = config.payment?.products?.find((p) => p.id === productId);
 
-  if (!product || !product.prices) {
-    return 0;
-  }
-
-  return product.prices[frequency] || 0;
+  return product?.unitAmount?.[frequency] || 0;
 }
 
-module.exports = { toProduct, productById, unresolvedProduct, resolvePrice };
+// Whether a record says what was charged: it takes the amount and its currency
+const namesCharge = (charged) => Number.isInteger(charged?.unitAmount) && !!charged.currency;
+
+/**
+ * What was charged: the record's own amount and currency when it names both, else the
+ * config's of today. The two are never mixed, so no amount gets another's currency.
+ *
+ * @param {object|null} charged - `{ unitAmount, currency }` as the record names them: the
+ *   payment service's of a plan, the checkout's intent of a thing bought once
+ * @param {object} options
+ * @param {string} options.productId - Product ID (e.g., 'premium')
+ * @param {string} options.frequency - 'monthly', 'annually', or 'once'
+ * @param {object} options.config - App config
+ * @returns {{ unitAmount: number, currency: string }} The currency in capital letters
+ */
+function resolveCharge(charged, { productId, frequency, config }) {
+  if (namesCharge(charged)) {
+    return { unitAmount: charged.unitAmount, currency: charged.currency.toUpperCase() };
+  }
+
+  return { unitAmount: resolveUnitAmount(productId, frequency, config), currency: brandCurrency(config) };
+}
+
+/**
+ * resolveCharge() of a subscription, whose record should always say it: one that names no
+ * single amount (a price in tiers made by hand) is one warning line.
+ *
+ * @param {object|null} charged - `{ unitAmount, currency }` as the payment service names them
+ * @param {object} options - resolveCharge()'s own, and:
+ * @param {string} options.provider - Provider name (e.g. 'stripe')
+ * @param {string} options.resourceId - The subscription's id at the provider
+ * @param {object} [options.ctx] - The run's Context (default: the console)
+ * @returns {{ unitAmount: number, currency: string }}
+ */
+function resolveSubscriptionCharge(charged, { provider, resourceId, ctx, ...options }) {
+  const charge = resolveCharge(charged, options);
+
+  if (!namesCharge(charged)) {
+    const message = `${provider} subscription ${resourceId} names no single amount, so its record takes the config's: ${moneyOf(charge)} for ${options.productId}/${options.frequency}`;
+
+    if (ctx) {
+      ctx.warn(message);
+    } else {
+      console.warn(`[@omega.js/backend:payment:products] ${message}`);
+    }
+  }
+
+  return charge;
+}
+
+module.exports = { toProduct, productById, unresolvedProduct, resolveUnitAmount, resolveCharge, resolveSubscriptionCharge };

@@ -3,12 +3,13 @@
  * Triggered when a user upgrades or downgrades their plan (product A → product B, both active + paid)
  */
 import { sendOrderEmail, formatDate } from '../send-email.js';
+import { currencyOf } from '../../../../../libraries/payment/money.js';
 
 export default async function ({ ctx, before, after, order, uid, userDoc }) {
   // Direction comes from what the plan costs, and only when the two prices are
   // comparable — different billing cadences are not, and product IDs never were.
-  const beforePrice = Number(before.payment?.price) || 0;
-  const afterPrice = Number(after.payment?.price) || 0;
+  const beforePrice = before.payment?.unitAmount || 0;
+  const afterPrice = after.payment?.unitAmount || 0;
   const comparable = before.payment?.frequency === after.payment?.frequency && beforePrice !== afterPrice;
   const direction = comparable
     ? (afterPrice > beforePrice ? 'upgrade' : 'downgrade')
@@ -30,7 +31,8 @@ export default async function ({ ctx, before, after, order, uid, userDoc }) {
           ...order.unified,
           previous: {
             product: before.product,
-            price: before.payment?.price || 0,
+            unitAmount: before.payment?.unitAmount ?? null,
+            currency: currencyOf(before.payment),
           },
         },
         _computed: {

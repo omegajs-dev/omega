@@ -30,6 +30,9 @@ export const TRACKING_CONSENT_CATEGORIES = ['analytics', 'marketing'];
 
 const listeners = new Set();
 
+// The record the listeners last heard, null until the first one asks to
+let lastHeard = null;
+
 /**
  * The stored record, or null when there is no decision this version can honor.
  * @returns {object|null}
@@ -104,31 +107,50 @@ export function setTrackingConsent(choices) {
 }
 
 /**
- * Forget the decision — the visitor reopened the banner to answer again. The
- * region default applies until they do.
- * @returns {object} the consent now in effect
- */
-export function clearTrackingDecision() {
-  omega.storage.remove(TRACKING_CONSENT_KEY);
-
-  const record = getTrackingConsent();
-  notify(record);
-
-  return record;
-}
-
-/**
- * Subscribe to consent changes. Called with the record now in effect.
+ * Subscribe to consent changes, wherever the visitor made them: on this page, in another
+ * tab, or on a page they came Back from. Called with the record now in effect.
  * @param {Function} listener
  * @returns {Function} unsubscribe
  */
 export function onTrackingConsentChange(listener) {
+  if (!lastHeard) {
+    followOtherPages();
+  }
   listeners.add(listener);
 
   return () => listeners.delete(listener);
 }
 
+/**
+ * Read the record again where another page can have changed it: the browser says so to every
+ * other tab, and brings a page back out of its cache as it was left.
+ */
+function followOtherPages() {
+  lastHeard = getTrackingConsent();
+
+  const readAgain = () => {
+    const record = getTrackingConsent();
+
+    // The blob in storage changes for many reasons, and most are no answer
+    if (TRACKING_CONSENT_CATEGORIES.some((category) => record[category] !== lastHeard[category])) {
+      notify(record);
+    }
+  };
+
+  window.addEventListener('storage', readAgain);
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) {
+      readAgain();
+    }
+  });
+}
+
 function notify(record) {
+  // With no listener yet there is nothing to keep: the first one reads what is in effect then
+  if (lastHeard) {
+    lastHeard = record;
+  }
+
   listeners.forEach((listener) => {
     // One broken listener never costs the others their update — and never
     // costs the visitor the choice they just made.

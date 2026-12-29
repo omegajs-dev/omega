@@ -63,14 +63,14 @@
     "fs-jetpack": "^5.1.0",
     "json5": "^2.2.3",
     "minimatch": "^10.2.6",
-    "node-powertools": "^3.0.0",
+    "node-powertools": "^3.0.1",
     "opentype.js": "^2.0.0",
     "png2icons": "^2.0.1",
     "psl": "^1.15.0",
     "puppeteer": "^24.43.1",
     "sharp": "^0.35.3",
     "stripe": "^22.3.0",
-    "workkit-core": "^0.128.0",
+    "workkit-core": "^0.129.0",
     "ws": "^8.21.0"
   },
   "peerDependencies": {
@@ -85,7 +85,7 @@
     "@omega.js/account": "*",
     "@omega.js/config": "*",
     "@omega.js/devkit": "*",
-    "prepare-package": "^2.2.0"
+    "prepare-package": "^2.3.0"
   },
   "engines": {
     "node": ">=24"

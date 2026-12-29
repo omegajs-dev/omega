@@ -10,7 +10,7 @@ src/
     context/                          # Its concerns: logging, respond/redirect/report, authenticate, parse, client-info
     pipeline.js                       # The request pipeline: one ordered list of named steps
     router.js                         # omega_api dispatch: MCP, else the framework's route
-    framework-dirs.js                 # The framework's own routes/ and schemas/ paths (router, server, MCP tools)
+    framework-dirs.js                 # The framework's own routes/, schemas/ and jobs/ paths (router, server, MCP tools, background jobs)
     events.js                         # The event dispatcher (every trigger, omega.events.run())
     cron.js                           # The cron runner (framework jobs, then the consumer's hooks/cron/)
     server.js                         # Custom-server mode (projectType 'custom')
@@ -20,6 +20,7 @@ src/
       user.js                         # The User id generators
       usage.js                        # ctx.usage: the counted-feature gate
       analytics.js                    # ctx.analytics: GA4 integration
+      jobs.js                         # ctx.jobs: starts a background job
       metadata.js                     # ctx.metadata(): timestamps and tags
       settings.js                     # Schema loading and validation into ctx.data
     helpers/
@@ -31,7 +32,9 @@ src/
       guards.js                       # requireAdmin(): the 401 and the 403 of an admin's route
       web-target.js                   # Which website a request means, and the two calls that open it
       site-files/                     # A website's files: the repo on GitHub, or the folder on this computer
-      post-files.js                   # What a post's file says: date, slug, front matter, body
+      post-files.js                   # What a post's file says: date, slug, front matter, body, and which pictures it shows
+      post-address.js                 # Who has an address of a website's blog, and what a writer may do with it
+      firestore-json.js               # A document as JSON and back: a time, a place, a link, bytes and a vector keep their kind
     libraries/
       env.js                          # The one env reader
       look-up.js                      # lookUp(): who calls, a 503 when it fails. accountByEmail(): the account behind an address, which rejects
@@ -40,9 +43,22 @@ src/
       create-account.js               # omega.createAccount()
       confirm-address.js              # The link that confirms an address, by mail
       take-job.js                     # The claim on a job a trigger runs, so two events run it once
+      background-job.js               # A background job from its start to its end: runJob(), failJob(), its parts
+      job-files.js                    # The files of a background job, in the project's storage
+      bucket.js                       # The project's storage bucket, and what is said when there is none
+      existing-doc.js                 # updateExisting(), mergeExisting(): a write that brings no deleted document back
+      sessions.js                     # A person's open sessions, in the rooms a brand's own app writes into
+      person/                         # A person's data (personal-data.md)
+        records.js                    # The one search: whose `owner` they are, and what else names them
+        erase.js                      # erasePerson(): what goes and what stays without them
+        deletion-job.js               # The job of a deleted account, users-deletions/{uid}
+        goodbye.js                    # The mailing lists, the referrer's list, the conversion, the on-delete hook
+        copy.js                       # writeCopy(): their data as one JSON object, page by page
+        files.js                      # Their folder in the storage, the file of a copy, the link to it
+      in-time.js                      # inTime(): a piece of work whose answer is waited for, up to a limit
       signup/                         # The slow work of a sign-up, one file per part
       email/                          # Transactional and marketing email
-      ai/                             # OpenAI and Anthropic
+      ai/                             # OpenAI and Anthropic, and the reader of a reply in parts (ai-library.md)
       analytics/                      # Server-side conversion delivery
         conversions.js                # The one send path (GA4 MP, Meta CAPI, TikTok Events API)
         match-data.js                 # Attribution + identity: one match table per platform
@@ -50,6 +66,10 @@ src/
       payment/                        # Shared payment utilities
         order-id.js                   # Order ID generation (XXXX-XXXX-XXXX)
         order-summary.js              # What a buyer and an admin may see of an order
+        money.js                      # The brand's currency, and a stored sum as a text or a decimal
+        products.js                   # The product a payment names, and what was charged for it
+        discount-codes.js             # The codes, and what one leaves of a first charge
+        winback.js                    # The save offer, as a discount
         providers/                   # Payment provider libraries
           stripe.js                   # Stripe SDK init, fetchResource, toUnified*, resolvePriceId
           paypal.js                   # PayPal fetchResource, toUnified* (custom_id parsing)
@@ -59,16 +79,18 @@ src/
         before-create.js                # Disposable email blocking + IP rate limiting
         before-signin.js                # Runs the brand's hook, nothing else
         on-create.js                    # The account's base record
-        on-delete.js                    # User doc and job deletion + marketing cleanup
+        on-delete.js                    # Says the goodbye, then starts the deletion's job
         utils.js                        # Shared utilities (runAuthHook, resolveSignupLimit)
       cron/                             # Cron schedules and their jobs
         daily.js                        # Daily cron entry point
-        daily/{job}.js                  # Individual daily cron jobs (incl. trial-lapse-sweep.js, expire-paypal-cancellations.js)
+        daily/{job}.js                  # Individual daily cron jobs (incl. trial-lapse-sweep.js, expire-paypal-cancellations.js, prune-jobs.js, data-requests.js)
         frequent.js                     # Frequent cron entry point
         frequent/{job}.js               # Individual frequent cron jobs (incl. sweep-jobs.js)
         helpers/                        # The jobs' helpers: every file in a schedule's folder runs as a job
       firestore/                        # Firestore triggers
         users-signups/on-write.js       # Runs the parts of a sign-up's job
+        users-deletions/on-write.js     # Deletes all that a gone account left, and looks a second time
+        background-jobs/on-write.js     # Runs a background job
         payments-webhooks/              # Webhook processing pipeline
           on-write.js                   # Orchestrator: fetch→transform→transition→write
           analytics.js                  # Payment analytics tracking (GA4, Meta, TikTok)
@@ -77,7 +99,10 @@ src/
             send-email.js               # Shared email helper for handlers
             subscription/               # Subscription transition handlers
             one-time/                   # One-time payment transition handlers
+    jobs/                             # omega's own background jobs
+      data-copy.js                    # The copy of a person's data, for a data request that has waited
     routes/                           # Built-in routes
+      background-jobs/post.js         # POST /background-jobs - start a background job from a page
       user/
         activity/post.js              # POST /user/activity - the browser's part of a sign-up
         confirm-address/post.js       # POST /user/confirm-address - mail the confirm link
@@ -89,11 +114,13 @@ src/
         repo/content/                 # /admin/repo/content - read, write or delete one file of a website
         posts/                        # /admin/posts - Blog posts via GitHub
           get.js                      # GET /admin/posts - List the posts, or read one by its path
-          post.js                     # Extracts images, uploads to GitHub, rewrites body to @post/ format
-          put.js                      # PUT /admin/posts - Edit existing posts
+          post.js                     # POST /admin/posts - Make a post, its pictures stored beside it
+          put.js                      # PUT /admin/posts - Change what is sent of a post, its pictures included
           delete.js                   # DELETE /admin/posts - Delete a post and its pictures
+          store-pictures.js           # storePictures(): downloads, shrinks and names the pictures of a create and an edit
+          others-pictures.js          # unneededPictures(): which pictures no other post needs
           remove-post.js              # removePost(): what the delete takes away on each branch
-          render-post.js              # renderPost(): the one place that fills templates/post.html
+          render-post.js              # renderPost() fills templates/post.html, editFrontMatter() changes one value in it
           templates/
             post.html                 # Post frontmatter template
       marketing/
@@ -143,7 +170,9 @@ src/
     persona-*.js                      # Each persona's derived profile, subscription, usage, referrals
     account-create.js                 # Creating the personas on the emulator, each through a real sign-up
     cron-helper.js                    # emulator()'s cron.run(): runs a scheduled function
+    jobs-helper.js                    # emulator()'s jobs.run(): runs a background job in the suite's own process
     account-wipe.js                   # The pre-test wipe (Firestore flush, auth clear)
+    record-check.js                   # The check of the documents the suites left, by omega's field names
     order-fixtures.js                 # A persona's payments-orders record
     session-fixtures.js               # A persona's active sessions (Realtime Database)
 templates/
@@ -172,6 +201,10 @@ src/
   schemas/
     {endpoint}/
       index.js                        # Schema definition
+    jobs/{name}/post.js               # What a page may send to the background job {name}
+  jobs/
+    {name}.js                         # A background job: work that takes longer than a
+                                      # request may (background-jobs.md)
   events/
     {name}.js                         # OPTIONAL: handlers a custom trigger runs
                                       # through omega.events.run('{name}', payload)
@@ -181,7 +214,7 @@ src/
       before-signin.js                # Custom pre-signin checks (can block)
       on-create.js                    # Once the account exists (non-blocking)
       on-signup.js                    # Once the person agreed and the sign-up is done
-      on-delete.js                    # Post-deletion side effects (non-blocking)
+      on-delete.js                    # Once the account is gone, before its documents go (non-blocking)
     cron/
       daily/
         {job}.js                      # Custom daily jobs (async fn taking

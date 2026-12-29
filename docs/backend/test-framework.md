@@ -52,6 +52,7 @@ If you're writing `const mockX = {...}` to satisfy a function under test, STOP a
 ### The links of a mail
 
 - [test/lib/_mail-links.js](../../packages/backend/test/lib/_mail-links.js) reads a drawn mail's links as a mail app does: `hrefOf(html, words)` is the address of the one link that says these words, `valuesOf(address)` the values it carries, and `linkOf(html, words)` both, the `utm_` values apart from the rest. `webLinksOf(html)` answers each link to a website that way.
+- `textOf(html)` beside them answers the words of a mail as its reader sees them, one space between any two.
 
 ### A deploy
 
@@ -61,7 +62,8 @@ If you're writing `const mockX = {...}` to satisfy a function under test, STOP a
 
 ### A brand's repo on GitHub
 
-- `githubRepo({ main: files, 'omega-deploy': files })` ([test/lib/_github-repo.js](../../packages/backend/test/lib/_github-repo.js)) is a GitHub repo in memory, for a route that takes files away. A commit moves its branch, so a second call reads what the first one left.
+- `githubRepo({ main: files, 'omega-deploy': files })` ([test/lib/_github-repo.js](../../packages/backend/test/lib/_github-repo.js)) is a GitHub repo in memory, for a route that writes files or takes them away. A commit moves its branch, so a second call reads what the first one left.
+  - The first branch you name that is not `omega-deploy` is the default one, whatever its name. The host of a post's pictures is answered too, and `repo.pictures` lists each address that was asked for.
   - It refuses what GitHub refuses: a commit that deletes a file that is not there, and a move of a branch somebody else moved. `repo.on(matches, act)` makes one call fail.
 - `runAgainst(file, targets, data, { github })` ([test/lib/_cms-target-harness.js](../../packages/backend/test/lib/_cms-target-harness.js)) runs one route of a post or a file over it, and `deleteAgainst(targets, data, { github })` the delete of a post.
   - The helpers there run a deployed backend unless a case names another environment, since [no other asks GitHub](admin-post-route.md#on-your-own-computer).
@@ -123,7 +125,7 @@ npx omega test
 #### The machine home
 
 - The package's own run, against the bundled fixture or the sandbox brand's target, runs on a scratch home: the verb's `fixtureScratchHome` (`@omega.js/devkit/test/scratch-home`) takes an empty one before its first config load, so it, the runner, every suite and the emulator's workers record into a temp `OMEGA_HOME` and the machine's brand list stays as it was.
-- A consumer run, and a self-test against any other project `OMEGA_TEST_BOOT_PROJECT` names, keep the real home in the verb: it records its brand and reads the real list, which a sub-brand needs to find its parent.
+- A consumer run, and a self-test against any other project `OMEGA_TEST_BOOT_PROJECT` names, keep the real home in the verb: it records its brand and reads the real list, which a sub-brand needs to find its parent. A brand tested in the computer's temp folder leaves no line there ([company.md](../manager/company.md#a-copy-in-the-temp-folder)).
 - Every suite file runs on a throwaway home of its own, taken by the test door ([testing.md](../shared/testing.md)). Under the verb it starts with a copy of the verb's brand list, so a suite still finds a parent, and a temp brand a framework suite loads lands only in that copy.
   - A case that needs a brand list of its own hands the code an `env` naming one, `ownEnv({ OMEGA_HOME: mkTmp('my-home-') })` ([testing.md](../shared/testing.md#a-tests-environment)).
 - The function scan firebase-tools runs at an emulator boot or a deploy builds its own environment, with no `OMEGA_HOME`, so `Omega.initialize` records nothing in it (`FUNCTIONS_CONTROL_API` is `true` there); the verb that started it has already recorded the brand.
@@ -153,10 +155,12 @@ npx omega test
    - Its env is this process's with the run's over it: the resolved ports, the emulator hosts, `GCLOUD_PROJECT`, an opened lane's vars and `OMEGA_TEST_RUN`.
    - The `brand` scope starts in the target root; the `framework` scope, a self-test and a lane run start in the package root, the target's root in `OMEGA_TEST_TARGET_ROOT`.
    - In a consumer that package root is the install under the target's git-ignored `node_modules`, and `runScopes` reads it as in no work tree, so the kit still finds its suites ([devkit/index.md](../devkit/index.md#test-modules-srctest)).
+10. **The documents the suites left are held to omega's field names**, before the emulator goes ([the check](#the-check-of-the-documents)).
 
 The verb's exit:
 
 - It exits with the runner's code: 0 on a green run, non-zero on a failed case or a run error.
+- **A green run whose documents break the field names exits 1.** A red run keeps its own code and names the documents too.
 - A pre-flight failure ends the run before any suite with its reason printed once, on one `Pre-flight <step>: …` error line (`Pre-flight health check: …`), and exit 1.
 - A broken `test/_init.js` is one line naming the file and the cause, and exit 1 the same way.
 - **The runner ends with the verb.** A stop signal (SIGINT, SIGTERM, SIGHUP) sends the runner one SIGINT, then tears down an emulator the run booted, and the run answers 128 plus the signal's number.
@@ -174,6 +178,25 @@ The kit's runner's own rules ([testing.md](../shared/testing.md), the kit's `doc
 - **A case's limit is the kit's `CASE_TIMEOUT`** (120000 ms) unless its own `timeout` option says otherwise; a file's process lives at most the kit's `SUITE_TIMEOUT` (600000 ms) unless the file states its own with `suiteTimeout(<ms>)` ([shared/testing.md](../shared/testing.md#mirrored-suite-shape)).
 - **A file that registers no case fails the run**, naming it, as the kit does.
 - **Each file ends what it opened**: `emulator()` hangs an `after` hook on the file, which ends the file's rules context and deletes its firebase-admin apps, pass or fail.
+
+### The check of the documents
+
+- After the last suite the verb reads every collection of the emulator's Firestore, and holds each document to [the fields every document shares](firestore.md#the-fields-every-document-shares). A run of a few files is held to them as a whole one is.
+- Each fault is one error line. It names the first five documents and how many more there are:
+
+| The line | What to do |
+|---|---|
+| `essays: 2 documents have no owner (essays/a, essays/b). ...` | Store the person's id as `owner`, or `null` for nobody. A collection that belongs to nobody [goes into the config](firestore.md#a-collection-that-belongs-to-nobody) |
+| `essays/a: createdAt is called metadata.created.` | Store the field under the name the line gives |
+| `gifts/a: senderId holds a person's id, and omega's list has no field of that name. ...` | The document's own person is `owner`. A second one has the field the line names |
+| `gifts/a: members is no list of ids, ...` | Store the ids alone, as a list. The same goes for `seller`, a single id |
+| `orders/a: note.by holds the owner's id, and the deletion of their account leaves it there: the collection is kept. ...` | Name the field in the collection's `remove` ([an exception](personal-data.md#an-exception)) |
+| `orders/a/notes/b: by holds the owner's id, and the deletion of their account leaves it there: orders/a is kept, with all that lies below it.` | Leave the id out there. What lies below a kept document stays with it |
+
+- It knows a person's id by the accounts of the Auth emulator. `auth.uid` in an account's record is the id of its own `owner`, so it is no fault.
+- **So a suite that stores a document gives it an `owner` as a route does**, `owner: null` for nobody.
+- **What it does not see**: a document a suite deletes again before the end, a write no suite makes, and the Realtime Database.
+- A stopped run and a custom-server backend have no such check. A check that cannot read the emulator is an error line and a 1.
 
 ### Filtering tests
 
@@ -206,11 +229,14 @@ The decision (`decideEmulatorAdoption` in [src/cli/utils/emulator-adoption.js](.
 
 | Evidence | Outcome |
 |---|---|
-| This project's own live `.temp/ports.json`, else its `.temp/ports-test.json` of another test run, publishes that functions port | adopt (`ports-file`) |
+| Another test run of this project is up, and no `npm start` | `test-run`: never adopted, since each run empties its database at its start |
+| This project's own live `.temp/ports.json`, the one of `npm start`, publishes that functions port | adopt (`ports-file`) |
 | Locator project id **is** this project's | adopt (`project-match`) |
 | Locator project id is **another** project's | `project-mismatch` |
 | No locator, dead pid, or two live claims | `unidentified` |
 
+- `omega emulator` and `omega dev` count as `npm start`, and the stack of an end-to-end run counts as a test run's.
+- Beside another test run the verb says so: `Another test run of this project is up (hosting 25002), with a database of its own: starting one for this run.` [What two runs share](#two-runs-at-once) stays apart.
 - Nothing in the CLI's adoption decision aborts. An unadopted port means the run boots **its own** emulator, on [test ports](#the-ports-of-a-run).
 - Separately, the pre-flight's own project-mismatch check reads the health endpoint's `projectId` alone, and aborts a run pointed at the wrong project with "Stop the other emulator first".
 ```
@@ -222,8 +248,24 @@ The decision (`decideEmulatorAdoption` in [src/cli/utils/emulator-adoption.js](.
 
 - An emulator the run boots takes ports of its own, 20,000 above the usual ones ([#1663](https://github.com/omegajs-dev/omega/issues/1663)). So `npm start` keeps its ports while tests run, and two brands can run their tests at once ([config.md](../shared/config.md#port-auto-allocation-n7)).
 - The run prints them: `Test ports: auth 29099, functions 25001, hosting 25002 (npm start keeps the usual ones)`, with every port in it.
-- A port the config's `ports` section pins stays where it is pinned.
+- A port the config's `ports` section pins stays where it is pinned. So a target's own ports go there: `omega test` puts the usual ones back in its `firebase.json`.
 - An emulator the run adopts keeps the ports it has, so a suite never types a port. It reads `config.emulatorPorts` from [`emulator()`](#the-emulator-helpers), or `OMEGA_<NAME>_PORT`.
+
+### Two runs at once
+
+- **Two test runs of one target can run at the same time**, each with a database of its own. A run joins the stack of `npm start` alone.
+- What a run and its backend hand each other carries the port of the stack's hub in its name, `OMEGA_HUB_PORT`: no two stacks on a computer have the same.
+
+| File | What it holds |
+|---|---|
+| `.temp/test-emails-<hub port>.jsonl` | [The mails a test caught](#testing-mode-email-capture--how-a-test-reads-what-was-sent) |
+| `.temp/test-mode-<hub port>.json` | Whether real services are asked ([extended mode](#extended-mode-test_extended_mode)) |
+| `firebase.resolved-test-<hub port>.json` | The ports firebase-tools is to use. It stays when the stack has ended, with the text of `firebase.json` |
+
+- **`dist/` is one for both.** A stage writes only what differs, so a second run of the same code changes nothing in it ([build-system.md](build-system.md#staged-dist-output)).
+  - One exception: with a linked framework, an edit of it leaves a file of omega's own in `dist/`, `omega-reload-trigger.js`. The next stage removes that, so the functions of a stack the run joins load once more at its start.
+- `.temp/ports-test.json` is the first run's. A second one gets its ports in its environment alone, and leaves that file as it is.
+- **What still meets**: a target whose config pins its ports cannot run two at once, and the second stops and names the pin. Both write one `logs/test.log` and one `dist/emulator.log`, which the later start clears.
 
 ## The stack a suite resolves
 
@@ -248,7 +290,7 @@ What the runner wipes pre-test (in [src/test/account-wipe.js](../../packages/bac
 
 1. **The ENTIRE emulator Firestore**: every top-level collection, flushed recursively (`flushEmulatorFirestore()` → `listCollections()` + `recursiveDelete()`). The emulator DB is 100% test data, so a full flush is the simplest correct clean slate, with no per-collection allowlist to maintain. It runs only past [the guard](#the-seed-guard) below, so it can never wipe a real project.
 2. **Firebase Auth**: the project's whole auth store, cleared through the emulator's bulk clear, which fires no event.
-   - A refused clear ends the run with its reason. Nothing else clears accounts: a `deleteUser()` fires `auth:on-delete`, which runs late on a cold emulator and takes the new account's record with it.
+   - A refused clear ends the run with its reason. Nothing else clears accounts: a `deleteUser()` fires `auth:on-delete`, which runs late on a cold emulator, in the middle of the new accounts.
    - The bulk-clear URL names a **project**, and the emulator answers `200` for a project it has never heard of, so the id comes from the admin app this process reads and writes through (`resolveWipeProjectId()`), never a default.
    - A `GCLOUD_PROJECT` that disagrees with it aborts the wipe, and so does having no id at all. The run's env carries `GCLOUD_PROJECT` from the same config the emulator booted with.
 3. **Realtime Database**: the `_test` namespace removed in full (`admin.database().ref('_test').remove()`).
@@ -256,7 +298,7 @@ What the runner wipes pre-test (in [src/test/account-wipe.js](../../packages/bac
 - **The reset ends before any account is created:**
   - The seed first waits for the auth functions: `waitForAuthTriggers()` ([src/test/account-create.js](../../packages/backend/src/test/account-create.js)) creates one throwaway account and waits up to 60 seconds for its record. The wipe then clears that account with the rest.
   - It creates each account in one try and deletes none, so no auth event of the reset is left to run.
-  - The delete and recreate of one existing account is `recreateAccount()`, for `POST /test/reset-account` alone. Its waits (the delete, the new record, the sign-up's job) share 50 seconds, so a dead trigger's message reaches the caller before the hosting emulator ends the request at 60.
+  - The delete and recreate of one existing account is `recreateAccount()`, for `POST /test/reset-account` alone. Its waits ([the deletion's job](personal-data.md#how-the-deletion-runs) up to its first look, the new record, the sign-up's job) share 50 seconds, so a dead trigger's message reaches the caller before the hosting emulator ends the request at 60.
 - After the wipe the seed ensures the **`meta/stats`** doc (required for on-create batch writes) and creates the accounts, then `test/_init.js`'s `setup()` reseeds fixtures into the empty DB.
 
 ### The seed guard
@@ -295,7 +337,7 @@ Every seeded account is a **persona** usable two ways: backend tests authenticat
 - A persona's sign-up mails nothing and queues nothing, in any mode: its mails are marked as sent before the job runs.
 - A sign-up job that never completes ends the seed like a dead trigger does, with `The sign-up job of <email> never completed`.
 
-**A persona that holds a paid plan is one that BOUGHT it** ([#263](https://github.com/omegajs-dev/omega/issues/263)). Its seed is resolved against the brand catalog, never hand-typed: `subscription.payment` carries the price and cadence `config.payment.products[].prices` lists for that plan (the same read the unified transforms make), a live term expires at the end of the billing cycle it is on rather than a decade out, and a seed naming `payment.orderId` gets the matching `payments-orders` document stood up at seed time: the fixture the test cancel provider reads the plan off, the test webhook library rebuilds a provider subscription from, and the per-owner trial-eligibility query counts. One definition builds it everywhere (`buildOrderFixture`/`seedOrderFixture` in [src/test/order-fixtures.js](../../packages/backend/src/test/order-fixtures.js)): the boot seed, the flows lane, and the per-persona dev reset (`POST /test/reset-account`) all write the same record, and a project's own `test/_init.js` personas are seeded on the same terms, so a consumer persona naming an `orderId` gets its order too. A persona that bought nothing (`basic`, `journey-flows-trial`, the signup/consent set) stays deliberately hollow: any subscription order in its name would disqualify it from the trial its journey exists to prove.
+**A persona that holds a paid plan is one that BOUGHT it** ([#263](https://github.com/omegajs-dev/omega/issues/263)). Its seed is resolved against the brand catalog, never hand-typed: `subscription.payment` carries the price and cadence `config.payment.products[].unitAmount` lists for that plan, and the brand's currency, a live term expires at the end of the billing cycle it is on rather than a decade out, and a seed naming `payment.orderId` gets the matching `payments-orders` document stood up at seed time: the fixture the test cancel provider reads the plan off, the test webhook library rebuilds a provider subscription from, and the per-owner trial-eligibility query counts. One definition builds it everywhere (`buildOrderFixture`/`seedOrderFixture` in [src/test/order-fixtures.js](../../packages/backend/src/test/order-fixtures.js)): the boot seed, the flows lane, and the per-persona dev reset (`POST /test/reset-account`) all write the same record, and a project's own `test/_init.js` personas are seeded on the same terms, so a consumer persona naming an `orderId` gets its order too. A persona that bought nothing (`basic`, `journey-flows-trial`, the signup/consent set) stays deliberately hollow: any subscription order in its name would disqualify it from the trial its journey exists to prove.
 
 ### Marketing-provider cleanup
 
@@ -371,12 +413,13 @@ Several routes/handlers skip external API calls (Beehiiv, Stripe webhooks, dispu
   - a SendGrid campaign is sent for real, to omega's own test address alone, whatever audience it asked for ([marketing-campaigns.md](marketing-campaigns.md#test-mode));
   - the monthly prune of a brand's contacts does nothing ([marketing-campaigns.md](marketing-campaigns.md#contact-pruning)).
 
-**@omega.js/backend propagates the mode to BOTH spawned environments, the distinctive @omega.js/backend detail.** The mode reaches (1) the **kit's runner and every suite process** (`runScopes` hands them the command's env, so `TEST_EXTENDED_MODE` carries through) AND (2) the **running emulator's function workers** (via the `.temp/test-mode.json` shared state file written pre-flight by `src/test/utils/test-mode-file.js`, allowlisted in `SYNCED_ENV_KEYS`). That's why a single `--extended` on the test command flips both the runner's in-source gates and the live emulator without restarting it.
+**@omega.js/backend propagates the mode to BOTH spawned environments, the distinctive @omega.js/backend detail.** The mode reaches (1) the **kit's runner and every suite process** (`runScopes` hands them the command's env, so `TEST_EXTENDED_MODE` carries through) AND (2) the **running emulator's function workers** (via the stack's own [`.temp/test-mode-<hub port>.json`](#two-runs-at-once), written by `src/test/utils/test-mode-file.js`, allowlisted in `SYNCED_ENV_KEYS`). That's why a single `--extended` on the test command flips both the runner's in-source gates and the live emulator without restarting it.
 
 The marketing library gates at the SSOT level: `Marketing.add()`, `Marketing.sync()`, and `Marketing.remove()` each answer `{}` when `isCapturing(ctx)` says so, before touching any provider. Callers (auth `onDelete`, webhook providers, contact-delete route) inherit the gate for free: do NOT rely on a per-caller guard for provider safety; add the gate to the library method itself when introducing a new provider-touching method.
 
-- **Live sync: no env coordination across terminals.** The flag flows by itself from the test command to the running emulator, through a small shared file, `<projectRoot>/.temp/test-mode.json`. So you set it on **the test command** alone, and the emulator follows.
-  - The test command writes the file before it starts anything.
+- **Live sync: no env coordination across terminals.** The flag flows by itself from the test command to the running emulator, through a small file of that stack, `<projectRoot>/.temp/test-mode-<hub port>.json`. So you set it on **the test command** alone, and the emulator follows.
+  - Each start of a stack writes the file once its ports are known, before firebase-tools starts, and so does a test command that joins one.
+  - A stack somebody started by hand with firebase-tools has no `OMEGA_HUB_PORT`, so `--extended` does not reach its functions. Start `npx omega emulator` in its place.
   - The emulator's function workers follow it through [omega's one watcher](../devkit/index.md#the-one-file-watcher) and change `TEST_EXTENDED_MODE` in their instance's env (`process.env`) in place, about half a second later at the latest.
 
 ```bash
@@ -402,7 +445,7 @@ The test command also confirms the mode in its own output (`Test mode: extended 
 
 **Allowlist.** Only env vars listed in `SYNCED_ENV_KEYS` (`src/test/utils/test-mode-file.js`) flow through. Today: `TEST_EXTENDED_MODE`. Add a key there to make a new env var live-syncable across terminals. The allowlist exists to prevent accidentally syncing process-specific vars (`FIRESTORE_EMULATOR_HOST`) or sensitive ones (API keys).
 
-**Preferred flow: set the flag on the test command.** Every `npx omega test` invocation overwrites the shared state file with whatever flags it was called with, and the emulator follows live. This is the recommended pattern — start the emulator once with no flag, leave it running, control the mode from your test invocations.
+**Preferred flow: set the flag on the test command.** Every `npx omega test` that joins the emulator writes the mode it was called with, and the emulator follows live. This is the recommended pattern: start the emulator once with no flag, leave it running, control the mode from your test invocations.
 
 ```bash
 # Recommended
@@ -423,7 +466,10 @@ npx omega test ...                                 # ← this still flips it bac
 
 Extended mode's counterpart: **outside** extended mode, `Transactional.send()` does not call SendGrid at all — it RECORDS the email it built and returns `{ status: 'captured' }` ([#774](https://github.com/omegajs-dev/omega/issues/774)). The seam sits past `build()`, so the brand, the recipients, the template data and the MJML render are the real ones: a template that throws fails a test instead of reaching production. No caller gates itself on `ctx.isTesting()` around a send any more; the seam decides for all of them.
 
-The store is `<projectDir>/.temp/test-emails.jsonl`, one JSON record per line, beside `test-mode.json` and resolved the same way (the parent of `omega.cwd`, which is `<projectDir>/dist` in both processes: each suite's `emulator()` boots its instance there, and so do the emulator's function workers, since `dist` is the source directory `firebase.json` names), so the workers and the suites write and read the ONE store. Full rationale: the module header on [src/test/utils/email-capture.js](../../packages/backend/src/test/utils/email-capture.js), and [email-system.md](email-system.md#testing) § Testing.
+- The store is `<projectDir>/.temp/test-emails-<hub port>.jsonl`, one JSON record per line, [one for each stack](#two-runs-at-once). Where no stack is up, it is `test-emails.jsonl`.
+- Each suite's `emulator()` and the emulator's function workers run from `<projectDir>/dist` and know the hub's port, so both write and read the ONE store.
+
+Full rationale: the module header on [src/test/utils/email-capture.js](../../packages/backend/src/test/utils/email-capture.js), and [email-system.md](email-system.md#testing) § Testing.
 
 ```javascript
 const capture = require('../../dist/test/utils/email-capture.js');
@@ -495,7 +541,7 @@ The gate, in order — any failure is one skip line:
 npx omega test --lane=stripe-live
 ```
 
-What the lane does on the way in: creates the Stripe products and prices the brand's catalogue needs, **idempotently** and tagged `metadata.omega_lane`, so a rerun reuses the first run's objects. The fixtures match on interval + amount because that is all `resolvePriceId()` matches on — a config that has drifted from the account fails here rather than at a customer's checkout. Then it starts `stripe listen --latest --forward-to <hosting>/omega/payments/webhook?provider=stripe&key=<OMEGA_WEBHOOK_KEY>` and waits for the CLI's own ready line before firing anything, so no trigger can land before the tunnel exists.
+What the lane does on the way in: creates the Stripe products and prices the brand's catalogue needs, **idempotently** and tagged `metadata.omega_lane`, so a rerun reuses the first run's objects. The fixtures match on interval + amount + currency because that is all `resolvePriceId()` matches on: a config that has drifted from the account fails here rather than at a customer's checkout. Then it starts `stripe listen --latest --forward-to <hosting>/omega/payments/webhook?provider=stripe&key=<OMEGA_WEBHOOK_KEY>` and waits for the CLI's own ready line before firing anything, so no trigger can land before the tunnel exists.
 
 **Nothing prints a secret.** The gate's refusals name the KEY and the fix; the CLI's ready line carries a signing secret nothing here reads, and it is held back from the forwarder's own output.
 
@@ -588,7 +634,8 @@ describe('Submission lifecycle', () => {
 | `ctx` | A real `Context` on that instance (`ctx.ai`, `ctx.email`, `ctx.getEnvironment()`) |
 | `admin` | The Firebase Admin SDK, pointed at the run's emulator |
 | `cron` | `await cron.run(functionName)`: runs a scheduled function over the web, as Cloud Scheduler calls it, and settles when the run has ended. It rejects naming a function that does not answer 200. A job that fails inside the run is a line of the emulator's log, as in production |
-| `payments` | Product metadata resolved once from the brand config (`payments.products[id]`, `payments.stripeProductIds`) |
+| `jobs` | `await jobs.run(name, data, { uid, files })`: runs a [background job](background-jobs.md#in-a-test)'s file once in the suite's own process, and answers what a page would get at its end. It counts no use |
+| `payments` | Product metadata resolved once from the brand config: `payments.products[id]`, with its first price as `unitAmount` and `frequency`, and `payments.stripeProductIds` |
 
 - The instance boots as a runner host, `initialize({ runnerHost: true })`: config and the services load, and the Firebase init, the function wiring, the server and Sentry stay off ([src/test/runner-host.js](../../packages/backend/src/test/runner-host.js)).
 - **Each file ends what it opened**: the file's rules context and its firebase-admin apps end with the file, pass or fail.
@@ -654,14 +701,14 @@ All email tests live under `test/email/`, mirroring `src/omega/libraries/email/`
 | `content/link-values.test.js` | The values of every link in a finished mail and newsletter | No |
 | `content/utm-config.test.js` | The `utm_` values a brand's config sets, turns off or leaves to omega, on every kind of mail | No |
 | `content/brand-color.test.js` | The color of every email's button, links and brand name, from `brand.color` or omega's own | No |
-| `testing-capture.test.js` | The [testing-mode capture](#testing-mode-email-capture--how-a-test-reads-what-was-sent): the gate, the store, the summary, and the mailer's seam | No |
-| `transactional.test.js` | Transactional email building (output shape assertions) | No |
+| `transactional/testing-capture.test.js` | The [testing-mode capture](#testing-mode-email-capture--how-a-test-reads-what-was-sent): the gate, the store, the summary, and the mailer's seam | No |
+| `transactional/library.test.js` | Transactional email building (output shape assertions) | No |
 | `validation/rules.test.js` | Email format/disposable/corporate/local-part/typo/dns checks | No |
-| `transactional-send.test.js` | Single transactional send via SendGrid | Yes |
+| `transactional/send.test.js` | Single transactional send via SendGrid | Yes |
 | `campaigns/send.test.js` | One real campaign, and the clear that leaves nothing of it at SendGrid ([below](#a-live-campaign)) | Only its two live cases |
 | `campaigns/provider-off.test.js` | A due campaign or newsletter whose roles are off, and one of omega's own whose `recurring` switch is: nothing is written or asked, and the reason names the line or the key. A campaign that names no list goes out through SendGrid alone | No |
 | `campaigns/recurring.test.js` | Which of omega's own campaigns a run makes and puts right, by their switches, and what a run of the AI newsletter leaves | Only its live run |
-| `feedback-and-plain-send.test.js` | Feedback + plain template visual test sends | Yes |
+| `transactional/feedback-and-plain-send.test.js` | Feedback + plain template visual test sends | Yes |
 | `newsletter/templates.test.js` | Newsletter MJML rendering | No |
 | `newsletter/theme.test.js` | The newsletter's colors: from `brand.color`, from a written theme, or omega's own | No |
 | `newsletter/generate.test.js` | Full AI newsletter generation (5min timeout) | Yes |
@@ -729,9 +776,9 @@ project with `initializeTestEnvironment` — `test/lib/_environment.js` is the
 shared plumbing, and `test/rules/brand-merge.test.js` the worked example.
 
 - **Realtime Database rules** ride the same emulator through the same library, but not through the `rules` client, which is Firestore-only.
-  - `test/rules/sessions.test.js` covers both trees of omega's block, `sessions` and `gatherings`: they carry the same rules, so each of its cases runs on one room of each. What the block allows: [index.md](index.md#realtime-database-rules-omegas-block).
+  - `test/rules/sessions.test.js` covers the one tree of omega's block, `sessions`. What the block allows: [index.md](index.md#realtime-database-rules-omegas-block).
   - It loads `templates/database.rules.json`, the very file `ensureTarget()` writes into a brand, so there is no copy to drift.
-  - It opens its OWN emulator project, reads the Database emulator's port off `OMEGA_DATABASE_PORT`, and drives the trees with `context.database()`.
+  - It opens its OWN emulator project, reads the Database emulator's port off `OMEGA_DATABASE_PORT`, and drives the tree with `context.database()`.
   - The separate project id matters: the RTDB emulator keys a namespace by project id, so sharing the fixture's would overwrite the rules the fixture booted with, and `clearDatabase()` would wipe the personas' seeded sessions.
 
 ## Test Account Isolation (CRITICAL)
@@ -820,6 +867,7 @@ after(async () => {
 | `src/test/index.mjs` | The test door, `@omega.js/backend/test` |
 | `src/test/emulator.js` | `emulator()`: a suite's helpers, built once per file |
 | devkit's [`src/test/run-facts.js`](../../packages/devkit/src/test/run-facts.js) | The run's facts file (`OMEGA_TEST_RUN`), written by the verb, read by `emulator()` |
+| `src/test/record-check.js` | [The check of the documents](#the-check-of-the-documents): `checkRecords({ admin, records })` answers a line for each fault. `records` is the resolved config's, omega's own exceptions among them |
 | `src/test/runner-host.js` | firebase-admin and the instance booted as a runner host |
 | devkit's [`src/test/connect-trap.js`](../../packages/devkit/src/test/connect-trap.js) | The connect trap |
 | `src/utils/test-lanes.js` | `declaredLanes()`: the opt-in lane list |

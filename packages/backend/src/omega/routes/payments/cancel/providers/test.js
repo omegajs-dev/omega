@@ -72,9 +72,11 @@ module.exports = {
       trial_end: trialing ? now : null,
       items: TestLib.subscriptionItems({
         product: stripeProductId,
-        interval: 'month',
+        interval: TestLib.intervalOf(subscription?.payment?.frequency),
         periodStart: now - (30 * 86400),
         periodEnd: trialing ? now : periodEnd,
+        unitAmount: subscription?.payment?.unitAmount,
+        currency: subscription?.payment?.currency,
       }),
     };
 

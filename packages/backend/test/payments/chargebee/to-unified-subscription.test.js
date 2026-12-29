@@ -20,11 +20,12 @@ const { assertUnresolvedProduct } = require('../../lib/_unresolved-product.js');
 // Mock config matching the @omega.js/backend template
 const MOCK_CONFIG = {
   payment: {
+    currency: 'USD',
     products: [
       { id: 'basic', name: 'Basic', type: 'subscription', limits: { requests: 100 } },
       {
         id: 'pro', name: 'Pro', type: 'subscription',
-        prices: { monthly: 4.99, annually: 49.99 },
+        unitAmount: { monthly: 499, annually: 4999 },
         chargebee: {
           itemId: 'somiibo-pro',
           legacyPlanIds: ['somiibo-premium-monthly-1', 'somiibo-premium-annually-1'],
@@ -32,7 +33,7 @@ const MOCK_CONFIG = {
       },
       {
         id: 'plus', name: 'Plus', type: 'subscription',
-        prices: { monthly: 2.99, annually: 29.99 },
+        unitAmount: { monthly: 299, annually: 2999 },
         chargebee: {
           itemId: 'somiibo-plus',
           legacyPlanIds: [],
@@ -108,6 +109,24 @@ describe('Chargebee toUnifiedSubscription() transformation', () => {
     });
     assert.strictEqual(result.product.id, 'plus', 'Should resolve to plus');
     assert.strictEqual(result.product.name, 'Plus', 'Should have correct name');
+  });
+
+  test('an-item-whose-id-begins-with-another-items-id-is-its-own-product', async () => {
+    const config = {
+      payment: {
+        currency: 'USD',
+        products: [
+          { id: 'pro', name: 'Pro', type: 'subscription', unitAmount: { monthly: 999 }, chargebee: { itemId: 'pro' } },
+          { id: 'pro-plus', name: 'Pro Plus', type: 'subscription', unitAmount: { monthly: 1999 }, chargebee: { itemId: 'pro-plus' } },
+        ],
+      },
+    };
+    const boughtBy = (itemPriceId) => toUnifiedSubscription({ subscription_items: [{ item_price_id: itemPriceId }] }, { config }).product.id;
+
+    assert.strictEqual(boughtBy('pro-plus-monthly'), 'pro-plus', 'though `pro` stands first and begins it');
+    assert.strictEqual(boughtBy('pro-plus-monthly-eur'), 'pro-plus', 'in another currency too');
+    assert.strictEqual(boughtBy('pro-monthly'), 'pro');
+    assert.strictEqual(boughtBy('pro-monthly-eur'), 'pro');
   });
 
   // ─── Product resolution (Legacy Plans model) ───
@@ -207,6 +226,40 @@ describe('Chargebee toUnifiedSubscription() transformation', () => {
       },
       'a billing period unit the table lacks is refused, never read as no cadence',
     );
+  });
+
+  test('a-price-in-another-currency-names-the-same-product-and-cadence', async () => {
+    const result = toUnifiedSubscription({
+      subscription_items: [{ item_price_id: 'somiibo-plus-monthly-eur' }],
+    });
+    assert.strictEqual(result.product.id, 'plus', 'The currency behind the cadence names no other product');
+    assert.strictEqual(result.payment.frequency, 'monthly', 'and hides no cadence');
+  });
+
+  // ─── Price resolution ───
+  test('the-price-is-the-items-own-never-todays-config', async () => {
+    const result = toUnifiedSubscription({
+      subscription_items: [{ item_price_id: 'somiibo-pro-monthly', unit_price: 399 }],
+      currency_code: 'USD',
+    }, { config: { payment: { ...MOCK_CONFIG.payment, currency: 'EUR' } } });
+
+    assert.strictEqual(result.payment.unitAmount, 399, 'What the item bills, not the 4.99 it is sold at now');
+    assert.strictEqual(result.payment.currency, 'USD', 'In the currency it was bought in, not the one sold in now');
+  });
+
+  test('an-old-plans-price-is-its-own', async () => {
+    const result = toUnifiedSubscription(FIXTURE_LEGACY);
+
+    assert.strictEqual(result.payment.unitAmount, 1995, 'The plan\'s own plan_unit_price, not the config\'s 4.99');
+    assert.strictEqual(result.payment.currency, 'USD');
+  });
+
+  test('a-subscription-that-names-no-price-gets-the-configs', async () => {
+    const result = toUnifiedSubscription({
+      subscription_items: [{ item_price_id: 'somiibo-pro-monthly' }],
+    });
+    assert.strictEqual(result.payment.unitAmount, 499, 'Price should match config for pro/monthly');
+    assert.strictEqual(result.payment.currency, 'USD', 'And the currency beside it');
   });
 
   // ─── Trial resolution ───

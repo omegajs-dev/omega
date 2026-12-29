@@ -23,9 +23,10 @@ const { failWrites } = require('./_firestore-faults.js');
 // The brand config the transformers read products out of
 const CONFIG = {
   payment: {
+    currency: 'USD',
     products: [
       { id: 'basic', name: 'Basic', type: 'subscription' },
-      { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 4.99 }, stripe: { productId: '_test_premium' }, chargebee: { itemId: 'premium' } },
+      { id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { monthly: 499 }, stripe: { productId: '_test_premium' }, chargebee: { itemId: 'premium' } },
     ],
   },
 };
@@ -46,7 +47,7 @@ function subscriptionPayload({ uid, orderId, resourceId }) {
     metadata: { uid: uid, orderId: orderId },
     cancel_at_period_end: false,
     start_date: nowUNIX,
-    items: TestLib.subscriptionItems({ product: '_test_premium', interval: 'month', periodStart: nowUNIX, periodEnd: nowUNIX + 86400 }),
+    items: TestLib.subscriptionItems({ product: '_test_premium', interval: 'month', periodStart: nowUNIX, periodEnd: nowUNIX + 86400, unitAmount: 499, currency: 'usd' }),
   };
 }
 
@@ -169,7 +170,14 @@ function stripeAccount({ subscriptions = [], invoices = [], charges = [], paymen
     'subscriptions.retrieve': (id, params) => answer(find(id, 'subscription'), params?.expand),
     'subscriptions.cancel': (id) => ({ ...answer(find(id, 'subscription')), status: 'canceled' }),
     'subscriptions.update': (id, params) => ({ ...answer(find(id, 'subscription')), ...params }),
-    'refunds.create': (params) => ({ id: `re_${calls.length}`, object: 'refund', status: 'succeeded', ...params }),
+    // A refund is in the currency of the charge it gives back
+    'refunds.create': (params) => ({
+      id: `re_${calls.length}`,
+      object: 'refund',
+      status: 'succeeded',
+      currency: [...records.values()].find((r) => r.object === 'charge' && (params.charge ? r.id === params.charge : r.payment_intent === params.payment_intent))?.currency,
+      ...params,
+    }),
   };
 
   const sdk = {};
@@ -273,9 +281,9 @@ function requestReturning(responses, calls, { provider = 'paypal' } = {}) {
   };
 }
 
-/** PayPal's plan-list endpoint for catalog product `productId`, as the client asks for it */
+/** The first page of PayPal's plan list for catalog product `productId`, as the client asks for it */
 function paypalPlanList(productId) {
-  return `/v1/billing/plans?product_id=${productId}&page_size=20&total_required=true`;
+  return `/v1/billing/plans?product_id=${productId}&page_size=20&page=1&total_required=true`;
 }
 
 /**
@@ -289,7 +297,7 @@ function paidSubscription({ resourceId, orderId, provider = 'stripe' }) {
     product: { id: 'premium', name: 'Premium' },
     status: 'active',
     trial: { claimed: false },
-    payment: { provider: provider, resourceId: resourceId, orderId: orderId, frequency: 'monthly', price: 4.99 },
+    payment: { provider: provider, resourceId: resourceId, orderId: orderId, frequency: 'monthly', unitAmount: 499, currency: 'USD' },
   };
 }
 
@@ -324,7 +332,7 @@ function trialCandidate(provider, resourceId, expiredUNIX) {
       expires: stamp(expiredUNIX),
       trial: { claimed: true, expires: stamp(expiredUNIX) },
       cancellation: { pending: false, date: stamp(0) },
-      payment: { provider: provider, orderId: null, resourceId: resourceId, frequency: 'monthly', price: 4.99 },
+      payment: { provider: provider, orderId: null, resourceId: resourceId, frequency: 'monthly', unitAmount: 499, currency: 'USD' },
     },
   };
 }
@@ -332,7 +340,7 @@ function trialCandidate(provider, resourceId, expiredUNIX) {
 /**
  * Run the real trigger over a pending webhook doc, and read back every document it left
  * @param {object} options - The event's `uid`, `orderId`, `resourceId`, `eventId`, `eventType`, `resourceType`, `category`, `refundId` and
- *   `chargeId`, its `provider` (default: the test one), the `seed` documents by path, `authUids` (default: the subscriber), the instance's `env`
+ *   `chargeId`, its `provider` (default: the test one), the `seed` documents by path, `authUids` (default: the subscriber), the instance's `env` and `config` (default: CONFIG)
  * @param {string|function|null} [options.failPath] - The path whose write fails, or a `(path, data) => boolean`
  * @param {object|null} [options.payload] - The resource the envelope carries (default: an active subscription)
  * @param {object|null} [options.raw] - The whole envelope, for a provider that nests its resource outside `data.object`
@@ -341,7 +349,7 @@ function trialCandidate(provider, resourceId, expiredUNIX) {
  * @param {boolean} [options.previouslyCompleted] - Whether this doc already completed once (a redelivery, or the retry sweep)
  * @returns {Promise<{ store: Map, logs: string[], calls: object[], captures: object[] }>} `calls` is every line with its level
  */
-async function runTrigger({ uid, orderId, resourceId, eventId, eventType = 'customer.subscription.updated', resourceType = 'subscription', category = 'subscription', payload = null, raw = null, refundId = null, chargeId = null, seed = {}, failPath = null, authUids = null, reporting = true, provider = 'test', receivedUNIX = null, previouslyCompleted = false, env } = {}) {
+async function runTrigger({ uid, orderId, resourceId, eventId, eventType = 'customer.subscription.updated', resourceType = 'subscription', category = 'subscription', payload = null, raw = null, refundId = null, chargeId = null, seed = {}, failPath = null, authUids = null, reporting = true, provider = 'test', receivedUNIX = null, previouslyCompleted = false, config = CONFIG, env } = {}) {
   const resource = payload || subscriptionPayload({ uid, orderId, resourceId });
   const envelope = raw || { id: eventId, type: eventType, data: { object: resource } };
   const webhookDoc = {
@@ -363,7 +371,7 @@ async function runTrigger({ uid, orderId, resourceId, eventId, eventType = 'cust
     failWrites(own.admin, typeof failPath === 'function' ? failPath : (path) => path === failPath);
   }
 
-  const omega = ownOmega({ config: CONFIG, admin: own.admin, env });
+  const omega = ownOmega({ config, admin: own.admin, env });
   const { ctx, calls, logs } = ownContext(omega);
 
   // Sentry is a cloud, so its one handle on the instance is recorded rather than
@@ -425,7 +433,7 @@ function stripeRefund(ids) {
         cancel_at_period_end: false,
         start_date: nowUNIX - 40 * 86400,
         latest_invoice: ids.invoiceId,
-        items: TestLib.subscriptionItems({ product: '_test_premium', interval: 'month', periodStart: nowUNIX - 86400, periodEnd: nowUNIX + 29 * 86400 }),
+        items: TestLib.subscriptionItems({ product: '_test_premium', interval: 'month', periodStart: nowUNIX - 86400, periodEnd: nowUNIX + 29 * 86400, unitAmount: 499, currency: 'usd' }),
       }],
       invoices: [{
         id: ids.invoiceId,
@@ -450,7 +458,7 @@ function stripeRefund(ids) {
         productId: 'premium',
         provider: 'stripe',
         resourceId: ids.checkoutId,
-        unified: { product: { id: 'premium', name: 'Premium' }, status: 'completed', payment: { provider: 'stripe', orderId: ids.orderId, resourceId: ids.checkoutId, price: 4.99 } },
+        unified: { product: { id: 'premium', name: 'Premium' }, status: 'completed', payment: { provider: 'stripe', orderId: ids.orderId, resourceId: ids.checkoutId, unitAmount: 499, currency: 'USD' } },
       },
     };
   }

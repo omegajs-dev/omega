@@ -4,11 +4,14 @@
  * only on a PRESENT value; schema.js has the rule format). validateConfig() adds the
  * target's refinements, the sections that must hold an object, the `targets`
  * sanity (each key a dir-safe NAME, each entry a known `type`), `repo` and
- * web-only `hosting`, the brand's own authDomain, the price and feature shapes,
- * each connection provider's `max`, each desktop `protocols` entry, each app at Apple, a line
- * that takes the unsubscribe groups away, and secret-shaped keys. The schema is STRICT: a path
- * no rule declares is an error, naming `omega migrate`, the one code that knows an old name.
+ * web-only `hosting`, the brand's own authDomain, the currency, the price and feature shapes,
+ * each connection provider's `max`, each collection under `records`, each desktop `protocols`
+ * entry, each app at Apple, a line that takes the unsubscribe groups away, and secret-shaped
+ * keys. The schema is STRICT: a path no rule declares is an error, naming `omega migrate`, the
+ * one code that knows an old name.
  */
+
+const { isDeepStrictEqual } = require('node:util');
 
 const { appleAppErrors } = require('./apple-apps.js');
 const { TARGETS, assertTargetType, SHARED_SCHEMA, TARGET_SCHEMAS, isCustomTargetEntry } = require('./schema.js');
@@ -19,11 +22,18 @@ const { RESOLVED_COMPANY_KEYS } = require('./company.js');
 const { isPlainObject } = require('./merge.js');
 const { TARGET_NAME_PATTERN, TARGET_TYPES } = require('./targets.js');
 const { REPO_PROVIDERS, HOSTING_PROVIDERS } = require('./repo.js');
+const { COLLECTIONS } = require('./records.js');
 const { isDemoProject } = require('./demo.js');
 const { isCountedFeature } = require('@omega.js/account/features');
+const { currencyDigits, toUnitAmount, moneyText } = require('./amounts.js');
+const { TWO_SHAPES_ERROR, hasTwoShapes } = require('./offer-shape.js');
 const { SUBSCRIPTION_CADENCES } = require('./payment-cadences.js');
 const { resolvedBrandHost } = require('./brand-host.js');
 const { hasSwitch } = require('./switches.js');
+
+// Seven with three digits, which are on no payment service's list, and the two Stripe
+// counts with two digits they do not have
+const UNSOLD_CURRENCIES = ['BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND', 'ISK', 'UGX'];
 
 // Firebase's own default authDomain shape: a third-party host by definition
 const FIREBASE_AUTH_DOMAIN = /\.firebaseapp\.com$/;
@@ -296,6 +306,43 @@ function validateAuthDomain(config) {
 }
 
 /**
+ * The one currency of a brand. Its own three capital letters, since they stand on every
+ * record beside an amount, and one that every payment service counts the same way.
+ *
+ * @param {string} currency - `payment.currency` as resolved.
+ * @returns {string|null} The error, or null when omega sells in it.
+ */
+function currencyError(currency) {
+  if (UNSOLD_CURRENCIES.includes(currency)) {
+    return `config.payment.currency "${currency}" is not a currency omega sells in: the payment services count it in different ways`;
+  }
+
+  return Intl.supportedValuesOf('currency').includes(currency)
+    ? null
+    : `config.payment.currency "${currency}" is no currency: write its three capital letters, such as USD`;
+}
+
+/**
+ * The line for an amount somebody may have typed in whole dollars: under 50 cents, which
+ * the payment services take no charge of. 0 is free, and a currency without cents has none.
+ *
+ * @param {string} name - The amount, as the line names it.
+ * @param {number} unitAmount
+ * @param {string} currency
+ * @returns {string[]} The warning; empty for any other amount.
+ */
+function smallAmountWarnings(name, unitAmount, currency) {
+  if (currencyDigits(currency) === 0 || unitAmount <= 0 || unitAmount >= 50) return [];
+
+  const meant = toUnitAmount(unitAmount, currency);
+
+  return [
+    `${name} is ${moneyText(unitAmount, currency)}. Amounts are whole numbers in the smallest unit: `
+    + `write ${meant} for ${moneyText(meant, currency)}`,
+  ];
+}
+
+/**
  * The features catalog, and the values each product names against it: the two halves have
  * to agree or the promise a page renders is fiction. Three disagreements, each an error:
  *   - a value on an id the catalog does not define: the row silently vanishes;
@@ -423,6 +470,47 @@ function validateConnectionLimits(config) {
     .filter(([, entry]) => isPlainObject(entry) && entry.max !== undefined)
     .filter(([, entry]) => !Number.isInteger(entry.max) || entry.max < 1)
     .map(([provider, entry]) => `config.connections.${provider}.max must be a positive whole number (the most ${provider} accounts one user may link), got ${JSON.stringify(entry.max)}`);
+}
+
+/**
+ * Every collection under the backend's `records`: what sets it apart, and the reason. `ids`,
+ * `scan`, `nobody` and `files` are omega's own keys: a resolved config holds them as omega's
+ * list wrote them, and omega's `remove` too where a brand's `keep: false` lies over it.
+ *
+ * @param {object} config - The resolved config object.
+ * @returns {string[]} Errors; empty when the config passes.
+ */
+function validateRecords(config) {
+  const records = config ? getAtPath(config, 'records') : undefined;
+
+  if (!isPlainObject(records)) {
+    return [];
+  }
+
+  return Object.entries(records).flatMap(([collection, entry]) => {
+    const path = keyPath('records', collection);
+
+    if (!isPlainObject(entry)) {
+      return [wrongTypeLine(path, entry, 'object')];
+    }
+
+    const { owner, keep, remove = [], download = false, reason, ...others } = entry;
+    const isOmegas = (key) => isDeepStrictEqual(entry[key], COLLECTIONS[collection]?.[key]);
+    const isFields = Array.isArray(remove) && remove.every((field) => typeof field === 'string' && field);
+
+    return [
+      ...Object.entries({ owner, keep })
+        .filter(([, value]) => value !== undefined && typeof value !== 'boolean')
+        .map(([key, value]) => wrongTypeLine(keyPath(path, key), value, 'boolean')),
+      ...(isFields ? [] : [`config.${path}.remove must be a list of fields, such as ['address', 'request.ip']`]),
+      ...(!('remove' in entry) || keep === true || isOmegas('remove') ? [] : [`config.${path}.remove needs \`keep: true\` beside it: without it the whole document goes`]),
+      ...(download === false ? [] : [`config.${path}.download can only be false: every other collection is in the copy already`]),
+      ...(typeof reason === 'string' && reason.trim() ? [] : [`config.${path} needs a reason: one sentence that says why`]),
+      ...Object.keys(others)
+        .filter((key) => !isOmegas(key))
+        .map((key) => `config.${keyPath(path, key)} is not a key of a collection: those are owner, keep, remove, download and reason`),
+    ];
+  });
 }
 
 /**
@@ -658,18 +746,26 @@ function validateConfig(config, options) {
   const snapError = require('./platforms.js').snapNameError(config);
   if (snapError) errors.push(snapError);
 
+  // ─── the currency is one omega sells in ────────────────────────────────
+  // A wrong one names no amount below, so those lines read in the default's
+  const typedCurrency = config ? getAtPath(config, 'payment.currency') : undefined;
+  const hasCurrency = typeof typedCurrency === 'string';
+  const wrongCurrency = hasCurrency ? currencyError(typedCurrency) : null;
+  if (wrongCurrency) errors.push(wrongCurrency);
+  const currency = hasCurrency && !wrongCurrency ? typedCurrency : schemaRule('payment.currency').default;
+
   // ─── the winback offer is ONE shape ────────────────────────────────────
-  // The schema walker checks fields one at a time, so the pair rule lives here: two
-  // shapes on one offer would leave a provider to pick, so it fails the config instead.
+  // The schema walker checks fields one at a time, so the pair rule is asked here. The loader
+  // lets a stronger file's shape take a weaker one's place first (offer-shape.js).
   const winback = config ? getAtPath(config, 'payment.winback') : undefined;
-  if (isPlainObject(winback) && typeof winback.percent === 'number' && typeof winback.amount === 'number') {
-    errors.push('config.payment.winback sets both percent and amount — a save offer is one shape or the other, never both');
+  if (hasTwoShapes(winback)) errors.push(TWO_SHAPES_ERROR);
+  if (Number.isInteger(winback?.unitAmount)) {
+    warnings.push(...smallAmountWarnings('config.payment.winback.unitAmount', winback.unitAmount, currency));
   }
 
   // ─── a product price has ONE spelling ──────────────────────────────────
-  // Every reader takes the bare number. The browser bundle and the deployed backend share
-  // no resolver to settle the shape in, so it is settled HERE, in the one place both
-  // sides' catalog comes from: docs/shared/config.md § Validation.
+  // Every reader takes the bare whole number, and it is settled HERE, in the one place
+  // every side's catalog comes from: docs/shared/config.md § Validation.
   const products = config ? getAtPath(config, 'payment.products') : undefined;
   if (Array.isArray(products)) {
     products.forEach((product, index) => {
@@ -692,26 +788,27 @@ function validateConfig(config, options) {
 
       // A product sells only its type's keys: a subscription its cadences, a one-time product `once`
       const allowed = type === 'one-time' ? ['once'] : SUBSCRIPTION_CADENCES;
-      const prices = product.prices;
+      const { unitAmount } = product;
 
       // A subscription with no prices at all is the free tier; a one-time product always sells `once`
-      if (prices === undefined && type === 'subscription') {
+      if (unitAmount === undefined && type === 'subscription') {
         return;
       }
 
-      const priced = isPlainObject(prices) ? prices : {};
+      const priced = isPlainObject(unitAmount) ? unitAmount : {};
       Object.entries(priced).forEach(([key, value]) => {
         if (!allowed.includes(key)) {
           errors.push(`${productName} price "${key}" is not a ${type} price key: a ${type} product prices ${allowed.join(', ')}`);
           return;
         }
 
-        if (typeof value !== 'number') {
-          errors.push(
-            `${productName} price "${key}" must be a number: `
-            + `write \`${key}: 9.99\`, never \`${key}: { amount: 9.99 }\` (the two sides do not read the object shape the same)`,
-          );
+        const priceName = `${productName} unitAmount "${key}"`;
+        if (!Number.isInteger(value) || value < 0) {
+          errors.push(`${priceName} must be a whole number in the smallest unit of ${currency}: 999 is ${moneyText(999, currency)}`);
+          return;
         }
+
+        warnings.push(...smallAmountWarnings(priceName, value, currency));
       });
 
       if (!allowed.some((key) => key in priced)) {
@@ -725,6 +822,9 @@ function validateConfig(config, options) {
 
   // ─── each connection provider's account limit ──────────────────────────
   validateConnectionLimits(config).forEach((error) => errors.push(error));
+
+  // ─── each collection that is an exception to omega's field names ───────
+  validateRecords(config).forEach((error) => errors.push(error));
 
   // ─── each link type a desktop app adds has a name ──────────────────────
   validateLinkTypes(config).forEach((error) => errors.push(error));

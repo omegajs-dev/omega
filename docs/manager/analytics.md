@@ -23,6 +23,7 @@ The cross-framework event contract — the catalog, the placement rule, consent 
 - `analytics.providers.google.propertyId` / `.accountId` — the GA4 property. Missing, with
   credentials available, an interactive run offers the account + property selection/creation
   flow and lands both ids; without a propertyId the two google operations are filtered out.
+  - A new property reports in `payment.currency`, unless `analytics.providers.google.currency` names another. A property that is there already keeps its own.
   - A picked account is saved only once its new property is made: when Google refuses that property, the next run asks for the account again.
 - `targets.<name>.analytics.providers.google.id`, where each stream's measurement ID lands
   ([#417](https://github.com/omegajs-dev/omega/issues/417)): the per-surface override every

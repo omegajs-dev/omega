@@ -55,7 +55,6 @@ const MANAGER_DEFAULTS = {
         accountId: null,  // GA account number — console deep-links; the selection flow lands it
         propertyId: null, // GA4 property number — google operations skip until set (the selection/create flow lands it)
         timeZone: 'America/Los_Angeles', // GA4 property reporting time zone (used when the flow creates the property)
-        currency: 'USD',                 // GA4 property reporting currency (used when the flow creates the property)
         enhancedMeasurement: {
           streamEnabled: true,
           scrollsEnabled: true,
@@ -157,7 +156,7 @@ const MANAGER_DEFAULTS = {
         site: null,
       },
     },
-    products: [], // [{ id, name, type: 'subscription'|'one-time', prices: { monthly, annually, once }, trial: { days }, ... }]
+    products: [], // [{ id, name, type: 'subscription'|'one-time', unitAmount: { monthly, annually, once }, trial: { days }, ... }]
   },
 
   // Slapform contact form, for a Slapform operator only: it needs

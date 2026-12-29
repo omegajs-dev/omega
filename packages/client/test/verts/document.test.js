@@ -269,6 +269,14 @@ describe('vert-document', () => {
       assert.deepStrictEqual(elsewhere.posted, [], 'a host of another origin hears nothing');
     });
 
+    test('Vert Document Renderer > the document shell > reports for an id that would make a browser read past the script\'s end', async () => {
+      const id = '<!-- <script>';
+      const { posted } = await framed(doc.renderVertDocument({ id, title: 'A vert', height: 250, targetOrigin: 'https://brand.test' }));
+
+      assert.notStrictEqual(posted.length, 0, 'the load handler reported');
+      assert.deepStrictEqual([posted[0].type, posted[0].id], [doc.MESSAGE_DIMENSIONS, id]);
+    });
+
     test('Vert Document Renderer > the document shell > rounds a fractional card box UP, never cropping the last pixel row', async () => {
       const html = doc.renderVertDocument({ height: 250 }).replace('</style>', '.omega-vert { height: 125.4px; }</style>');
       const { posted, card } = await framed(html);

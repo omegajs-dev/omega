@@ -18,6 +18,7 @@ everything that depends on a backend.
 | `oauth-consent` | The OAuth consent screen (IAP brand): application title, support email, and the AUDIENCE (below). |
 | `service-account` | The project's Firebase Admin account, which deploys the functions and which they run as: made where it is missing, its rights granted ([below](#the-rights-a-functions-deploy-needs)), its key downloaded. Every IAM grant diffs the policy first. |
 | `hosting` | The default hosting site gets `api.{domain}`: ONE api domain, shared by every web target the brand runs ([#588](https://github.com/omegajs-dev/omega/issues/588)); DNS is written through Cloudflare. The main domain is NOT added: the website hosts on GitHub Pages. |
+| `edge-key` | Runs the edge service's step for [the edge key](edge.md#the-edge-key) once more, unless it ended well in this walk, since `hosting` has just put the API behind Cloudflare. It does nothing with no Cloudflare token, or for a brand that can have no key. |
 | `firestore` | The Firestore database (nam5 US multi-region) with Point-in-Time Recovery. |
 | `database` | The default Realtime Database instance (`{projectId}-default-rtdb`, us-central1). |
 | `authentication` | Identity Platform, email/password sign-in, email-enumeration privacy, anonymous auto-delete, the password policy and the authorized domains, all diffed via Identity Toolkit, plus [the sign-in providers](#the-sign-in-providers). |
@@ -86,7 +87,7 @@ everything that depends on a backend.
 | the same | the project | `pubsub.editor` | The topic of a brand's own Pub/Sub function, which its first deploy makes |
 | the same | the project | `cloudtasks.queueAdmin` | The queue of a brand's own task function: each deploy reads it, makes or updates it, and sets who may add to it |
 | the same | itself, the compute account, and App Engine's where there is one | `iam.serviceAccountUser` | To deploy functions that run as it. It counts on each account's own policy alone |
-| the same | itself | `iam.serviceAccountTokenCreator` | To sign the sign-in tokens of `POST /user/token` |
+| the same | itself | `iam.serviceAccountTokenCreator` | To sign the sign-in tokens of `POST /user/token` and [the link to a person's copy](../backend/personal-data.md#handing-it-out) |
 | Google's compute account | the project | `storage.objectAdmin`, `cloudbuild.builds.builder`, `artifactregistry.writer`, `run.invoker`, `eventarc.eventReceiver` | To build the functions and carry their events |
 | Pub/Sub's own account | the project | `iam.serviceAccountTokenCreator` | The Firebase CLI asks for it before the first function |
 | the same | the project | `pubsub.serviceAgent` | Its own work. An account made on request gets no role by itself |
@@ -212,5 +213,5 @@ named step, not a warning — the run's status never changes for it.
   this very run turned on is asked again, for up to 10 minutes. An API that nobody turned on is refused at once.
   - After those 10 minutes, or in a run that does not wait, the step ends as a warning that names its command. A later step that needs the same API does not wait for it again.
   - The `functions` check reads the list of APIs once. One that is still missing there warns, with the command.
-- **The API-domain TLS gate** — why a subdomain project's `api.` host stays DNS-only, and what
-  the paid Cloudflare add-on changes — is documented in [edge.md](edge.md).
+- **The API-domain TLS gate**: why a subdomain project's `api.` host stays DNS-only, and what the paid Cloudflare add-on changes, is in [edge.md](edge.md#gotcha-a-subdomain-projects-api-host-stays-dns-only-so-it-gets-no-cloudflare-geo-headers).
+  - With a token that may not read certificates, a proxied record of such a host stays as it is. The step warns and names the permission, `Zone > SSL and Certificates > Edit`.

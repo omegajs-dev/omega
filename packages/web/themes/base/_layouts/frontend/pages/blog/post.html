@@ -109,7 +109,7 @@ config:
       <div class="row justify-content-center">
         <div class="col-xl-9 col-lg-10 col-12 mt-5" data-omega-reveal>
           {%- if resolved.post.image -%}
-            <img src="{{ site.omega.placeholder.src }}" data-lazy="@src {{ resolved.post.image }}" alt="{{ resolved.post.title }}" class="img-fluid w-100 blog-post-image hairline rounded-4">
+            {%- omega_image resolved.post.image, class="img-fluid w-100 blog-post-image hairline rounded-4", alt=resolved.post.title -%}
           {%- else -%}
             {%- omega_post resolved.post.id, "image-tag", class="img-fluid w-100 blog-post-image hairline rounded-4" -%}
           {%- endif -%}

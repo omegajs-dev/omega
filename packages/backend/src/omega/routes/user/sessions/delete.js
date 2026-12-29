@@ -1,4 +1,5 @@
 import powertools from 'node-powertools';
+import { SESSION_ROOMS, sessionsOf } from '../../../libraries/sessions.js';
 
 /**
  * DELETE /user/sessions - Sign out of all sessions
@@ -23,16 +24,10 @@ export default async ({ ctx, omega, user, data }) => {
   // The lines from here on name the account acted on, not an admin who acts on it
   ctx = ctx.forUser(uid);
 
-  const sessionId = data.id;
-  const sessionPath = `sessions/${sessionId}`;
-
-  let count = 0;
-
-  // Sign out of main session
-  count += await signOutOfSession(ctx, uid, sessionPath);
-
-  // The session path Somiibo and older desktop apps still write
-  count += await signOutOfSession(ctx, uid, 'gatherings/online');
+  // Every room omega knows, and the one asked for, which may be an app's own
+  const rooms = [...new Set([`sessions/${data.id}`, ...SESSION_ROOMS])];
+  const counts = await Promise.all(rooms.map((room) => signOutOfRoom(ctx, uid, room)));
+  const count = counts.reduce((sum, ended) => sum + ended, 0);
 
   // Revoke Firebase refresh tokens
   try {
@@ -48,51 +43,36 @@ export default async ({ ctx, omega, user, data }) => {
 };
 
 /**
- * Sign out of a specific session path
+ * Sign a user out of one room. It never rejects: a room that cannot be read ends nobody's session.
+ * @returns {Promise<number>} How many sessions it ended
  */
-async function signOutOfSession(ctx, uid, sessionPath) {
+async function signOutOfRoom(ctx, uid, room) {
   const admin = ctx.omega.firebase.admin;
-  let count = 0;
+  const sessions = await sessionsOf(admin, uid, [room]).catch((e) => {
+    ctx.error(`Session query error for session ${room}: ${e}`);
+    return [];
+  });
 
-  const snapshot = await admin.database().ref(sessionPath)
-    .orderByChild('uid')
-    .equalTo(uid)
-    .once('value')
-    .catch((e) => {
-      ctx.error(`Session query error for session ${sessionPath}: ${e}`);
-      return null;
-    });
+  ctx.log(`Signing out of ${sessions.length} active sessions for ${uid} @ ${room}`);
 
-  if (!snapshot) {
-    return 0;
-  }
-
-  const sessions = snapshot.val() || {};
-  const keys = Object.keys(sessions);
-
-  ctx.log(`Signing out of ${keys.length} active sessions for ${uid} @ ${sessionPath}`);
-
-  const promises = keys.map(async (key) => {
-    ctx.log(`Signing out ${sessionPath}/${key}...`);
+  await Promise.all(sessions.map(async ({ id }) => {
+    ctx.log(`Signing out ${room}/${id}...`);
 
     // Send signout command
-    await admin.database().ref(`${sessionPath}/${key}/command`)
+    await admin.database().ref(`${room}/${id}/command`)
       .set('signout')
-      .catch((e) => ctx.error(`Failed to signout of session ${key}`, e));
+      .catch((e) => ctx.error(`Failed to signout of session ${id}`, e));
 
     // Delay so the client has time to react to the command
     await powertools.wait(5000);
 
     // Delete session
-    await admin.database().ref(`${sessionPath}/${key}`)
+    await admin.database().ref(`${room}/${id}`)
       .remove()
-      .catch((e) => ctx.error(`Failed to delete session ${key}`, e));
+      .catch((e) => ctx.error(`Failed to delete session ${id}`, e));
 
-    ctx.log(`Signed out successfully: ${key}`);
-    count++;
-  });
+    ctx.log(`Signed out successfully: ${id}`);
+  }));
 
-  await Promise.all(promises);
-
-  return count;
+  return sessions.length;
 }

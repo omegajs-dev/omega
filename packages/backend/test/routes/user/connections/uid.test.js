@@ -73,7 +73,7 @@ function storedUser(uid) {
 
 /** The lane, wired to the fixture provider, over the documents a case names. */
 function lane(docs) {
-  return connectionsLane({ providers: { [PROVIDER_ID]: PROVIDER_SOURCE }, docs });
+  return connectionsLane({ people: [CALLER_UID], providers: { [PROVIDER_ID]: PROVIDER_SOURCE }, docs });
 }
 
 /** The linked account a user's document holds in Firestore, if any. */

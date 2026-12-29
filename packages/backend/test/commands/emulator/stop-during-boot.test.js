@@ -1,6 +1,7 @@
 /**
- * Test: a boot beside another brand's, a stop that lands while the emulator still
- * boots, a boot that loses a port or dies, and an emulator that ends by itself.
+ * Test: a boot beside another brand's or another of its own target, the files it hands its
+ * firebase, a stop that lands while the emulator still boots, a boot that loses a port or
+ * dies, and an emulator that ends by itself.
  * The real verb in a process of its own over a scratch target, its ports its own
  * and `firebase` a stand-in. The spawn, the process groups, the pid record, the
  * sweep and the ports are real; the machine-wide orphan reap and the framework
@@ -9,19 +10,20 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, start, alive, mkTmp, freePorts, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { describe, test, start, alive, freePorts, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const { EMULATORS, backendTarget, holdPort, emulatorsOn, childEnv, MARK_SUITE } = require('../../lib/_backend-target.js');
-const { firebaseScript } = require('../../lib/_firebase-stand-in.js');
+const { distFile, firebaseScript, standInTools, changedCli } = require('../../lib/_firebase-stand-in.js');
 const { isPortFree } = require('../../../dist/vendor/config/index.js');
 const { STOP_GRACE_MS } = require('../../../dist/vendor/devkit/process-tree.js');
 
-const cliFile = (name) => JSON.stringify(require.resolve(`../../../dist/cli/${name}`));
+const TEST_MODE_FILE = require.resolve('../../../dist/test/utils/test-mode-file.js');
+const { writeTestMode } = require(TEST_MODE_FILE);
 
 // The verb's CLI. It writes `port-wait` once a teardown has only its ports left to wait on, and `swept` once a whole sweep,
 // held up for SWEEP_MS first, has ended.
-const CLI = `const fs = require('node:fs');
-const emulator = require(${cliFile('commands/emulator.js')}).prototype;
-require(${cliFile('commands/watch.js')}).prototype.startBackground = () => null;
+const CLI = changedCli(`const fs = require('node:fs');
+const emulator = require(${distFile('cli/commands/emulator.js')}).prototype;
+require(${distFile('cli/commands/watch.js')}).prototype.startBackground = () => null;
 emulator.reapMachineOrphans = async () => {};
 const { terminateRecordedEmulatorProcesses: sweep, terminateOrphanedEmulatorProcesses: orphans } = emulator;
 emulator.terminateOrphanedEmulatorProcesses = async function (...args) {
@@ -33,9 +35,7 @@ emulator.terminateRecordedEmulatorProcesses = async function (...args) {
   const held = await sweep.apply(this, args);
   fs.writeFileSync('swept', '');
   return held;
-};
-require(${JSON.stringify(require.resolve('../../../dist/vendor/devkit/omega-bin.js'))}).exitWith(require(${cliFile('run.js')}).run());
-`;
+};`);
 
 // What every stand-in does first: answer nothing to any command but a boot, then name its pid, one line per boot.
 const FIREBASE = (body) => firebaseScript(`[ "$1" = "emulators:start" ] || exit 0
@@ -82,16 +82,12 @@ echo 'All emulators ready!'
 while :; do sleep 0.05; done`;
 
 /**
- * Start a verb over a fresh target and wait until its first firebase is booting.
- * @param {object} t - The case; its end ends whatever of the run is left
- * @param {string[]} argv - The verb and its flags
- * @param {{firebase: string, ports?: object, sweepMs?: number, files?: object}} options - The stand-in's body once it has named its pid, the ports its
- *   firebase.json names, free ones of its own by default, how long each sweep is held up, and more files of the target
- * @returns {Promise<{run: object, wrote: function(string): boolean, boots: function(): number[], jars: function(): number[], at: function(string): string, ports: function(): object}>} The run, its
- *   target's files, each firebase's pid and each jar's in boot order, and the ports the boot took by name, which a boot that has ended retracted
+ * A fresh target, its firebase.json naming `ports`, free ones of its own by default.
+ * @param {{ports?: object, files?: object}} [options] - The ports by name, and more files of the target
+ * @returns {Promise<string>} Its folder
  */
-async function bootingVerb(t, argv, { firebase, ports, sweepMs = 0, files = {} }) {
-  const dir = backendTarget({
+async function freshTarget({ ports, files = {} } = {}) {
+  return backendTarget({
     'firebase.json': JSON.stringify({
       firestore: { rules: 'dist/firestore.rules' },
       emulators: emulatorsOn(ports ?? await freePorts(EMULATORS)),
@@ -100,16 +96,27 @@ async function bootingVerb(t, argv, { firebase, ports, sweepMs = 0, files = {} }
     'cli.js': CLI,
     ...files,
   });
-  const bin = mkTmp('omega-boot-stop-bin-');
-  fs.writeFileSync(path.join(bin, 'firebase'), FIREBASE(firebase), { mode: 0o755 });
-  fs.writeFileSync(path.join(bin, 'java'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+}
+
+/**
+ * Start a verb over a target and wait until its first firebase is booting.
+ * @param {object} t - The case; its end ends whatever of the run is left
+ * @param {string[]} argv - The verb and its flags
+ * @param {{firebase: string, target?: string, ports?: object, sweepMs?: number, files?: object}} options - The stand-in's body once it has named its pid,
+ *   the target, a fresh one of `ports` and `files` by default, and how long each sweep is held up
+ * @returns {Promise<{run: object, wrote: function(string): boolean, boots: function(): number[], jars: function(): number[], at: function(string): string, ports: function(): object}>} The run, its
+ *   target's files, each firebase's pid and each jar's in boot order, and the ports the boot took by name, which a boot that has ended retracted
+ */
+async function bootingVerb(t, argv, { firebase, target, sweepMs = 0, ...fresh }) {
+  const dir = target ?? await freshTarget(fresh);
+  const { PATH } = standInTools(FIREBASE(firebase));
 
   const at = (name) => path.join(dir, name);
   const pidsIn = (name) => (fs.existsSync(at(name)) ? fs.readFileSync(at(name), 'utf8').split('\n').filter(Boolean).map(Number) : []);
   const [boots, jars] = [() => pidsIn('boots'), () => pidsIn('jars')];
   const run = start(process.execPath, ['cli.js', ...argv], {
     cwd: dir,
-    env: childEnv({ PATH: `${bin}${path.delimiter}${process.env.PATH}`, SWEEP_MS: String(sweepMs), JAR }),
+    env: childEnv({ PATH, SWEEP_MS: String(sweepMs), JAR }),
     detached: true,
     timeout: SPAWN_TIMEOUT * 2,
   });
@@ -132,6 +139,54 @@ describe('two brands whose firebase.json names the same ports', { skip: process.
     const taken = Object.values(first.ports());
     assert.deepStrictEqual(Object.entries(second.ports()).filter(([, port]) => taken.includes(port)), []);
   });
+});
+
+describe('the files a start hands its own firebase', { skip: process.platform === 'win32' && 'no process groups on Windows' }, () => {
+  // A firebase that waits for `go` ahead of its config, and notes the ports in it beside the ones of its own environment
+  const READS_LATE = `echo 'the stand-in is booting'
+while [ ! -e go ]; do sleep 0.05; done
+exec node -e '
+  const fs = require("node:fs");
+  const { auth, hub } = JSON.parse(fs.readFileSync(process.argv[process.argv.indexOf("--config") + 1], "utf8")).emulators;
+  const { OMEGA_AUTH_PORT, OMEGA_HUB_PORT } = process.env;
+  fs.appendFileSync("handed", JSON.stringify({ config: [auth.port, hub.port].map(String), own: [OMEGA_AUTH_PORT, OMEGA_HUB_PORT] }) + "\\n");
+  process.exit(1);
+' -- "$@"`;
+
+  // A firebase that notes the mode a function of its stack finds as it loads
+  const NOTES_THE_MODE = `echo 'the stand-in is booting'
+exec node -e '
+  const { readTestMode, applyEnvFromFile } = require(${JSON.stringify(TEST_MODE_FILE)});
+  applyEnvFromFile(readTestMode(process.cwd(), { env: process.env }));
+  require("node:fs").writeFileSync("mode", process.env.TEST_EXTENDED_MODE || "normal");
+  process.exit(1);
+'`;
+
+  test('two starts of one target at once each hand their own ports', { timeout: SPAWN_TIMEOUT * 5 }, async (t) => {
+    const target = await freshTarget();
+    const first = await bootingVerb(t, ['test'], { target, firebase: READS_LATE });
+    const second = await bootingVerb(t, ['test'], { target, firebase: READS_LATE });
+
+    fs.writeFileSync(first.at('go'), '');
+    await Promise.all([first.run.done, second.run.done]);
+
+    const handed = fs.readFileSync(first.at('handed'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    assert.deepStrictEqual(handed.map(({ config }) => config), handed.map(({ own }) => own));
+    assert.strictEqual(new Set(handed.flatMap(({ own }) => own)).size, 4, `each has ports of its own\n${JSON.stringify(handed)}`);
+  });
+
+  for (const argv of [['test'], IDLE]) {
+    test(`omega ${argv[0]} is in normal mode from its first function on, on the hub port an extended run had`, { timeout: SPAWN_TIMEOUT * 4 }, async (t) => {
+      const ports = await freePorts([...EMULATORS, 'hub']);
+      const target = await freshTarget({ ports });
+      writeTestMode(target, { TEST_EXTENDED_MODE: 'true' }, { env: { OMEGA_HUB_PORT: String(ports.hub) } });
+
+      const { run, at } = await bootingVerb(t, argv, { target, firebase: NOTES_THE_MODE });
+      await run.done;
+
+      assert.strictEqual(fs.readFileSync(at('mode'), 'utf8'), 'normal', run.output());
+    });
+  }
 });
 
 describe('a stop while the emulator still boots', { skip: process.platform === 'win32' && 'no process groups on Windows' }, () => {

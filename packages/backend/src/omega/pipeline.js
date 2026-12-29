@@ -8,13 +8,16 @@
  * (`{ omega, ctx, req, res, routePath, options, route, handler, settings }`) and
  * returns true when it ENDED the request (a response went out); `run()` stops there,
  * and answers a throw of any step. The handler receives `{ ctx, omega, user, data, usage, analytics }`.
+ * `refuseWrongAddress()` stands before them all.
  */
 const path = require('path');
 const fs = require('fs');
 const JSON5 = require('json5');
 const jetpack = require('fs-jetpack');
+const { EDGE_KEY, WRONG_ADDRESS, canHaveEdgeKey } = require('@omega.js/config/edge-key');
 const { deepMerge, isPlainObject } = require('@omega.js/config/merge');
 const Context = require('./context.js');
+const { edgeKeyOf } = require('./context/client-info.js');
 const Settings = require('./services/settings.js');
 const { loadRoute } = require('./libraries/load-handler.js');
 const { projectUserForLog, redactHeadersForLog, redactDataForLog, describeBodyForLog } = require('./helpers/log-redaction.js');
@@ -81,6 +84,28 @@ function isDevOnlyRouteBlocked(routeName, environment) {
   }
 
   return environment === 'production';
+}
+
+/**
+ * End a request that came around the brand's Cloudflare zone, whatever address it used: the
+ * zone sends the brand's key with every request to `api.<domain>`, and nobody else can. Asked
+ * on deployed Cloud Functions alone; a backend that holds no key refuses nobody.
+ * @param {object} exchange - { omega, req, res, options }: the pipeline options of the function,
+ *   whose `anyAddress: true` answers at every address of it.
+ * @returns {boolean} true when it ended the request.
+ */
+function refuseWrongAddress({ omega, req, res, options = {} }) {
+  const isRefused = options.anyAddress !== true
+    && omega.isProduction()
+    && omega.options.projectType === 'firebase'
+    && edgeKeyOf(req.headers, omega.env.get(EDGE_KEY)) === 'missing'
+    && canHaveEdgeKey(omega.config);
+
+  if (isRefused) {
+    new Context(omega, { req, res }).respond(`${WRONG_ADDRESS}: call ${omega.getApiUrl()}`, { code: 403 });
+  }
+
+  return isRefused;
 }
 
 // A route path may only ever name a handler INSIDE the routes directory. It
@@ -389,7 +414,7 @@ const STEPS = [
  * @param {string} routePath - the route path (e.g. 'user/sign-up').
  * @param {object} req - the request.
  * @param {object} res - the response.
- * @param {object} [options] - the pipeline options (see resolveOptions).
+ * @param {object} [options] - the pipeline options (see resolveOptions and refuseWrongAddress).
  * @returns {*} what cors() returns.
  */
 function run(omega, routePath, req, res, options) {
@@ -409,6 +434,11 @@ function run(omega, routePath, req, res, options) {
     // cors() drops what this callback returns, so a throw let out of here is never answered,
     // and Google's framework ends the instance on it, with every other request it is serving
     try {
+      // Before the context, which takes the key off the request
+      if (refuseWrongAddress(state)) {
+        return;
+      }
+
       state.ctx = new Context(omega, { req, res });
 
       for (const step of STEPS) {
@@ -449,7 +479,9 @@ function stripUrl(url) {
 module.exports = {
   run,
   cors,
+  refuseWrongAddress,
   STEPS,
+  trim,
   isDevOnlyRouteBlocked,
   isRouteOutsideRoutesDir,
   DEV_ONLY_ROUTE_FOLDER,

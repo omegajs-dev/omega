@@ -3,12 +3,19 @@
  * Admin-only endpoint that creates invoices and sends notifications for guest posts
  */
 import fetch from 'wonderful-fetch';
+import { toDecimal } from '@omega.js/config/amounts';
 import { requireAdmin } from '../../../helpers/guards.js';
 import env from '../../../libraries/env.js';
 import notification from '../../../libraries/notification.js';
+import { brandCurrency } from '../../../libraries/payment/money.js';
 
 export default async ({ ctx, omega, user, data, analytics }) => {
   requireAdmin(user);
+
+  // Here and not in the schema, which has no word for a whole number
+  if (data.invoiceUnitAmount && !Number.isInteger(data.invoiceUnitAmount)) {
+    return ctx.respond('invoiceUnitAmount must be a whole number in the smallest unit of the currency, such as 7000 for $70.00', { code: 400 });
+  }
 
   const response = {
     invoice: {
@@ -25,7 +32,9 @@ export default async ({ ctx, omega, user, data, analytics }) => {
   const invoiceNote = `GP to ${omega.config.brand.name} \nSlug: ${postSlug} \n\n${data.invoiceNote}`;
 
   // Create and send invoice if email and price are provided
-  if (data.invoiceEmail && data.invoicePrice) {
+  if (data.invoiceEmail && data.invoiceUnitAmount) {
+    const currency = brandCurrency(omega.config);
+
     // Create invoice. ITW wrapper wire contract: the wrapper Cloud Function runs an
     // older backend whose auth reads exactly this `backendManagerKey` payload field.
     // It moves to the omega-admin-key header only when ITW's wrapper migrates to the
@@ -40,7 +49,7 @@ export default async ({ ctx, omega, user, data, analytics }) => {
         command: 'v2/invoicing/invoices',
         body: {
           detail: {
-            currency_code: 'USD',
+            currency_code: currency,
             note: invoiceNote,
             memo: invoiceNote,
           },
@@ -57,8 +66,8 @@ export default async ({ ctx, omega, user, data, analytics }) => {
               description: `Slug: ${postSlug}`,
               quantity: '1',
               unit_amount: {
-                currency_code: 'USD',
-                value: `${data.invoicePrice}`
+                currency_code: currency,
+                value: toDecimal(data.invoiceUnitAmount, currency),
               },
               unit_of_measure: 'QUANTITY',
             },

@@ -22,7 +22,7 @@ describe('Payment journey: webhook without uid → UID resolved from fetched res
 
     // Resolve a paid product with a monthly price. If the brand has none configured,
     // skip the entire journey: this is a config-gap, not a code failure.
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices?.monthly);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount?.monthly);
     if (!paidProduct) {
       return t.skip('No paid product with monthly price configured in this brand');
     }

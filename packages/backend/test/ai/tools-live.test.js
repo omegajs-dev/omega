@@ -1,10 +1,10 @@
 /**
- * Test: live cross-provider tool loops (libraries/ai)
+ * Test: live calls to the AI services (libraries/ai)
  *
- * EXTENDED MODE ONLY — drives a real 2-step tool loop (tool call → tool result
- * → final answer) against the live Anthropic and OpenAI APIs to prove the
- * normalized tools interface end-to-end. Costs real API credits; uses the
- * cheapest models.
+ * EXTENDED MODE ONLY: a real 2-step tool loop (tool call, tool result, final
+ * answer) on Anthropic and on OpenAI, then a checked text and a picture on
+ * OpenAI, which has to take each request as omega builds it, on omega's own
+ * default model there. Costs real API credits.
  *
  * Requires ANTHROPIC_API_KEY / OPENAI_API_KEY
  * in the runner environment.
@@ -103,7 +103,6 @@ describe('Live AI tool loops (anthropic + openai)', () => {
 
     // Step 1: the model must call the tool
     const first = await provider.request({
-      model: 'gpt-5-nano',
       maxTokens: 2048,
       moderate: false,
       messages: base,
@@ -117,7 +116,6 @@ describe('Live AI tool loops (anthropic + openai)', () => {
 
     // Step 2: replay normalized toolCalls + tool result, get the answer
     const second = await provider.request({
-      model: 'gpt-5-nano',
       maxTokens: 2048,
       moderate: false,
       messages: [
@@ -133,5 +131,26 @@ describe('Live AI tool loops (anthropic + openai)', () => {
 
     const answer = String(second.content).toLowerCase();
     assert.strictEqual(answer.includes('21') || answer.includes('sunny'), true, `final answer uses the tool result (got: ${String(second.content).slice(0, 200)})`);
+  });
+});
+
+describe('Live OpenAI requests that say who they are for', () => {
+  test('openai-takes-a-text-and-the-check-ahead-of-it', { skip: skipReason(['OPENAI_API_KEY']) || false }, async function () {
+    const provider = new OpenAI(directAssistant());
+    const { content, moderation } = await provider.request({
+      maxTokens: 2048,
+      messages: [{ role: 'user', content: 'Say hello in one word.' }],
+    });
+
+    assert.ok(content.length > 0, 'the text is answered');
+    // A refused check is an error in its place, and the text goes on without one
+    assert.strictEqual(moderation.flagged, false, `the check answers (got: ${moderation})`);
+  });
+
+  test('openai-takes-a-picture', { skip: skipReason(['OPENAI_API_KEY']) || false }, async function () {
+    const provider = new OpenAI(directAssistant());
+    const { buffer } = await provider.image({ prompt: 'A blue square on white.', quality: 'low' });
+
+    assert.strictEqual(buffer.toString('latin1', 1, 4), 'PNG', 'the picture is a PNG file');
   });
 });

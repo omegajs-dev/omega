@@ -40,7 +40,7 @@ const OPERATIONS = {
     { name: 'rules-redirect', ensure: true },
     { name: 'rules-configuration', ensure: true },
     { name: 'rules-response-headers', ensure: true },
-    { name: 'rules-request-headers', ensure: true },    // The rule that sends the brand's edge key to its API, and the key in the brand .env; every other rule of the phase stays
+    { name: 'rules-request-headers', ensure: true },    // The rule that sends the brand's edge key to its API, and the key in the brand .env, once the API is behind Cloudflare; every other rule of the phase stays
     { name: 'rules-security', ensure: true },
     { name: 'speed-scheduled-tests', ensure: true },    // Custom Speed API endpoint
     { name: 'web-analytics', ensure: true },            // The account's RUM site for the zone (the edge-injected beacon), on or off per config
@@ -60,6 +60,7 @@ const OPERATIONS = {
     { name: 'oauth-consent', ensure: true },    // OAuth consent screen (support email); Google makes one only in a project of an organization
     { name: 'service-account', ensure: true },  // Admin SDK service account + key → .omega/secrets (the ONE home; omega build stages it)
     { name: 'hosting', ensure: true },          // Hosting site + api.{domain} custom domains (DNS via Cloudflare)
+    { name: 'edge-key', ensure: true },         // Edge's `rules-request-headers` once more, unless it ended well in this walk: `hosting` puts the API behind Cloudflare
     { name: 'firestore', ensure: true },        // Firestore database + PITR
     { name: 'database', ensure: true },         // Realtime Database
     { name: 'authentication', ensure: true },   // Identity Platform + sign-in methods + authorized domains
@@ -200,7 +201,11 @@ const OPERATIONS = {
     { name: 'users', ensure: true },         // plan→subscription + @omega.js/backend-schema backfill + orphan cleanup + validate
     { name: 'orders', ensure: true },        // payments-orders: legacy attribution.utm blob → first/last touches
     { name: 'payments-intents', ensure: true }, // payments-intents: legacy attribution.utm blob → first/last touches
-    { name: 'payment-provider', ensure: true }, // Word rename: the stored `processor` field → `provider`, across all five payment collections
+    { name: 'payment-provider', ensure: true }, // Word rename: the stored `processor` field → `provider`, across the four payment collections
+    { name: 'feedback', ensure: true },      // feedback: owner.uid→owner
+    { name: 'payments-disputes', ensure: true }, // payments-disputes: match.uid→owner
+    { name: 'payment-amounts', ensure: true }, // Every stored decimal amount → unitAmount + currency, across payments-orders, payments-intents and payments-disputes
+    { name: 'emails', ensure: true },        // emails + emails-queue: the recipient's account→owner, created→metadata.created
   ],
 
   bookmark: [

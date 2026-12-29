@@ -1,7 +1,7 @@
 /**
  * The posts a local backend keeps in a website's `.omega/local-content/`: the local website shows
  * them beside its own, a changed copy in place of the post it copies, and a production build ships
- * none of them. Of two posts with one address, the one saved last is shown.
+ * none of them. Of two files with one address, the website's own too, the one saved last is shown.
  *
  * The real `omega dev` and `omega build`, or the engine alone where a case is about one build,
  * each over a temp target of its own.
@@ -19,9 +19,9 @@ const { startDevRun } = require('../../lib/dev-run.js');
 const { caseTimeoutMs, rebuildTimeoutMs } = require('../../lib/timeouts.js');
 const { webTarget, CLI_RUN } = require('../../lib/web-target.js');
 
-// Three cases at caseTimeoutMs(), three at VERB_CASE_TIMEOUT and two at the kit's own limit, so a
+// Four cases at caseTimeoutMs(), three at VERB_CASE_TIMEOUT and two at the kit's own limit, so a
 // case ends on its own verdict first
-suiteTimeout(2_760_000);
+suiteTimeout(3_300_000);
 
 const KEPT = '.omega/local-content';
 const BARE_DATA = JSON.parse(fs.readFileSync(path.join(BARE, 'site-data.json'), 'utf8'));
@@ -158,6 +158,30 @@ describe('the local posts of a website', () => {
     assert.match(await page('/blog/one-title'), /THIRD-TWIN/, dev.output());
     assert.deepStrictEqual(await posts(), ['/blog/changed-before', '/blog/changed-meanwhile', '/blog/one-title']);
     assert.deepStrictEqual([TWINS.own, TWINS.another].map((aside) => linesNaming(dev, aside, TWINS.third)), [1, 1], dev.output());
+  });
+
+  test('of two files of the website\'s own with one address, and no local one, omega dev shows the one saved last and names both in one line, for two updates as for two posts', { timeout: caseTimeoutMs() }, async (t) => {
+    const second = 'src/_posts/2026/tech/2026-01-12-one-title.md';
+    const update = (body) => `---\nlayout: blueprint/updates/update\nupdate:\n  version: "2.0.0"\n  title: "Two"\n  date: 2026-01-10\n---\n\n${body}\n`;
+    const updates = ['src/_updates/2026-01-10-v2.0.0.md', 'src/_updates/2026-02-10-v2.0.0.md'];
+    const dir = webTarget({ ...OWN, [TWINS.own]: twin('FIRST-TWIN'), [second]: twin('SECOND-TWIN'), [updates[0]]: update('FIRST-UPDATE'), [updates[1]]: update('SECOND-UPDATE') }, 'web-local-content-');
+    // The first of each pair is saved an hour after the second
+    [second, updates[1], TWINS.own, updates[0]].forEach((file, index) => {
+      const saved = Date.UTC(2026, 0, 21, Math.floor(index / 2)) / 1000;
+      fs.utimesSync(path.join(dir, file), saved, saved);
+    });
+
+    const { url, dev } = await startDevRun(t, {}, { dir, timeout: caseTimeoutMs() });
+    const { page, posts } = readerOf(url);
+
+    assert.match(await page('/blog/one-title'), /FIRST-TWIN/, dev.output());
+    assert.match(await page('/updates/v2.0.0'), /FIRST-UPDATE/, dev.output());
+    assert.deepStrictEqual([linesNaming(dev, TWINS.own, second), linesNaming(dev, ...updates)], [1, 1], dev.output());
+    assert.deepStrictEqual(await posts(), ['/blog/changed-before', '/blog/changed-meanwhile', '/blog/one-title']);
+    assert.match(await page('/blog/changed-before'), /OWN-WORDS-ONE/, dev.output());
+
+    jetpack.write(path.join(dir, second), twin('SECOND-SAVED-AGAIN'));
+    await t.waitFor(async () => assert.match(await page('/blog/one-title'), /SECOND-SAVED-AGAIN/, dev.output()), { timeout: rebuildTimeoutMs() });
   });
 
   test('a local post with the address of a sample post is shown in its place, and the other samples stay', async () => {

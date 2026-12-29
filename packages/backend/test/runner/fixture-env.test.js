@@ -1,7 +1,7 @@
 /**
- * Test: the self-test fixture's `.env` seeding (`ensureFixtureEnv`), the scratch
- * home its setup takes, and its dep links (`linkFixtureDeps`), which a fixture
- * inside the package never gets.
+ * Test: the self-test fixture's `.env` seeding (`ensureFixtureEnv`), what a second
+ * run's setup leaves alone, the scratch home a setup takes, and its dep links
+ * (`linkFixtureDeps`), which a fixture inside the package never gets.
  *
  * The seeder appends every env-schema REQUIRED key the fixture's `.env` does
  * not already set, and "already set" is what dotenv reads, the reader every
@@ -16,6 +16,7 @@ const dotenv = require('dotenv');
 const jetpack = require('fs-jetpack');
 
 const TestCommand = require('../../dist/cli/commands/test.js');
+const { stageFunctions } = require('../../dist/cli/utils/stage-functions.js');
 const { baseMissingKeys } = require('../../dist/vendor/config/index.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv } = require('@omega.js/backend/test');
@@ -68,6 +69,31 @@ describe('the self-test fixture .env seeding', () => {
     } finally {
       jetpack.remove(fixture);
     }
+  });
+});
+
+describe('two runs of the self-test fixture at once', () => {
+  test('the-second-writes-nothing-in-the-dist-the-emulator-of-the-first-runs-from', (t) => {
+    const fixture = path.join(mkTmp('omega-fixture-twice-'), 'firebase-project');
+    const dist = path.join(fixture, 'dist');
+    jetpack.copy(BUNDLED_FIXTURE, fixture);
+    const start = () => {
+      const env = ownEnv();
+      t.after(new TestCommand({ firebaseProjectPath: fixture, argv: {}, options: {}, env }).wireBundledFixture(fixture));
+      stageFunctions({ projectDir: fixture, environment: 'testing', env });
+    };
+    const writtenAt = () => Object.fromEntries(fs.readdirSync(dist, { recursive: true })
+      .map((name) => [name, fs.statSync(path.join(dist, name), { bigint: true })])
+      .filter(([, file]) => file.isFile())
+      .map(([name, file]) => [name, file.mtimeNs]));
+
+    start();
+    const first = writtenAt();
+    start();
+
+    const second = writtenAt();
+    assert.ok(second['service-account.json'], 'the key is among them');
+    assert.deepStrictEqual(Object.keys({ ...first, ...second }).filter((name) => first[name] !== second[name]), []);
   });
 });
 

@@ -34,7 +34,7 @@ const PAYMENT_CONFIG = {
       id: 'premium',
       name: 'Premium',
       type: 'subscription',
-      prices: { monthly: 10 },
+      unitAmount: { monthly: 1000 },
       features: { saves: 3100, exports: 50, support: true },
     },
   ],
@@ -197,7 +197,7 @@ describe('billing-usage-bars', () => {
   test('unlimited says so, with no fill and no reset rows', async () => {
     const [shown] = await usageCards([paidAccount({ saves: { monthly: 90000, daily: 10 } })], {
       currency: 'USD',
-      products: [{ id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10 }, features: { saves: -1 } }],
+      products: [{ id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { monthly: 1000 }, features: { saves: -1 } }],
     });
     const { text, fill } = cardFor(shown, 'Saves');
 

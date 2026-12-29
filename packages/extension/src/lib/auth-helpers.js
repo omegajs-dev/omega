@@ -21,9 +21,10 @@ const broadcastLogger = createLogger('auth:broadcast');
 // only while its question stands here: a newer one, a broadcast or a sign-out takes it away.
 const told = new WeakMap();
 
-// The pages that sign out on background's word. It need not hear that back: it can have
-// signed somebody in since, whom the report would sign out.
-const dismissed = new WeakSet();
+// The pages that sign out on background's word, `{ isOver }` by the page's instance: whether that
+// sign-out has ended. Background need not hear it back: it can have signed somebody in since,
+// whom the report would sign out.
+const dismissed = new WeakMap();
 
 /**
  * What a page pushes to background: the sign-in identity plus the WHOLE stored
@@ -116,13 +117,18 @@ async function tellBackground(omega, state) {
   }
 }
 
-// End this page's own session on background's word
+// End this page's own session on background's word. Answers whom it signed out, null for nobody
 async function signOutPage(omega) {
-  dismissed.add(omega);
+  const mark = { isOver: false };
+  dismissed.set(omega, mark);
 
   try {
-    await omega.auth._signOutSession();
+    const signedOut = await omega.auth._signOutSession();
+    mark.isOver = true;
+
+    return signedOut;
   } catch (error) {
+    // The person stays on this page, so their next sign-out is their own
     dismissed.delete(omega);
     throw error;
   }
@@ -177,16 +183,11 @@ export function setupAuthBroadcastListener(omega) {
     if (command === 'omega:signOut') {
       told.delete(omega);
 
-      // Skip if already signed out (prevents loops). The session is asked, not the account: a
-      // page that has just opened may still be bringing the person back
-      if (!await omega.auth.sessionUser()) {
-        broadcastLogger.log('Already signed out, ignoring broadcast');
-        return;
-      }
-      broadcastLogger.log('Received sign-out broadcast');
+      // With no question first who is here: a page that has just opened may still be bringing the
+      // person back, and a sign-in waits only for a sign-out that has begun
       try {
-        await signOutPage(omega);
-        broadcastLogger.log('Signed out via broadcast');
+        const signedOut = await signOutPage(omega);
+        broadcastLogger.log(signedOut ? 'Signed out via broadcast' : 'Already signed out, ignoring broadcast');
       } catch (error) {
         broadcastLogger.error('Error signing out:', error.message);
       }
@@ -207,18 +208,24 @@ export function setupSignOutListener(omega) {
 
   omega.auth.listen({ saved: false }, (state) => {
     const currentUid = state.user.uid;
+    const mark = dismissed.get(omega);
 
     // Detect sign-out (had user, now don't)
     if (previousUid && !currentUid) {
       told.delete(omega);
 
-      if (!dismissed.has(omega)) {
+      if (!mark) {
         syncLogger.log('Detected sign-out, notifying background...');
         omega.messenger.send({ destination: 'background', command: 'omega:signOut' });
       }
     }
 
-    dismissed.delete(omega);
+    // An account can land while the sign-out still runs, and does not end the mark. The first one
+    // after it does: a page that had shown nobody hears of no sign-out
+    if (!currentUid || mark?.isOver) {
+      dismissed.delete(omega);
+    }
+
     previousUid = currentUid;
   });
 

@@ -39,7 +39,7 @@ omega.initialize({
 const { https } = omega.firebase.functions;
 
 omega.functions.myEndpoint = https.onRequest(
-  { timeoutSeconds: 120 },
+  { timeoutSeconds: 30 },
   (req, res) => omega.routes.run('myEndpoint', { req, res }, { /* options */ }),
 );
 
@@ -47,6 +47,7 @@ module.exports = omega.functions;
 ```
 
 - Region, memory (512 MB) and the account it runs as come from omega: [what omega sets for every function](../../docs/backend/routes.md#what-omega-sets-for-every-function).
+- A route has [60 seconds](../../docs/backend/routes.md#a-route-has-60-seconds), whatever its `timeoutSeconds` says. Work that takes longer is a [background job](../../docs/backend/background-jobs.md).
 
 Create `src/routes/myEndpoint/index.js`:
 
@@ -269,8 +270,11 @@ omega.routes.run('routeName', { req, res }, {
   parseMultipart: true,         // Parse multipart uploads (default: true)
   routesDir: `${omega.cwd}/routes`,   // Custom routes directory
   schemasDir: `${omega.cwd}/schemas`, // Custom schemas directory
+  anyAddress: false,            // Answer at every address of the function (default: false)
 });
 ```
+
+- A deployed backend behind Cloudflare answers at `api.<yourdomain>` alone: [the API answers at one address](../../docs/backend/routes.md#the-api-answers-at-one-address).
 
 ## Built-in Functions
 
@@ -290,7 +294,7 @@ The main API endpoint serves the framework's built-in routes and the MCP endpoin
 | `omega_authBeforeCreate` | `beforeUserCreated` | The gate: a throwaway address, too many sign-ups from one network, then your `before-create` hook. Can block the sign-up |
 | `omega_authBeforeSignIn` | `beforeUserSignedIn` | Runs your `before-signin` hook and nothing else. Can block the sign-in |
 | `omega_authOnCreate` | `onUserCreated` | Writes the account's whole base record, then runs your `on-create` hook |
-| `omega_authOnDelete` | `onUserDeleted` | Deletes the record, takes the address off the mailing lists, then your `on-delete` hook |
+| `omega_authOnDelete` | `onUserDeleted` | Takes the address off the mailing lists and runs your `on-delete` hook, while the person's record and documents can still be read. Then it starts [the deletion](../../docs/backend/personal-data.md#how-the-deletion-runs) of all that is stored for them |
 
 ### Firestore Events
 
@@ -300,6 +304,8 @@ The main API endpoint serves the framework's built-in routes and the MCP endpoin
 | `omega_paymentsWebhookOnWrite` | `onDocumentWritten` | Processes a payment event in `payments-webhooks/{eventId}` |
 | `omega_paymentsDisputeOnWrite` | `onDocumentWritten` | Processes a dispute in `payments-disputes/{alertId}` |
 | `omega_usersSignupOnWrite` | `onDocumentWritten` | The slow work of a finished sign-up, `users-signups/{uid}`: the name, the referral, the lists, the mails, then your `on-signup` hook |
+| `omega_usersDeletionOnWrite` | `onDocumentWritten` | The deletion of a gone account, `users-deletions/{uid}`: every document whose `owner` they are, in your collections as in omega's, their files and their sessions, with up to 540 seconds |
+| `omega_backgroundJobOnWrite` | `onDocumentWritten` | Runs a [background job](../../docs/backend/background-jobs.md) of yours, `src/jobs/<name>.js`, with up to 530 seconds: work that takes longer than a request may |
 
 ### Cron Jobs
 
@@ -589,9 +595,8 @@ await utilities.iterateUsers(
   }
 );
 
-// Get document with owner user
+// Get a document and the person its `owner` field names
 const { document, user } = await utilities.getDocumentWithOwnerUser('posts/abc123', {
-  owner: 'owner',
   resolve: {
     schema: 'posts',
     ctx: ctx,
@@ -762,7 +767,7 @@ npx omega test
 **The ports find their own place** ([docs/shared/config.md](../../docs/shared/config.md#port-auto-allocation-n7)):
 
 - Each emulator takes its port from `firebase.json`, or the next free one, so two brands run side by side. The committed `firebase.json` never changes: every run starts from a generated, gitignored `firebase.resolved.json`, which stays and has the text of `firebase.json` again once the stack has ended.
-- A test run searches 20,000 above the usual ports, with files of its own: `firebase.resolved-test.json` and `.temp/ports-test.json`.
+- A test run searches 20,000 above the usual ports, with files of its own: `firebase.resolved-test-<hub port>.json` and `.temp/ports-test.json`. So [two test runs](../../docs/backend/test-framework.md#two-runs-at-once) of one backend can run at once.
 - `omega serve` and `omega emulator` do the same. `--port`, or the config's `ports` section, pins one: a pin never moves, and a busy one is an error.
 - The ports in use are written to `.temp/ports.json`, by which `omega test` joins a running emulator, and to the `OMEGA_<NAME>_PORT` variables. Stripe's webhooks are sent to the plain `http` one.
 - A port another program takes while the stack comes up is named at once. `omega emulator` and `omega test` start again without it, up to three boots in all, and `omega serve` ends with exit code 1.
@@ -771,7 +776,7 @@ npx omega test
 
 ### Extended Mode (real APIs)
 
-Pass `--extended` (or set `TEST_EXTENDED_MODE=true`) on the **test command** to opt into real external API calls (SendGrid, Beehiiv, Stripe webhook handlers, marketing libraries). `--extended` is the CLI shorthand for the shared, unprefixed `TEST_EXTENDED_MODE` env var standardized across all four frameworks; the two forms are equivalent. The mode flows automatically to BOTH the test-runner subprocess and the running emulator (via `<projectRoot>/.temp/test-mode.json`), so there is no need to set it on the emulator too:
+Pass `--extended` (or set `TEST_EXTENDED_MODE=true`) on the **test command** to opt into real external API calls (SendGrid, Beehiiv, Stripe webhook handlers, marketing libraries). `--extended` is the CLI shorthand for the shared, unprefixed `TEST_EXTENDED_MODE` env var standardized across all four frameworks; the two forms are equivalent. The mode flows automatically to BOTH the test-runner subprocess and the running emulator (via `<projectRoot>/.temp/test-mode-<hub port>.json`), so there is no need to set it on the emulator too:
 
 ```bash
 # Terminal 1 — start once, no flag needed
@@ -812,7 +817,7 @@ The firebase **children** write to `<projectDir>/dist/` (firebase-tools' own deb
 - **`dist/deploy.log`** — `npx omega deploy`
 - **`dist/production.log`** — Production Cloud Function logs (`npx omega logs:read` or `npx omega logs:tail`)
 
-Every log is truncated on each run (`logs/` is gitignored; `dist/` output is gitignored via `*.log`), and the stale-log sweep at each verb start clears ours while deliberately leaving firebase-tools' debug logs alone. Read them to debug failing tests or review function output instead of restarting a long-running process. Transient internal artifacts (reset sentinels, watch trigger, `test-mode.json`) live separately in `<projectDir>/.temp/`. The cross-framework contract and the full path table: `docs/shared/logging.md` in the Omega repo.
+Every log is truncated on each run (`logs/` is gitignored; `dist/` output is gitignored via `*.log`), and the stale-log sweep at each verb start clears ours while deliberately leaving firebase-tools' debug logs alone. Read them to debug failing tests or review function output instead of restarting a long-running process. Transient internal artifacts (reset sentinels, watch trigger, `test-mode-<hub port>.json`) live separately in `<projectDir>/.temp/`. The cross-framework contract and the full path table: `docs/shared/logging.md` in the Omega repo.
 
 ### Test Locations
 
@@ -887,7 +892,9 @@ See [docs/backend/test-framework.md](../../docs/backend/test-framework.md) for t
 
 ### Product Configuration
 
-Products are defined in `config.payment.products` with flat prices and per-provider IDs. Each names only its value of a feature. The feature itself is defined once, in the top-level `features` catalog ([docs/shared/config.md](../../docs/shared/config.md#the-features-catalog-features-and-a-products-values--647)):
+- A price is a whole number in the smallest unit of `payment.currency`, `2800` for $28.00 ([why](../../docs/shared/config.md#amounts-of-money)).
+
+Products are defined in `config.payment.products` with their prices and per-provider IDs. Each names only its value of a feature. The feature itself is defined once, in the top-level `features` catalog ([docs/shared/config.md](../../docs/shared/config.md#the-features-catalog-features-and-a-products-values--647)):
 
 ```javascript
 features: {
@@ -899,13 +906,13 @@ payment: {
     {
       id: 'plus', name: 'Plus', type: 'subscription',
       features: { requests: 100 }, trial: { days: 14 },
-      prices: { monthly: 28, annually: 276 },  // also supports 'weekly' and 'daily'
+      unitAmount: { monthly: 2800, annually: 27600 },  // also supports 'weekly' and 'daily'
       stripe: { productId: 'prod_xxx' },
       paypal: { productId: 'PROD-abc123' },
     },
     {
       id: 'boost', name: 'Boost Pack', type: 'one-time',
-      prices: { once: 9.99 },
+      unitAmount: { once: 999 },
       stripe: { productId: 'prod_yyy' },
     },
   ],
@@ -914,7 +921,7 @@ payment: {
 
 ### Unified Subscription Object
 
-The same subscription shape is stored in `users/{uid}.subscription` and `payments-orders/{orderId}.subscription`:
+The same subscription shape is stored in `users/{uid}.subscription` and `payments-orders/{orderId}.unified`:
 
 ```javascript
 subscription: {
@@ -936,6 +943,8 @@ subscription: {
     provider: null,               // 'stripe' | 'paypal' | etc.
     resourceId: null,              // provider subscription ID (e.g., 'sub_xxx')
     frequency: null,               // 'monthly' | 'annually' | 'weekly' | 'daily'
+    unitAmount: 0,                 // what is charged, a whole number in the smallest unit (499 is $4.99)
+    currency: null,                // and in what, 'USD'
     startDate: { timestamp, timestampUNIX },
     updatedBy: {
       event: { name: null, id: null },

@@ -1,8 +1,9 @@
 const fetch = require('wonderful-fetch');
 const powertools = require('node-powertools');
 const { daysFor, intervalFor } = require('@omega.js/config');
-const discountCodes = require('../../../../libraries/payment/discount-codes.js');
+const { afterDiscount, moneyText } = require('@omega.js/config/amounts');
 const env = require('../../../../libraries/env.js');
+const { brandCurrency } = require('../../../../libraries/payment/money.js');
 const TestLib = require('../../../../libraries/payment/providers/test.js');
 
 // A declined subscription fires two events, and the second one reads what the
@@ -81,6 +82,9 @@ async function createSubscriptionIntent({ uid, orderId, product, frequency, tria
     ? now + (product.trial.days * 86400)
     : null;
 
+  const unitAmount = product.unitAmount?.[frequency] || 0;
+  const currency = brandCurrency(ctx.omega.config);
+
   const subscription = {
     id: subscriptionId,
     object: 'subscription',
@@ -91,6 +95,8 @@ async function createSubscriptionIntent({ uid, orderId, product, frequency, tria
       interval: interval,
       periodStart: now,
       periodEnd: trialEnd || periodEnd,
+      unitAmount: unitAmount,
+      currency: currency,
     }),
     start_date: now,
     cancel_at_period_end: false,
@@ -103,7 +109,7 @@ async function createSubscriptionIntent({ uid, orderId, product, frequency, tria
   // What the coupon leaves on the first invoice: Stripe reports that reduced amount on
   // its own events, so the fabricated ones carry it too. The confirmation URL's amount
   // is the route's job. The renewal keeps the full config price.
-  const firstCharge = discountCodes.applyToAmount(product.prices?.[frequency] || 0, discount);
+  const firstCharge = afterDiscount(unitAmount, discount);
 
   if (discount) {
     subscription.discount = buildStripeDiscount(discount);
@@ -116,7 +122,7 @@ async function createSubscriptionIntent({ uid, orderId, product, frequency, tria
     data: { object: subscription },
   };
 
-  ctx.log(`Test subscription intent: sessionId=${sessionId}, subscriptionId=${subscriptionId}, eventId=${eventId}, trial=${!!subscription.trial_start}, declined=${!!declined}, abandoned=${!!abandoned}, discount=${discount?.code || 'none'}, firstCharge=${firstCharge}`);
+  ctx.log(`Test subscription intent: sessionId=${sessionId}, subscriptionId=${subscriptionId}, eventId=${eventId}, trial=${!!subscription.trial_start}, declined=${!!declined}, abandoned=${!!abandoned}, discount=${discount?.code || 'none'}, firstCharge=${moneyText(firstCharge, currency)}`);
 
   // Auto-fire webhook
   if (abandoned) {
@@ -133,7 +139,7 @@ async function createSubscriptionIntent({ uid, orderId, product, frequency, tria
           orderId,
           invoiceId,
           eventId: `${eventId}-invoice`,
-          amountDue: Math.round(firstCharge * 100),
+          amountDue: firstCharge,
           billingReason: 'subscription_create',
           subscriptionId,
         }),
@@ -158,8 +164,11 @@ async function createSubscriptionIntent({ uid, orderId, product, frequency, tria
  * a failed manual invoice goes out in place of the completed session.
  */
 async function createOneTimeIntent({ uid, orderId, product, productId, discount, declined, abandoned, confirmationUrl, ctx }) {
+  const unitAmount = product.unitAmount?.once;
+  const currency = brandCurrency(ctx.omega.config);
+
   // Validate that a price exists
-  if (!product.prices?.once) {
+  if (!unitAmount) {
     throw new Error(`No one-time price configured for ${product.id}`);
   }
 
@@ -171,7 +180,7 @@ async function createOneTimeIntent({ uid, orderId, product, productId, discount,
 
   // The single charge this purchase makes, after the coupon Stripe would have
   // applied at its own checkout
-  const firstCharge = discountCodes.applyToAmount(product.prices.once || 0, discount);
+  const firstCharge = afterDiscount(unitAmount, discount);
 
   // Build Stripe-shaped checkout session object
   const session = {
@@ -181,14 +190,14 @@ async function createOneTimeIntent({ uid, orderId, product, productId, discount,
     status: 'complete',
     payment_status: 'paid',
     metadata: { uid, orderId, productId },
-    amount_total: Math.round(firstCharge * 100),
-    currency: 'usd',
+    amount_total: firstCharge,
+    currency: currency.toLowerCase(),
   };
 
   // What Stripe's session reports about the money the coupon took off
   if (discount) {
     session.total_details = {
-      amount_discount: Math.round(((product.prices.once || 0) - firstCharge) * 100),
+      amount_discount: unitAmount - firstCharge,
     };
   }
 
@@ -209,7 +218,7 @@ async function createOneTimeIntent({ uid, orderId, product, productId, discount,
       data: { object: session },
     };
 
-  ctx.log(`Test one-time intent: sessionId=${sessionId}, eventId=${eventId}, productId=${productId}, declined=${!!declined}, abandoned=${!!abandoned}, discount=${discount?.code || 'none'}, firstCharge=${firstCharge}`);
+  ctx.log(`Test one-time intent: sessionId=${sessionId}, eventId=${eventId}, productId=${productId}, declined=${!!declined}, abandoned=${!!abandoned}, discount=${discount?.code || 'none'}, firstCharge=${moneyText(firstCharge, currency)}`);
 
   // Auto-fire webhook
   if (abandoned) {
@@ -229,8 +238,7 @@ async function createOneTimeIntent({ uid, orderId, product, productId, discount,
  * Build the Stripe-shaped discount a coupon leaves on the resource
  *
  * Stripe attaches the coupon it applied to the subscription, so a reader of the
- * webhook can see WHICH code moved the amount. `amount` is dollars on our side and
- * cents on Stripe's, the same as `percent` → `percent_off`.
+ * webhook can see WHICH code moved the amount.
  *
  * @param {object} discount - Validated discount from discount-codes.validate()
  * @returns {object} Stripe-shaped discount object
@@ -244,7 +252,7 @@ function buildStripeDiscount(discount) {
       object: 'coupon',
       name: discount.code,
       percent_off: discount.percent || null,
-      amount_off: discount.amount ? Math.round(discount.amount * 100) : null,
+      amount_off: discount.unitAmount || null,
       duration: discount.duration || 'once',
     },
   };

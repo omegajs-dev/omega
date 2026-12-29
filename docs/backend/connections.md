@@ -20,13 +20,13 @@ users/{uid}.connections.{provider}.{identityId} = {
 
 Every record the backend writes carries `type` ([#788](https://github.com/omegajs-dev/omega/issues/788)): a connection will not always be an OAuth grant — an API key or a bot token is a connection too — so the shape says which one this is before another kind exists. `identity.id` is the provider's stable account id: it is the record's key, and it is what ONE account per identity is enforced on (below). An id may carry a `.` or start with a digit, so the route builds every path to a record with a `FieldPath` or a nested object, never a dotted string. Legacy brands' `users/*.oauth2` documents move to `connections` (and get their `type`, and their `identity.id`) in ONE step of the brand migration: the manager's `users` migration ([docs/manager/migrations.md](../manager/migrations.md)). The same migration moves a record stored in the older one-record-per-provider shape under its `identity.id`, and leaves a provider already keyed alone. An account is an entry under `connections.<provider>` holding a `token` object, the one reading every listing and every count toward `max` goes through (`connectionRecords()` in [_context.js](../../packages/backend/src/omega/routes/user/connections/_context.js), mirrored by the account page), so an unmigrated record reads as no account and a lease left with no token is never counted.
 
-The one-time authorize session lives at `usage/{uid}.connections.{provider}` — `{ csrf, verifier, createdAt }` — and is **single-use**: `POST /user/connections` deletes it as soon as the CSRF token has been validated, BEFORE the exchange runs, so a failed exchange, a rejected identity check or a missing `refresh_token` all leave nothing behind to replay a code against. A retry starts a new authorize leg, which is what mints the next one. It is auto-cleaned daily either way, and the encrypted `state` (10-minute TTL) is what carries the provider, the uid, the CSRF token and — when the authorize leg was given one — the `returnUrl` path through the provider's redirect.
+The one-time authorize session lives at `usage/{uid}.connections.{provider}`, as `{ csrf, verifier, createdAt }`, and is **single-use**: `POST /user/connections` deletes it as soon as the CSRF token has been validated, BEFORE the exchange runs, so a failed exchange, a rejected identity check or a missing `refresh_token` all leave nothing behind to replay a code against. A retry starts a new authorize leg, which is what mints the next one. The document names its person as `owner` too. It is auto-cleaned daily either way, and the encrypted `state` (10-minute TTL) is what carries the provider, the uid, the CSRF token and, when the authorize leg was given one, the `returnUrl` path through the provider's redirect.
 
 | Call | What it does | `uid` |
 |---|---|---|
 | `GET /user/connections/authorize?provider=x` | Starts a connect: it redirects to the provider's page, or answers its address as `{ url }` with `redirect=false`. The address carries a fresh CSRF token and, for a PKCE provider, a fresh challenge. Takes an optional `returnUrl` (see below) | Refused |
 | `GET /user/connections?provider=x` | Reads. `{ status }`: `connected` / `disconnected` / `error`, through the provider's `status()` step when it has one (`removeInvalidTokens` deletes only an account [answered `disconnected`](#only-disconnected-removes-anything)). Takes `id`. With none and several accounts it checks them all: `{ connections: [{ id, identity, status }] }` | Admin |
-| `POST /user/connections` | Stores a connection, the `/connections/callback` page's call: exchanges `code` + `encryptedState` for tokens, checks the identity and the brand's `max`, and writes the record under the identity id. Answers `{ success: true }`, plus `returnUrl` when the authorize leg was given one | Refused |
+| `POST /user/connections` | Stores a connection, the `/connections/callback` page's call: exchanges `code` + `encryptedState` for tokens, checks the identity, [the account](#whose-record-a-connection-is-stored-on) and the brand's `max`, and writes the record under the identity id. Answers `{ success: true }`, plus `returnUrl` when the authorize leg was given one | Refused |
 | `POST /user/connections/refresh` | Refreshes the access token from the stored refresh token. Takes `provider` and `id` | Admin |
 | `DELETE /user/connections?provider=x` | Revokes with the provider (best effort) and deletes that one account's record; the provider's other accounts stay. Takes `id` | Admin |
 
@@ -161,6 +161,17 @@ Device-code grants are out of scope: they have no browser redirect, and this lan
 After `identity()` answers, `POST /user/connections` runs ONE query, `where(new FieldPath('connections', <provider>, identity.id, 'identity', 'id'), '==', identity.id)`, and refuses with **400** — `This <Name> account is already connected to a <brand> account` — only when a matching document is NOT the connecting user's ([#791](https://github.com/omegajs-dev/omega/issues/791)). A user reconnecting their own account (to widen a scope, or after a failed refresh left the record behind) passes, which is the bug the per-provider copies of this check all had.
 
 **A provider never writes this check.** Its one job is to answer who the token belongs to, and an `identity()` that answers no string `id` is a programmer error: the route throws naming the provider file, exactly as a missing url does at load.
+
+## Whose record a connection is stored on
+
+- `POST /user/connections` knows its person by the encrypted state alone, so it asks for their account as it stores:
+
+| The account | What the store does |
+|---|---|
+| It is there | Stores the connection |
+| It was turned off since the start | A 401 with [the sentence](common-operations.md#an-account-that-is-turned-off), and nothing is stored. The same transaction that writes asks this |
+| It is there, and its record is missing | Makes [the record every account has](common-operations.md#an-account-always-has-its-record), then stores the connection |
+| It is gone | A 404, `User not found`, and nothing is stored |
 
 ## PKCE
 

@@ -124,6 +124,8 @@ describe('an account deleted before its job ran', () => {
     const lane = await signedUp(t);
     const job = await lane.job(UID);
     await lane.deleted(UID);
+    await lane.erase(UID);
+    assert.deepStrictEqual([await lane.job(UID), await lane.record(UID)], [undefined, undefined], 'the premise');
 
     await lane.deliver(UID, job);
 

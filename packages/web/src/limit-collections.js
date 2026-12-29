@@ -13,6 +13,7 @@ const path = require('node:path');
 const Logger = require('@omega.js/devkit/logger');
 const { isProduction } = require('@omega.js/config/environment');
 const { isPlainObject } = require('@omega.js/config/merge');
+const { shuffle } = require('@omega.js/client/modules/shuffle.js');
 
 const logger = new Logger('limit-collections');
 
@@ -109,16 +110,8 @@ function readLimits(config, collections) {
  */
 function sampleDocuments(documents, limit, randomize) {
   if (documents.length <= limit) return documents;
-  if (!randomize) return documents.slice(0, limit);
 
-  // Fisher–Yates over a copy — the caller's list is never reordered.
-  const pool = [...documents];
-  for (let i = pool.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [pool[i], pool[j]] = [pool[j], pool[i]];
-  }
-
-  return pool.slice(0, limit);
+  return (randomize ? shuffle(documents) : documents).slice(0, limit);
 }
 
 /**

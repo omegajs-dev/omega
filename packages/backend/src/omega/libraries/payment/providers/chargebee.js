@@ -1,12 +1,12 @@
 const fetchFailure = require('../fetch-failure.js');
 const assertRefundLinkage = require('../refund-linkage.js');
-const { toProduct, productById, unresolvedProduct, resolvePrice } = require('../products.js');
+const { toProduct, productById, unresolvedProduct, resolveCharge, resolveSubscriptionCharge } = require('../products.js');
 const { envReader, instanceEnv } = require('../../env.js');
 // The one Omega instance, read at call time: this module first loads while
 // index.js is still evaluating (a circular require), when its export is not whole yet
 const instance = () => require('../../../index.js');
 const assertLicensedPayments = require('../license.js');
-const { SUBSCRIPTION_CADENCES, cadenceFor } = require('@omega.js/config');
+const { cadenceFor, cadenceOfItemPrice } = require('@omega.js/config');
 const { isPlainObject } = require('@omega.js/config/merge');
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 const namingResource = require('../naming-resource.js');
@@ -281,7 +281,7 @@ const Chargebee = {
    *
    * @param {object} resource - The resource already fetched from Chargebee (the record the refund must link back to)
    * @param {object} [options] - { raw, resourceType, ctx }
-   * @returns {Promise<{ amount: string|null, currency: string, reason: string|null }>}
+   * @returns {Promise<{ unitAmount: number|null, currency: string|null, reason: string|null }>}
    */
   async getRefundDetails(resource, options = {}) {
     const creditNoteId = options.raw?.content?.credit_note?.id || null;
@@ -296,7 +296,7 @@ const Chargebee = {
         console.warn(`[@omega.js/backend:payment:chargebee] ${message}`);
       }
 
-      return { amount: null, currency: 'USD', reason: null };
+      return { unitAmount: null, currency: null, reason: null };
     }
 
     const refundType = creditNoteId ? 'credit_note' : 'transaction';
@@ -324,8 +324,9 @@ const Chargebee = {
     });
 
     return {
-      amount: record.total ? (record.total / 100).toFixed(2) : (record.amount ? (record.amount / 100).toFixed(2) : null),
-      currency: record.currency_code?.toUpperCase() || 'USD',
+      // A credit note says `total`, a transaction `amount`
+      unitAmount: record.total || record.amount || null,
+      currency: record.currency_code?.toUpperCase() || null,
       reason: record.reason_code || null,
     };
   },
@@ -349,6 +350,7 @@ const Chargebee = {
    * @param {object} options.config - @omega.js/backend config (must contain products array)
    * @param {string} options.eventName - Name of the webhook event
    * @param {string} options.eventId - ID of the webhook event
+   * @param {object} [options.ctx] - The run's Context, for the line on a price that names no amount
    * @returns {object} Unified subscription object
    */
   toUnifiedSubscription(rawSubscription, options) {
@@ -362,7 +364,7 @@ const Chargebee = {
     const product = resolveProduct(rawSubscription, config);
     const expires = resolveExpires(rawSubscription);
     const startDate = resolveStartDate(rawSubscription);
-    const price = resolvePrice(product.id, frequency, config);
+    const charge = resolveSubscriptionCharge(chargedOn(rawSubscription), { provider: 'chargebee', resourceId: rawSubscription.id, productId: product.id, frequency, config, ctx: options.ctx });
 
     const meta = parseMetaData(rawSubscription);
 
@@ -377,7 +379,7 @@ const Chargebee = {
         orderId: meta.orderId || rawSubscription.cf_clientorderid || null,
         resourceId: rawSubscription.id || null,
         frequency: frequency,
-        price: price,
+        ...charge,
         startDate: startDate,
         updatedBy: {
           event: {
@@ -395,7 +397,8 @@ const Chargebee = {
    * One-time payments come through as non-recurring invoices
    *
    * @param {object} rawResource - Raw Chargebee invoice resource
-   * @param {object} options
+   * @param {object} options - toUnifiedSubscription()'s, and:
+   * @param {object} [options.intent] - The checkout's payments-intents doc, for the list price
    * @returns {object} Unified one-time payment object
    */
   toUnifiedOneTime(rawResource, options) {
@@ -406,7 +409,7 @@ const Chargebee = {
     const meta = parseMetaData(rawResource);
     const productId = meta.productId || null;
     const product = productById(productId, config, { provider: 'chargebee', resourceType: 'invoice', resourceId: rawResource.id });
-    const price = resolvePrice(productId, 'once', config);
+    const charge = resolveCharge(options.intent, { productId, frequency: 'once', config });
 
     // Resolve status from invoice status
     let status = 'unknown';
@@ -425,7 +428,7 @@ const Chargebee = {
         provider: 'chargebee',
         orderId: meta.orderId || rawResource.cf_clientorderid || null,
         resourceId: rawResource.id || null,
-        price: price,
+        ...charge,
         updatedBy: {
           event: {
             name: options.eventName || null,
@@ -631,22 +634,18 @@ function resolveTrial(raw) {
 /**
  * Resolve billing frequency from Chargebee subscription
  *
- * Items model: parse suffix from deterministic item_price_id
- *   e.g., "somiibo-pro-monthly" → split('-').pop() → "monthly"
+ * Items model: read back out of the deterministic item_price_id
+ *   e.g., "somiibo-pro-monthly" or "somiibo-pro-monthly-eur" → "monthly"
  *
  * Legacy Plans model: use billing_period_unit
  *   e.g., "month" → "monthly"
  */
 function resolveFrequency(raw) {
-  // Items model: parse from deterministic item_price_id
   const itemPriceId = raw.subscription_items?.[0]?.item_price_id;
+  const cadence = itemPriceId ? cadenceOfItemPrice(itemPriceId) : null;
 
-  if (itemPriceId) {
-    const suffix = itemPriceId.split('-').pop();
-
-    if (SUBSCRIPTION_CADENCES.includes(suffix)) {
-      return suffix;
-    }
+  if (cadence) {
+    return cadence;
   }
 
   // Legacy Plans model: use billing_period_unit
@@ -660,10 +659,22 @@ function resolveFrequency(raw) {
 }
 
 /**
+ * What the subscription charges, a whole number as Chargebee counts it too: its item's
+ * price, or an old plan's own
+ */
+function chargedOn(raw) {
+  return {
+    unitAmount: raw.subscription_items?.[0]?.unit_price ?? raw.plan_unit_price,
+    currency: raw.currency_code,
+  };
+}
+
+/**
  * Resolve product by matching Chargebee subscription against config products
  *
- * Items model: subscription_items[0].item_price_id starts with product.chargebee.itemId + '-'
- *   e.g., "somiibo-pro-monthly".startsWith("somiibo-pro-") → match
+ * Items model: subscription_items[0].item_price_id starts with product.chargebee.itemId + '-',
+ *   and the longest such id wins: "pro-plus-monthly" is "pro-plus", never "pro". A price made
+ *   by hand, "pro-monthly-2024", has its product by the same rule
  *
  * Legacy Plans model: plan_id matches product.chargebee.legacyPlanIds[]
  *   e.g., "somiibo-premium-monthly-1" in legacyPlanIds → match
@@ -677,10 +688,12 @@ function resolveProduct(raw, config) {
 
   // Items model takes priority: check all products first
   if (itemPriceId) {
-    for (const product of products) {
-      if (product.chargebee?.itemId && itemPriceId.startsWith(`${product.chargebee.itemId}-`)) {
-        return toProduct(product);
-      }
+    const [product] = products
+      .filter(({ chargebee }) => chargebee?.itemId && itemPriceId.startsWith(`${chargebee.itemId}-`))
+      .sort((a, b) => b.chargebee.itemId.length - a.chargebee.itemId.length);
+
+    if (product) {
+      return toProduct(product);
     }
   }
 

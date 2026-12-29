@@ -121,7 +121,8 @@ Layer names inside a suite are platform-native on purpose: desktop's `main`/`ren
 
 | What is wrong | What catches it |
 |---|---|
-| Broken frontmatter, an unknown tag or layout, two posts at one address | The build stops. Every deploy builds before it publishes, so the live site stays as it was |
+| Two posts at one address | `omega build`, `omega test` and `omega deploy` stop before anything is built or sent, and name both files ([the rule](../web/index.md#one-address-one-file)) |
+| Broken frontmatter, an unknown tag or layout | The build stops. Every deploy builds before it publishes, so the live site stays as it was |
 | A link or a picture that is not there | `npx omega test`, and a website's deploy right before it publishes. Each names it and its page: the test fails, the deploy warns and still publishes ([the link check](../web/test-framework.md#the-internal-link-check)) |
 | A missing description or `alt`, a link to a `#part` that is not there | `npx omega test` alone. The page still works |
 
@@ -182,7 +183,7 @@ A run takes minutes, so the file skips itself unless `OMEGA_PLUGIN_E2E=1` asks f
   - Each verb takes it through `fixtureScratchHome(project, own, { env })` from `@omega.js/devkit/test/scratch-home`, `own` the package's own projects; a project `OMEGA_TEST_BOOT_PROJECT` names beside those keeps the real home in the verb.
   - firebase-tools' function scan builds its own environment, and the backend records nothing there.
 - A brand's verb process keeps the real home: it loads that brand's own config, so the line it writes is true, and its build may translate through the developer's Claude login. So no module a verb loads may load a test door, which would move the verb's home too.
-- A case that needs a brand list of its own names a home on its `env`: `ownEnv({ OMEGA_HOME: mkTmp('my-home-') })`.
+- A case that needs a brand list of its own names a home on its `env`: `ownEnv({ OMEGA_HOME: mkTmp('my-home-') })`. It lies in the temp folder, or no brand a case stages there gets a line in it ([how](../manager/company.md#a-copy-in-the-temp-folder)).
   - A suite that stages a brand or a company under the id of a real one always does. The list keeps a line's folder while that folder holds the brand, so on a copy of the real list the staged one would never be read.
 - A throwaway folder does not stop a program from running: a manager suite that drives code able to run `claude` or `gh` loads `test/lib/machine-floor.js`, which puts a failing one of each first on the path.
 - A root check fails a suite file that takes its words from `node:test` or `workkit-core/test` and loads no omega test door, naming it.
@@ -211,6 +212,7 @@ A run takes minutes, so the file skips itself unless `OMEGA_PLUGIN_E2E=1` asks f
 - `omega test`, the end-to-end harness, the root's end-to-end files, the journey run and every verb a suite starts through the door (`verbEnv`) run with `OMEGA_TEST_PORTS=true`. The emulator prints what it took: `Test ports: auth 29099, functions 25001, hosting 25002 (npm start keeps the usual ones)`, with every port in it.
 - A port `config/omega.json5` pins stays where it is pinned, in a test too.
 - A test run keeps its port map in `.temp/ports-test.json`, never in the `.temp/ports.json` of `npm start`. A process that builds against a test stack, or reads its map, needs `OMEGA_TEST_PORTS=true` in its own environment too.
+- **Two test runs of one backend can run at once.** Each has a database and files of its own ([what they share](../backend/test-framework.md#two-runs-at-once)).
 - A case that needs numbers of its own, for pins say, takes them from the door's `freePorts(names)`, which keeps none of them.
 - Every lane FOLLOWS the resolved map, the extension lane included: it builds after the boot, so the map is baked into the artifact the SW reads ([#744](https://github.com/omegajs-dev/omega/issues/744)). A suite of a brand's own reads a port from its run (`config.emulatorPorts`), never types one.
 - Where the backend needs the website's address, the LANE picks that port and hands it to both children as `OMEGA_WEBSITE_PORT`: the backend builds checkout confirmation URLs from it and boots first. The port stays the lane's until the lane ends.
@@ -304,6 +306,8 @@ assert.deepStrictEqual(requests('POST /omega/payments/intent')[0].body.attributi
   - It answers what `casePage` does, with six reads beside it: `colors` (a word's color and the ground under it), `hints` (the same of an empty field's hint), `pixels` (an element's whole picture), `down` and `face` (the colors painted on the screen, `face` of one part of an element's width when it is told `from` and `to`), and `fill` (how far a slider says it is filled).
   - `down` leaves out a color thinner than half a CSS pixel, which is a soft edge, and one a step off the color above it, which is a shadow.
   - The page's own scripts are left out: a case loads the modules it is about.
+  - It shows the page as its visitor has it once loaded: the motion mark is set, and the parts that come in on scroll are in place. A case about a part that is still hidden opens the page another way.
+  - A suite that has a build of its own makes such a page from it with `asLoaded(html, mode)` and `assetRoutes(outDir)` of the same file.
   - The site holds a page of controls, `/controls`, with every outline button on the page and on a card (`OUTLINES`). It holds the same page twice more: with a sheet of its own that reads the theme (`WITH_SHEET`), and with one that brings Bootstrap's rules a second time (`WITH_RULES`).
 - **A case about a page that starts itself** opens it with `runningPage` (`packages/web/test/lib/running-page.js`). It serves the scripts the real asset build made for that theme and address, so the main bundle, the theme, the sections and the page's own module start as in a visitor's browser.
 

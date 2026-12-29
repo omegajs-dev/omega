@@ -86,10 +86,10 @@ async function startProjects(name) {
         /** When the server last changed a document. */
         updateTime: async (docPath) => (await ask(`${documentsUrl}/${docPath}`)).updateTime,
 
-        /** An account with a password, and the Google provider when `google` says so. */
-        async addUser({ uid, email, password, google: linked = false, createdAt = new Date().toISOString() }) {
+        /** An account with a password, and the Google provider when `google` says so; `disabled` is one that is turned off. */
+        async addUser({ uid, email, password, google: linked = false, createdAt = new Date().toISOString(), disabled = false }) {
           const providerUserInfo = linked ? [{ providerId: 'google.com', rawId: uid }] : [];
-          const user = { localId: uid, email, rawPassword: password, providerUserInfo, createdAt: String(Date.parse(createdAt)) };
+          const user = { localId: uid, email, rawPassword: password, providerUserInfo, createdAt: String(Date.parse(createdAt)), disabled };
           const { error = [] } = await ask(`${authUrl}/v1/projects/${id}/accounts:batchCreate`, { method: 'POST', body: { users: [user] } });
           assert.deepStrictEqual(error, []);
         },

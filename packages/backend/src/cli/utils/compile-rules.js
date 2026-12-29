@@ -7,8 +7,8 @@
  * WIDEN the framework's. A brand tightens by MERGE-BY-MATCH: its block on the same
  * path merges in, its condition ANDed onto an op both declare.
  *
- * `compileFirestoreRules()` writes dist/ ONLY; `ensureBrandRulesSource()` alone
- * writes the brand's authored file.
+ * `compileFirestoreRules()` writes the staged tree ONLY; `ensureBrandRulesSource()`
+ * alone writes the brand's authored file.
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
@@ -20,7 +20,7 @@ const { TEMPLATES_DIR } = require('../../utils/package-root.js');
 // `database.rules.json`'s marker block. Bump it ONLY when the generated rules'
 // meaning changes, never with the package version, which would rewrite every
 // consumer's rules files at each release.
-const RULES_VERSION = '4.0.0';
+const RULES_VERSION = '5.0.0';
 
 // The brand's authored source, at the target root — the file the brand edits.
 const BRAND_RULES_FILE = 'firestore.rules';
@@ -566,14 +566,15 @@ function compileRules(options) {
  * source yet compiles against the seed, so the emulator still boots.
  * @param {object} options
  * @param {string} options.projectDir - The target root.
+ * @param {string} [options.distDir] - The staged tree it goes into (default: the target's `dist/`).
  * @param {function} [options.onWarn] - Loud reporter (defaults to a yellow console line).
  * @returns {{ compiledPath: string, merged: string[], seededFallback: boolean }}
  */
 function compileFirestoreRules(options) {
-  const projectDir = options.projectDir;
+  const { projectDir, distDir = path.join(projectDir, path.dirname(COMPILED_RULES_FILE)) } = options;
   const onWarn = options.onWarn || defaultWarn;
   const sourcePath = path.join(projectDir, BRAND_RULES_FILE);
-  const compiledPath = path.join(projectDir, COMPILED_RULES_FILE);
+  const compiledPath = path.join(distDir, path.basename(COMPILED_RULES_FILE));
 
   const seededFallback = !jetpack.exists(sourcePath);
   if (seededFallback) {
@@ -588,7 +589,8 @@ function compileFirestoreRules(options) {
     onWarn(warning);
   }
 
-  jetpack.write(compiledPath, compiled);
+  // A running emulator loads its rules and its functions again on each write of this file
+  if (jetpack.read(compiledPath) !== compiled) jetpack.write(compiledPath, compiled);
 
   // A firebase.json that names the brand SOURCE boots and deploys the brand half
   // alone, every framework rule silently gone. The build never rewrites authored

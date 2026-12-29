@@ -2,9 +2,11 @@
 import { getSaleName } from '__main_assets__/js/libs/sale-name.js';
 import omega from '@omega.js/web/runtime';
 import { WAKEUP_ROUTE } from '@omega.js/client/modules/request.js';
-import { parseCountTarget, formatCount } from '@omega.js/client/modules/motion.js';
+import { parseCountTarget, formatCount, prefersReducedMotion } from '@omega.js/client/modules/motion.js';
 import { event } from '__main_assets__/js/libs/analytics.js';
-import { ONE_TIME_FREQUENCY } from '../payment/checkout/modules/state.js';
+import { toDecimal } from '@omega.js/client/modules/amounts.js';
+import { brandMoney, getCurrency, getProductById, isBrandCurrency, productAmount } from '__main_assets__/js/libs/payment-config.js';
+import { ONE_TIME_FREQUENCY, resolveFrequency } from '../payment/checkout/modules/state.js';
 
 // Module
 export default () => {
@@ -114,8 +116,7 @@ function animateNumericText($el, newText) {
   const from = parseCountTarget($el.textContent);
   const to = parseCountTarget(newText);
 
-  if (!from || !to || from.value === to.value
-    || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  if (!from || !to || from.value === to.value || prefersReducedMotion()) {
     $el.textContent = newText;
     return;
   }
@@ -191,6 +192,16 @@ function setupPlanButtons() {
   });
 }
 
+// The price the checkout behind this button opens with, so both steps report one value.
+// Never the card's text, which shows a monthly share. A choice the config does not sell
+// is 0: its visitor still goes on to the checkout.
+function listPrice(planId, cadence) {
+  const product = getProductById(planId);
+  const frequency = resolveFrequency(product, cadence);
+
+  return frequency in (product?.unitAmount || {}) ? productAmount(product, frequency) : 0;
+}
+
 // Handle plan selection
 function handlePlanSelection(button) {
   const planId = button.dataset.planId;
@@ -222,14 +233,13 @@ function handlePlanSelection(button) {
   const card = button.closest('.card');
   const planNameElement = card?.querySelector('.h3, .h2, .card-title');
   const planName = planNameElement?.textContent || planId;
-  const priceElement = card?.querySelector('.amount');
-  const price = priceElement ? parseFloat(priceElement.textContent) : 0;
+  const unitAmount = listPrice(planId, cadence);
 
   // Track add to cart event
-  trackAddToCart(planId, planName, price, cadence, planType);
+  trackAddToCart(planId, planName, unitAmount, cadence, planType);
 
   // Log for debugging
-  console.log(`Added to cart: ${planId} (${planType}, ${cadence} frequency) - $${price}`);
+  console.log(`Added to cart: ${planId} (${planType}, ${cadence} frequency) - ${brandMoney(unitAmount)}`);
 
   // Special handling for enterprise plan
   if (planId === 'enterprise') {
@@ -259,8 +269,10 @@ function trackPricingToggle(billingType) {
   });
 }
 
-function trackAddToCart(planId, planName, price, billingType, planType) {
+function trackAddToCart(planId, planName, unitAmount, billingType, planType) {
   const isSubscription = planType === 'subscription';
+  // The services read a decimal beside its currency
+  const price = Number(toDecimal(unitAmount, getCurrency()));
 
   const items = [{
     item_id: planId,
@@ -274,7 +286,7 @@ function trackAddToCart(planId, planName, price, billingType, planType) {
   }];
 
   event('add_to_cart', {
-    currency: 'USD',
+    currency: getCurrency(),
     value: price,
     items: items
   });
@@ -398,8 +410,8 @@ function markPlans($buttons, user) {
   // A subscription with a scheduled cancellation cannot switch: the backend
   // refuses it and the billing page hides its Change button, so "Switch to this
   // plan" would lead to a modal that will not open. Those buttons keep the CTA
-  // they were authored with.
-  if (user.subscription.cancellation.pending === true) {
+  // they were authored with, and so they do on a plan billed in another currency.
+  if (user.subscription.cancellation.pending === true || !isBrandCurrency(user.subscription)) {
     return $current;
   }
 

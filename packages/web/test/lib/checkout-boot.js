@@ -50,7 +50,7 @@ const SUBSCRIPTION = {
   id: 'premium',
   name: 'Premium',
   type: 'subscription',
-  prices: { monthly: 10, annually: 100 },
+  unitAmount: { monthly: 1000, annually: 10000 },
   trial: { days: 14 },
 };
 
@@ -103,14 +103,14 @@ async function sessionOf(firebase) {
  * Boot the REAL checkout page with the trial-eligibility request held OPEN, so the
  * paint ORDER can be seen. The session settles once the page has initialized without it.
  * @param {object} t - the case
- * @param {object} [options] - `search`, `product` (what the catalog sells), `providers` and `capabilities` (the
- *   brand's payment config), `siteKey` (its reCAPTCHA), `routes`, `holdAuth` (leave the session unsettled),
- *   `firebase` (the suite's emulators, from devkit's `startFirebase`) and `buyer` (an account on them, signed in)
+ * @param {object} [options] - `search`, `product` (what the catalog sells), `currency`, `providers` and
+ *   `capabilities` (the brand's payment config), `siteKey` (its reCAPTCHA), `routes`, `holdAuth` (leave the session
+ *   unsettled), `firebase` (the suite's emulators, from devkit's `startFirebase`) and `buyer` (an account on them, signed in)
  * @returns {Promise<object>} what `casePage` hands back, with `look()` (the page now), `until(check)` (a look
  *   that passes it), `answerEligibility(eligible)` and `pay()`, which answers the intent payload sent
  */
 async function bootCheckout(t, {
-  search = '?product=premium', product = SUBSCRIPTION, providers = { stripe: { publishableKey: 'pk_test_123' } }, capabilities, siteKey, routes = {}, holdAuth = false, firebase = null, buyer = null,
+  search = '?product=premium', product = SUBSCRIPTION, currency = 'USD', providers = { stripe: { publishableKey: 'pk_test_123' } }, capabilities, siteKey, routes = {}, holdAuth = false, firebase = null, buyer = null,
 } = {}) {
   const session = await sessionOf(firebase);
   let answer;
@@ -138,7 +138,7 @@ async function bootCheckout(t, {
   // the session's: with both held, a page that waited for one would never get past here.
   await call(({ checkout: { boot } }, config, signedIn) => boot(config, signedIn), {
     ...PAGE_CONFIG,
-    ...bakedConfig({ providers, products: [product] }, capabilities),
+    ...bakedConfig({ currency, providers, products: [product] }, capabilities),
     ...session.config,
     ...(siteKey ? { captcha: { providers: { recaptcha: { siteKey } } } } : {}),
   }, buyer && { email: buyer.email, password: buyer.password });

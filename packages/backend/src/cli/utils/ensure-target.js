@@ -16,6 +16,7 @@ const { assertScaffoldable } = require('@omega.js/devkit/scaffold-guard');
 const { writeJson } = require('@omega.js/devkit/write-json');
 const { ensureStandaloneNodePins } = require('@omega.js/devkit/node-pins');
 const { nudgeBareRequires } = require('@omega.js/devkit/bare-requires');
+const { nudgeFunctionAddresses } = require('@omega.js/devkit/function-addresses');
 const { shownPath } = require('@omega.js/devkit/typed-path');
 // Called through the module object, read at call time, so a suite can swap
 // the installer for one run.
@@ -202,6 +203,9 @@ async function ensureTarget(options) {
     door: (name) => `omega.require('${name}') inside the handler body`,
     warn,
   });
+
+  // Name each call to a function's raw address, which goes around Cloudflare
+  nudgeFunctionAddresses({ root: projectDir, warn });
 
   for (const [label, files] of [['Created', result.written], ['Merged', result.merged], ['Synced', result.changed]]) {
     if (files.length > 0) log(`${label} ${files.map((file) => shownPath(file, { env })).join(', ')}`);

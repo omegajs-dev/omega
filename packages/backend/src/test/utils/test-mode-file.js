@@ -2,18 +2,18 @@
  * Shared state file that lets the test command and the running emulator
  * agree on a small set of env vars without coordinated shell flags.
  *
- * The test command writes it; the emulator watches it and changes its instance's env
- * (`process.env`) in place, so a synced var is read per call, never cached at load.
+ * Each start of a stack writes its own (stack-file.js), and so does a test command that joins one;
+ * the emulator watches it and changes its instance's env (`process.env`) in place, so a synced
+ * var is read per call, never cached at load.
  *
  * `{ "env": { "TEST_EXTENDED_MODE": "true" }, "updatedAt": "..." }`, where an empty
  * string means "unset". Why only SYNCED_ENV_KEYS flows through:
  * docs/backend/test-framework.md § Extended Mode.
  */
-const path = require('path');
 const jetpack = require('fs-jetpack');
+const { stackFile } = require('./stack-file.js');
 
 const TEST_MODE_FILENAME = 'test-mode.json';
-const TEMP_DIR_NAME = '.temp';
 
 // Explicit allowlist of env vars that flow from the test command into the
 // running emulator. Add a key here to make it live-syncable; nothing else
@@ -27,10 +27,11 @@ const SYNCED_ENV_KEYS = [
  *
  * @param {string} projectDir - Consumer project root (the directory that
  *                               contains `firebase.json` / `functions/`).
- * @returns {string} Absolute path to `<projectDir>/.temp/test-mode.json`.
+ * @param {object} [options] - `env`, whose stack is meant, as stackFile takes it.
+ * @returns {string} Absolute path to `<projectDir>/.temp/test-mode-<hub port>.json`.
  */
-function getTestModeFilePath(projectDir) {
-  return path.join(projectDir, TEMP_DIR_NAME, TEST_MODE_FILENAME);
+function getTestModeFilePath(projectDir, options) {
+  return stackFile(projectDir, TEST_MODE_FILENAME, options);
 }
 
 /**
@@ -38,10 +39,11 @@ function getTestModeFilePath(projectDir) {
  * if the file is missing or unreadable, never throws.
  *
  * @param {string} projectDir
+ * @param {object} [options] - As getTestModeFilePath takes it.
  * @returns {{ env: Object<string, string>, updatedAt: string } | null}
  */
-function readTestMode(projectDir) {
-  const filePath = getTestModeFilePath(projectDir);
+function readTestMode(projectDir, options) {
+  const filePath = getTestModeFilePath(projectDir, options);
 
   if (!jetpack.exists(filePath)) {
     return null;
@@ -67,14 +69,13 @@ function readTestMode(projectDir) {
  * only allowlisted keys are persisted, even if the caller passes extras.
  *
  * @param {string} projectDir
- * @param {Object<string, string|undefined>} envInput - Map of env vars to sync.
- *                                                       Keys outside SYNCED_ENV_KEYS are dropped.
- *                                                       Empty/undefined values are persisted as ''
- *                                                       (meaning "unset on receiving side").
+ * @param {Object<string, string|undefined>} envInput - Map of env vars to sync. An empty or
+ *   undefined value is persisted as '' (meaning "unset on receiving side").
+ * @param {object} [options] - As getTestModeFilePath takes it.
  * @returns {string} Absolute path of the written file (for logging).
  */
-function writeTestMode(projectDir, envInput) {
-  const filePath = getTestModeFilePath(projectDir);
+function writeTestMode(projectDir, envInput, options) {
+  const filePath = getTestModeFilePath(projectDir, options);
   const env = {};
 
   for (const key of SYNCED_ENV_KEYS) {
@@ -152,8 +153,8 @@ function applyEnvFromFile(data, { env = process.env } = {}) {
 }
 
 /**
- * Install the test-mode-file watcher: sync the env vars an earlier test command
- * wrote before this process booted, then watch the file for live changes.
+ * Install the test-mode-file watcher: sync the env vars the start of this stack, or a test
+ * command, wrote before this process booted, then watch the file for live changes.
  * Called by omega.initialize() in the test environment, once per env object:
  * a second call on a watched one does nothing, so a reload never stacks listeners.
  *
@@ -173,7 +174,7 @@ function watchTestMode(projectDir, logger, { quiet = false, env = process.env } 
   // A sync/flip is an EVENT and always says so; the resolved mode only announces
   // itself when not quiet.
   const apply = (word) => {
-    const data = readTestMode(projectDir);
+    const data = readTestMode(projectDir, { env });
     for (const c of applyEnvFromFile(data, { env })) {
       logger.log(`test-mode ${word} ${c.key}: ${c.was || '(unset)'} → ${c.now || '(unset)'}`);
     }
@@ -183,7 +184,7 @@ function watchTestMode(projectDir, logger, { quiet = false, env = process.env } 
   // Loaded here: a live backend never watches. Armed ahead of the first read, so a
   // write between the two is told.
   const { watchFiles } = require('@omega.js/devkit/watch');
-  watchFiles({ paths: getTestModeFilePath(projectDir), quietMs: 0, onChange: () => { apply('flip'); } });
+  watchFiles({ paths: getTestModeFilePath(projectDir, { env }), quietMs: 0, onChange: () => { apply('flip'); } });
 
   // Initial sync: any state the test/emulator command wrote before this process booted
   const initial = apply('sync');
@@ -195,7 +196,6 @@ function watchTestMode(projectDir, logger, { quiet = false, env = process.env } 
 module.exports = {
   watchTestMode,
   TEST_MODE_FILENAME,
-  TEMP_DIR_NAME,
   SYNCED_ENV_KEYS,
   getTestModeFilePath,
   readTestMode,

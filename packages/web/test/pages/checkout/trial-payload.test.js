@@ -15,8 +15,8 @@ const { describe, test } = require('@omega.js/web/test');
 const { checkoutModules } = require('../../lib/checkout-boot.js');
 
 // A plan that sells a 14-day trial, and one that sells none.
-const TRIAL_PRODUCT = { id: 'premium', name: 'Premium', type: 'subscription', prices: { annually: 100 }, trial: { days: 14 } };
-const NO_TRIAL_PRODUCT = { id: 'basic', name: 'Basic', type: 'subscription', prices: { annually: 50 } };
+const TRIAL_PRODUCT = { id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { annually: 10000 }, trial: { days: 14 } };
+const NO_TRIAL_PRODUCT = { id: 'basic', name: 'Basic', type: 'subscription', unitAmount: { annually: 5000 } };
 
 /** Send one intent from a page the server gave this trial answer (none: it is still UNKNOWN); hand back the payload. */
 async function intentFor({ answer, product = TRIAL_PRODUCT } = {}) {

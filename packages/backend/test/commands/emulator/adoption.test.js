@@ -6,7 +6,8 @@
  * identity READ below it takes real files and real pids, since firebase-tools
  * publishes the running hub's identity as a FILE. The bump itself is the
  * emulator's own machinery, exercised by every emulator-backed suite. The last
- * case is the verb's own: it finds the emulator an `npm start` published.
+ * cases are the verb's own: it joins the emulator an `npm start` published, and
+ * leaves the one of another test run alone.
  */
 const path = require('path');
 const { spawnSync } = require('child_process');
@@ -14,10 +15,15 @@ const jetpack = require('fs-jetpack');
 
 const { CLASSIC_PORTS } = require('../../../dist/vendor/config/ports.js');
 const assert = require('node:assert/strict');
-const { describe, test, freePorts, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { describe, test, freePorts, suiteTimeout, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 
 const { decideEmulatorAdoption, readHubLocatorProjectId } = require('../../../dist/cli/utils/emulator-adoption.js');
-const { EMULATORS, backendTarget, holdPort, runVerb, MARK_SUITE } = require('../../lib/_backend-target.js');
+const { readTestMode, writeTestMode } = require('../../../dist/test/utils/test-mode-file.js');
+const { EMULATORS, backendTarget, emulatorsOn, holdPort, runVerb, MARK_SUITE } = require('../../lib/_backend-target.js');
+const { distFile, firebaseScript, standInTools, changedCli } = require('../../lib/_firebase-stand-in.js');
+
+// Six cases run a verb, at three spawns each, so a case ends on its own verdict first
+suiteTimeout(1_140_000);
 
 const OURS = 'demo-sandbox-brand';
 const THEIRS = 'demo-other-brand';
@@ -103,6 +109,17 @@ describe('omega test adopt-or-bump decision for a running emulator', () => {
 
     assert.strictEqual(decision.adopt, true);
     assert.strictEqual(decision.reason, 'ports-file');
+  });
+
+  test('the-stack-of-another-test-run-is-never-adopted-though-its-project-is-ours', () => {
+    const decision = decideEmulatorAdoption({
+      portInUse: true,
+      testRun: true,
+      runningProjectId: OURS,
+      expectedProjectId: OURS,
+    });
+
+    assert.deepStrictEqual([decision.adopt, decision.reason], [false, 'test-run']);
   });
 
   test('an-unidentifiable-listener-is-never-adopted', async () => {
@@ -211,18 +228,124 @@ describe('omega test adopt-or-bump decision for a running emulator', () => {
   });
 });
 
+// What `npm start` and a test run each publish their ports in, below the target
+const OF_NPM_START = '.temp/ports.json';
+const OF_A_TEST_RUN = '.temp/ports-test.json';
+
+const JOINED = 'Running tests against EXISTING emulator';
+
+// A `firebase` that keeps the test ports file as its boot finds it, and dies there
+const DIES_AT_BOOT = firebaseScript(`[ "$1" = "emulators:start" ] || exit 0
+cp ${OF_A_TEST_RUN} at-boot.json
+exit 1
+`);
+
+/** A ports file as a stack that is up publishes it, this process standing in for that stack. */
+function published(ports) {
+  return JSON.stringify({ ports, pid: process.pid, startedAt: new Date().toISOString() });
+}
+
+/** The free ports of a whole stack, something on each that `held` names. */
+async function stackPorts(t, ...held) {
+  const ports = await freePorts([...EMULATORS, 'hub']);
+  for (const name of held) t.after(await holdPort(ports[name]));
+
+  return ports;
+}
+
+/** `omega test` in `dir` as a person types it, the verb alone knowing that it is a test. `cli` is the CLI file, the package's own by default. */
+function typedRun(dir, { cli, ...env } = {}) {
+  return runVerb(dir, [], { cli, env: { OMEGA_TEST_PORTS: undefined, ...env }, timeout: SPAWN_TIMEOUT * 2 });
+}
+
+/** typedRun on a machine whose `firebase` is DIES_AT_BOOT, so a stack it starts is one it only began, with `change` run in the verb first. */
+function typedRunThatBoots(dir, change = '') {
+  const { bin, PATH } = standInTools(DIES_AT_BOOT);
+  const cli = path.join(bin, 'cli.js');
+  jetpack.write(cli, changedCli(change));
+
+  return typedRun(dir, { cli, PATH });
+}
+
+// Something is on the functions port alone, so a joined run ends at its first request, with no emulator to boot.
 describe('omega test in a brand whose npm start is up', () => {
   test('it-joins-the-emulator-that-run-published-and-leaves-its-ports-file-as-it-was', { timeout: SPAWN_TIMEOUT * 3 }, async (t) => {
-    // Something is on the functions port alone, so the joined run ends at its first request, with no emulator to boot.
-    const ports = await freePorts(EMULATORS);
-    t.after(await holdPort(ports.functions));
-    const published = JSON.stringify({ ports, pid: process.pid, startedAt: new Date().toISOString() });
-    const dir = backendTarget({ 'test/mark.test.js': MARK_SUITE, '.temp/ports.json': published });
+    const ofNpmStart = published(await stackPorts(t, 'functions'));
+    const dir = backendTarget({ 'test/mark.test.js': MARK_SUITE, [OF_NPM_START]: ofNpmStart });
 
-    // The verb as a person types it: it alone knows that it is a test.
-    const { output } = await runVerb(dir, [], { env: { OMEGA_TEST_PORTS: undefined }, timeout: SPAWN_TIMEOUT * 2 });
+    const { output } = await typedRun(dir);
 
-    assert.ok(output.includes('Running tests against EXISTING emulator'), output);
-    assert.strictEqual(jetpack.read(path.join(dir, '.temp', 'ports.json')), published);
+    assert.ok(output.includes(JOINED), output);
+    assert.strictEqual(jetpack.read(path.join(dir, OF_NPM_START)), ofNpmStart);
+  });
+
+  test('it-joins-that-one-with-a-test-run-up-too-and-ends-the-extended-mode-an-earlier-run-left-there', { timeout: SPAWN_TIMEOUT * 3 }, async (t) => {
+    const ports = await stackPorts(t, 'functions');
+    const dir = backendTarget({
+      'test/mark.test.js': MARK_SUITE,
+      [OF_NPM_START]: published(ports),
+      [OF_A_TEST_RUN]: published(await stackPorts(t, 'functions')),
+    });
+    const env = { OMEGA_HUB_PORT: String(ports.hub) };
+    writeTestMode(dir, { TEST_EXTENDED_MODE: 'true' }, { env });
+
+    const { output } = await typedRun(dir);
+
+    assert.ok(output.includes(JOINED), output);
+    assert.ok(output.includes(`Hosting: http://127.0.0.1:${ports.hosting}`), output);
+    assert.strictEqual(readTestMode(dir, { env }).env.TEST_EXTENDED_MODE, '');
+  });
+});
+
+describe('omega test beside another test run of the same target', () => {
+  test('it-starts-a-stack-of-its-own-and-says-why', { timeout: SPAWN_TIMEOUT * 3 }, async (t) => {
+    const ports = await stackPorts(t, 'functions');
+    // Its usual ports are free ones, or a developer's stack on the real usual ones is what the run would name.
+    // The target check that puts those back in firebase.json is off.
+    const dir = backendTarget({
+      'test/mark.test.js': MARK_SUITE,
+      'firebase.json': JSON.stringify({ emulators: emulatorsOn(await stackPorts(t)) }),
+      [OF_A_TEST_RUN]: published(ports),
+    });
+
+    const { output } = await typedRunThatBoots(dir, `require(${distFile('cli/commands/setup-tests/emulator-config.js')}).prototype.run = async () => true;`);
+
+    assert.strictEqual(output.includes(JOINED), false, output);
+    assert.ok(output.includes(`Another test run of this project is up (hosting ${ports.hosting}), with a database of its own: starting one for this run.`), output);
+    assert.strictEqual(jetpack.exists(path.join(dir, 'at-boot.json')), 'file', `its firebase was started\n${output}`);
+  });
+
+  test('the-ports-file-that-run-published-stays-as-it-was-while-the-stack-starts-and-once-it-ended', { timeout: SPAWN_TIMEOUT * 3 }, async (t) => {
+    // An end-to-end run on its way up: it has published its ports, and answers on none of them yet
+    const ofThatRun = published(await stackPorts(t));
+    const dir = backendTarget({ 'test/mark.test.js': MARK_SUITE, [OF_A_TEST_RUN]: ofThatRun });
+
+    const { output } = await typedRunThatBoots(dir);
+
+    assert.strictEqual(jetpack.read(path.join(dir, 'at-boot.json')), ofThatRun, output);
+    assert.strictEqual(jetpack.read(path.join(dir, OF_A_TEST_RUN)), ofThatRun, output);
+  });
+
+  test('so-does-the-one-of-a-run-that-publishes-it-while-this-stack-already-starts', { timeout: SPAWN_TIMEOUT * 3 }, async (t) => {
+    const late = published(await stackPorts(t));
+    const dir = backendTarget({ 'test/mark.test.js': MARK_SUITE, 'late.json': late });
+
+    // In the place of the computer's orphan reap, which a start does after its first look and ahead of its own ports
+    const { output } = await typedRunThatBoots(dir, `require(${distFile('cli/commands/emulator.js')}).prototype.reapMachineOrphans = async () => {
+  require('node:fs').cpSync('late.json', '${OF_A_TEST_RUN}');
+};`);
+
+    assert.strictEqual(jetpack.read(path.join(dir, 'at-boot.json')), late, output);
+    assert.strictEqual(jetpack.read(path.join(dir, OF_A_TEST_RUN)), late, output);
+  });
+
+  test('a-port-that-its-config-pins-and-that-run-has-ends-it-with-1-naming-the-pin', { timeout: SPAWN_TIMEOUT * 3 }, async (t) => {
+    const ports = await stackPorts(t, 'functions', 'auth');
+    const dir = backendTarget({ 'test/mark.test.js': MARK_SUITE, [OF_A_TEST_RUN]: published(ports) }, { ports: { auth: ports.auth } });
+
+    const { status, output } = await typedRunThatBoots(dir);
+
+    assert.ok(output.includes(`Port ${ports.auth} (pinned via config ports.auth) is already in use`), output);
+    assert.strictEqual(status, 1, output);
   });
 });

@@ -1,5 +1,6 @@
+const { afterDiscount } = require('@omega.js/config/amounts');
 const { redactTextForLog } = require('../../../helpers/log-redaction.js');
-const discountCodes = require('../../../libraries/payment/discount-codes.js');
+const { currencyOf, decimalOf } = require('../../../libraries/payment/money.js');
 const isTrialing = require('../../../routes/payments/cancel/_is-trialing.js');
 const { deliverConversion, delivered } = require('../../../libraries/analytics/conversions.js');
 const { buildAttributionContext, buildIdentity } = require('../../../libraries/analytics/match-data.js');
@@ -22,7 +23,7 @@ const { buildAttributionContext, buildIdentity } = require('../../../libraries/a
  * @param {object} options.unified - The unified subscription/purchase object
  * @param {object} options.order - The order doc about to be written (attribution, request, consent)
  * @param {object} [options.userDoc] - The owner's user doc: the email/phone the match data hashes
- * @param {object|null} [options.refundDetails] - The library's { amount, currency, reason }
+ * @param {object|null} [options.refundDetails] - The library's { unitAmount, currency, reason }
  * @param {object|null} [options.before] - The subscription as it stood BEFORE this event
  * @param {string|null} [options.chargeId] - THIS charge's own provider id, where the event names one
  * @param {boolean|null} [options.firstCharge] - Whether that charge was the subscription's first (resolveFirstCharge()), null when not known
@@ -30,7 +31,6 @@ const { buildAttributionContext, buildIdentity } = require('../../../libraries/a
  */
 async function trackPayment({ category, transitionName, eventType, unified, order, userDoc, refundDetails, before, uid, provider, chargeId, firstCharge, ctx }) {
   const omega = ctx.omega;
-  const config = omega.config;
 
   try {
     // Resolve what kind of payment event this is
@@ -41,7 +41,7 @@ async function trackPayment({ category, transitionName, eventType, unified, orde
       return;
     }
 
-    const currency = config.payment?.currency || 'USD';
+    const { currency } = resolved;
 
     ctx.log(`trackPayment: event=${resolved.event}, reason=${resolved.reason}, value=${resolved.value}, currency=${currency}, product=${resolved.productId}, uid=${uid}, provider=${provider}`);
 
@@ -166,13 +166,13 @@ function resolveEventId(resolved, order) {
 // ---------------------------------------------------------------------------
 
 /**
- * Determine what kind of payment event occurred and extract common fields
+ * What kind of payment event occurred, its `value` a decimal in its record's own `currency`
  * @param {string} category - 'subscription' | 'one-time'
  * @param {string|null} transitionName - The detected transition
  * @param {string} eventType - The provider's webhook event name
  * @param {object} unified - The unified subscription/purchase object
  * @param {object} order - The order doc
- * @param {object|null} [refundDetails] - The library's { amount, currency, reason }
+ * @param {object|null} [refundDetails] - The library's { unitAmount, currency, reason }
  * @param {object|null} [before] - The subscription as it stood BEFORE this event
  * @param {boolean|null} [firstCharge] - Whether this charge was the subscription's first
  * @returns {object|null} null tracks nothing; `event` is the canonical name, `reason` the finer why the logs read
@@ -182,16 +182,20 @@ function resolvePaymentEvent(category, transitionName, eventType, unified, order
   const productName = unified.product?.name;
   const frequency = unified.payment?.frequency || null;
   const isTrial = unified.trial?.claimed === true;
-  const resourceId = unified.payment?.resourceId;
-  const price = parseFloat(unified.payment?.price || 0);
+  const payment = unified.payment || {};
+  const resourceId = payment.resourceId;
+  const currency = currencyOf(payment);
+  const price = decimalOf(payment);
 
-  // Compute actual amount paid (accounting for trial and discount)
-  const value = resolveActualValue(price, isTrial, order?.discount);
+  // What a first charge takes, the checkout's code off it, and what was paid at the checkout
+  // itself, where a trial takes nothing
+  const discounted = decimalOf({ unitAmount: afterDiscount(payment.unitAmount || 0, order?.discount), currency });
+  const value = isTrial ? 0 : discounted;
 
   // `category` rides along: a refund's transaction id turns on it (a one-time
   // order names one charge, a subscription names many). It also feeds
   // each item's `item_category`.
-  const base = { category, productId, productName, frequency, resourceId, isTrial };
+  const base = { category, productId, productName, frequency, resourceId, isTrial, currency };
 
   // --- Refunds (both categories) ---
   // Detected off the TRANSITION rather than the event type, so the transition
@@ -205,7 +209,7 @@ function resolvePaymentEvent(category, transitionName, eventType, unified, order
       // What actually went back to the customer — the provider's own number,
       // and only the price as a last resort (a partial refund reported as the
       // full price would overstate the reversal).
-      value: resolveRefundValue(refundDetails, unified, price),
+      ...resolveRefundValue(refundDetails, payment),
       isRecurring: false,
     };
   }
@@ -270,7 +274,7 @@ function resolvePaymentEvent(category, transitionName, eventType, unified, order
         previous: {
           productId: before?.product?.id || null,
           productName: before?.product?.name || null,
-          value: parseFloat(before?.payment?.price || 0),
+          value: decimalOf(before?.payment),
         },
       };
     }
@@ -293,7 +297,7 @@ function resolvePaymentEvent(category, transitionName, eventType, unified, order
         reason: 'trial-converted',
         // A checkout discount lands on exactly this invoice — the trial's own $0
         // is behind us, so this is the one charge it can apply to.
-        value: resolveActualValue(price, false, order?.discount),
+        value: discounted,
         isRecurring: false,
       };
     }
@@ -340,7 +344,7 @@ function resolvePaymentEvent(category, transitionName, eventType, unified, order
  * @returns {boolean}
  */
 function isTrialConversion({ transitionName, eventType, unified, before }) {
-  if (transitionName || !isPaymentEvent(eventType) || parseFloat(unified?.payment?.price || 0) <= 0) {
+  if (transitionName || !isPaymentEvent(eventType) || !(unified?.payment?.unitAmount > 0)) {
     return false;
   }
 
@@ -416,31 +420,14 @@ function isLapsedTrialSuspension(subscription) {
 }
 
 /**
- * Compute the actual amount paid, accounting for trial and promo discount
- * Trial = $0, discount = price - savings, otherwise full price
- */
-function resolveActualValue(price, isTrial, discount) {
-  if (isTrial) {
-    return 0;
-  }
-
-  // Both coupon shapes count — gating on `percent` alone reported the LIST price
-  // as revenue for an amount-based code while the customer paid less
-  if (discount?.valid === true) {
-    return discountCodes.applyToAmount(price, discount);
-  }
-
-  return price;
-}
-
-/**
  * What a refund actually reversed: the provider's amount, then the amount the
  * order fold already recorded, then the price as the last resort.
  */
-function resolveRefundValue(refundDetails, unified, price) {
-  const amount = refundDetails?.amount ?? unified.payment?.refund?.amount;
+function resolveRefundValue(refundDetails, payment) {
+  const { unitAmount, currency } = [refundDetails, payment.refund, payment].find((pair) => Number.isInteger(pair?.unitAmount)) ?? {};
+  const refunded = { unitAmount, currency: currency || currencyOf(payment) };
 
-  return amount === null || amount === undefined ? price : parseFloat(amount);
+  return { value: decimalOf(refunded), currency: refunded.currency };
 }
 
 /**

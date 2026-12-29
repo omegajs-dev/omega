@@ -60,7 +60,7 @@ function existingOrder() {
     unified: {
       product: { id: 'premium', name: 'Premium' },
       status: 'completed',
-      payment: { provider: 'stripe', orderId: ORDER_ID, resourceId: CHECKOUT_ID, price: 9.99 },
+      payment: { provider: 'stripe', orderId: ORDER_ID, resourceId: CHECKOUT_ID, unitAmount: 999, currency: 'USD' },
     },
     metadata: {
       created: stamp(1785196800),
@@ -112,8 +112,7 @@ describe('A refund is recorded with the amount the provider says came back, neve
     const { store } = await runOneTimeRefund();
     const refund = store.get(`payments-orders/${ORDER_ID}`)?.unified?.payment?.refund;
 
-    assert.strictEqual(refund.amount, '9.99', 'the amount is the one Stripe\'s record of the charge carries');
-    assert.notStrictEqual(refund.amount, '999.99', 'the number the caller posted is never the one booked');
+    assert.strictEqual(refund.unitAmount, 999, 'the amount is the one Stripe\'s record of the charge carries, never the 99999 the caller posted');
     assert.strictEqual(refund.currency, 'USD', 'the currency comes off the same record');
     assert.strictEqual(refund.reason, 'requested_by_customer', 'and so does the reason, off the refunds Stripe was asked to list');
   });

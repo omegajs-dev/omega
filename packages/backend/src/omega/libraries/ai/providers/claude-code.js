@@ -10,6 +10,7 @@
 const _ = require('lodash');
 const format = require('./anthropic-format.js');
 const { DEFAULT_MODEL, MODEL_TABLE, resolveModel } = require('../claude-models.js');
+const { createParts } = require('../parts.js');
 const { emptyTokens, buildTokens, addTokens } = require('../tokens.js');
 const env = require('../../env.js');
 const { redactTextForLog } = require('../../../helpers/log-redaction.js');
@@ -45,6 +46,8 @@ ClaudeCode.prototype.request = async function (options) {
     throw new Error('claude-code provider requires a Claude OAuth token (set CLAUDE_CODE_OAUTH_TOKEN via `claude setup-token`)');
   }
 
+  const timeout = options.timeout || format.DEFAULT_TIMEOUT;
+
   // The SDK is heavy, so it loads on the first request of this provider alone.
   // We use the SDK purely as an HTTP client — `authToken` makes it send
   // `Authorization: Bearer <token>` instead of `x-api-key`, and the beta header
@@ -54,17 +57,18 @@ ClaudeCode.prototype.request = async function (options) {
     authToken: token,
     // Left undefined, the SDK reads ANTHROPIC_API_KEY by itself and sends that login too
     apiKey: null,
-    timeout: options.timeout || format.DEFAULT_TIMEOUT,
+    timeout,
     defaultHeaders: { 'anthropic-beta': OAUTH_BETA },
   });
 
   const model = resolveModel(options, ctx);
   const requestBody = format.buildRequestBody(options, model, 'claude-code');
+  const parts = options.onPart ? createParts(options) : null;
 
   let raw;
 
   try {
-    raw = await client.messages.create(requestBody);
+    raw = await format.sendMessage(client, requestBody, { onText: parts?.text, timeout }, 'claude-code');
   } catch (e) {
     ctx?.error?.('claude-code request failed:', redactTextForLog(e));
     throw e;
@@ -77,7 +81,10 @@ ClaudeCode.prototype.request = async function (options) {
 
   addTokens(self.tokens, tokens);
 
-  return { ...format.readReply(raw, { model: model.name, response: options.response }, 'claude-code'), tokens };
+  const reply = format.readReply(raw, { model: model.name, response: options.response }, 'claude-code');
+  parts?.end(reply.content);
+
+  return { ...reply, tokens };
 };
 
 // The model a request with none set asks for

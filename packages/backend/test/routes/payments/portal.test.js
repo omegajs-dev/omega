@@ -47,7 +47,7 @@ describe('Payment portal endpoint: validation errors', () => {
   test('succeeds-with-test-provider', async (t) => {
     const { http, accounts, firestore, config } = await emulator();
     const uid = accounts['journey-payments-portal-route'].uid;
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices?.monthly);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount?.monthly);
     if (!paidProduct) {
       return t.skip('No paid product with monthly price configured in this brand');
     }

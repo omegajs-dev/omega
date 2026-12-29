@@ -249,6 +249,12 @@ distinct. A family's names move TOGETHER — the marketing opt-ins and their opt
 the `marketing_` prefix (`marketing_email_subscribe` / `marketing_email_unsubscribe`), while
 `status_subscribe` keeps none because status-page updates are operational, not marketing.
 
+### The unit of money
+
+- **`value`, and the `price` of an item, are decimals in the event's `currency`**: 9.99 for $9.99. That is the unit Google, Meta and TikTok each read, and an event of a brand's own takes it too.
+- Everywhere else a sum is [a whole number](config.md#amounts-of-money). omega's own events turn it where they are made, and a brand's code does the same with `Number(toDecimal(unitAmount, currency))` ([modules.md](../client/modules.md#amounts-of-money-amountsjs)).
+- **An event of the backend about a payment names the currency of that payment's record**, whatever the brand sells in by then.
+
 ## The placement rule
 
 **Money and account truth fires SERVER-side. UI actions fire CLIENT-side. `sign_up` fires
@@ -263,6 +269,7 @@ BOTH.**
 - **`notification_permission_request` counts a question somebody could see**, and no other. One the browser was answered before is none, and neither is one outside a click in Firefox or Safari, which show nothing then.
   - A Firefox before 120 and a Safari before 16.4 do not say whether this is a click, so each one counts there.
   - A yes counts as `notification_permission_grant` and a no as `notification_permission_deny`. A question that was closed counts as neither: the gap is how many closed it.
+- **`add_to_cart` reports the full list price of the chosen cadence**, as `begin_checkout` does: 90 for a plan of 90 a year, never the monthly share its card shows. Both, and `add_payment_info`, name the brand's own currency (`payment.currency`).
 - **`user_section_view` is counted once the server's account is there**, and once for each click in the account page's menu.
 
 When both halves fire, both must carry the SAME event id so the platform collapses them into
@@ -324,6 +331,7 @@ timezone — no network call, nothing to consent to before consent exists
   can load (denied), and every change pushes a `consent update`, so the tag itself honors the
   flags on top of us not loading it. A timezone we cannot place reads as opt-in — the only safe
   direction.
+  - The other parts of EU countries outside `Europe/*` are on it too: Cyprus, Ceuta, Guadeloupe, Martinique, French Guiana, Saint Martin, Réunion and Mayotte.
   - **The join rule**: a country joins only when its law genuinely requires opt-in consent for
     tracking cookies and that is verified; when in doubt it stays out
     ([#423](https://github.com/omegajs-dev/omega/issues/423)). Quebec's Law 25 qualifies but
@@ -337,10 +345,19 @@ timezone — no network call, nothing to consent to before consent exists
 The record is `trackingConsent` in the client storage blob
 (`packages/web/core/js/libs/tracking-consent.js`): `{ analytics, marketing, region,
 timestamp, version }`. Two categories, because that is what a visitor can meaningfully
-answer — `analytics` (GA4) and `marketing` (Meta, TikTok); "necessary" is not a category
+answer; "necessary" is not a category
 because nothing about it is optional. Bumping `TRACKING_CONSENT_VERSION` re-prompts everyone,
-which is what changing what a category COVERS requires.
+and throws away each no with each yes.
 
+| Category | What it covers |
+|---|---|
+| `analytics` | Google Analytics, and the [recordings of visits](monitoring.md#recorded-visits) |
+| `marketing` | Meta, TikTok, and [Google's ads](../web/ads-system.md#googles-ads-wait-for-a-yes) |
+
+- **One rule answers for what is no counting script**, Google's ads and the recordings: `allowsTracking()` of the client's [`tracking-consent.js`](../client/modules.md#the-visitors-answer-tracking-consentjs).
+- **An answer reaches every open page of the site**, one given in another tab or on a page the visitor comes Back from too. A yes fills its ad slots, and a no stops its recording. A banner still open in the other tab stays until it is answered there.
+- **Opening the cookie settings is no answer.** The stored one counts, and the switches show it, until the visitor gives another. Whoever leaves without one keeps it on the next page.
+- A recording that a no stopped stays off until the next page, also after a later yes.
 - The banner is `packages/web/core/js/core/consent.js`: a cookie-iconed message, one big
   Accept, and a small Customize opening the panel — a dense legal intro, a row of pill
   switches (Necessary locked on, then Analytics and Marketing), then **Accept all / Accept
@@ -359,6 +376,7 @@ which is what changing what a category COVERS requires.
   honored, not counted.
 - Granting a category injects its loader immediately, no reload. REVOKING cannot unload a
   running script, so it takes effect on the next page load while Consent Mode updates now.
+  - An ad already on the page stays with it, and a slot drawn after the no shows an own ad. A recording can be stopped, so it stops at once.
 - In the package, the facade reads each provider's `consentCategory` off its row and asks
   the gate once per provider per event. The gate reads its provider function LIVE, so a visitor who
   accepts mid-session is counted from that moment with nothing re-configuring. The default

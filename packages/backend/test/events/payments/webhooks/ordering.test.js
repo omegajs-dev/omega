@@ -39,7 +39,7 @@ function existingOrder(updatedUNIX, unified = {}) {
       product: { id: 'premium', name: 'Premium' },
       status: 'active',
       cancellation: { pending: false },
-      payment: { provider: 'test', resourceId: RESOURCE_ID, frequency: 'monthly', price: 4.99 },
+      payment: { provider: 'test', resourceId: RESOURCE_ID, frequency: 'monthly', unitAmount: 499, currency: 'USD' },
       ...unified,
     },
     metadata: { created: stamp(updatedUNIX - 60), updated: stamp(updatedUNIX) },
@@ -54,7 +54,7 @@ function existingUser(status = 'active') {
       product: { id: 'premium', name: 'Premium' },
       status: status,
       cancellation: { pending: false },
-      payment: { provider: 'test', resourceId: RESOURCE_ID, frequency: 'monthly', price: 4.99 },
+      payment: { provider: 'test', resourceId: RESOURCE_ID, frequency: 'monthly', unitAmount: 499, currency: 'USD' },
     },
   };
 }

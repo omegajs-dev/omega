@@ -69,7 +69,7 @@ describe('User sessions (get and sign-out)', () => {
     assert.ok(ids.length >= 2, `The Premium persona is seeded as signed in on several devices, so its sessions must come back (got ${Object.keys(sessions).length} session(s))`);
 
     for (const id of ids) {
-      assert.strictEqual(sessions[id].uid, accounts['premium-active'].uid, `Session ${id} should belong to the persona`);
+      assert.strictEqual(sessions[id].owner, accounts['premium-active'].uid, `Session ${id} should belong to the persona`);
       assert.ok(sessions[id].platform, `Session ${id} should name its platform`);
       assert.ok(sessions[id].timestampUNIX > 0, `Session ${id} should record its last check-in`);
     }
@@ -123,6 +123,26 @@ describe('User sessions (get and sign-out)', () => {
 
     assertSuccess(response, 'Sign out all sessions should succeed for premium user');
     assert.notStrictEqual(response.data.sessions, undefined, 'Response should contain sessions count');
+  });
+
+  // Test 10.5: Both devices of one person, and nobody else's
+  test('two-sessions-of-a-person-come-back-and-a-sign-out-ends-both', async (t) => {
+    const { http, admin, accounts } = await emulator();
+    const id = '_test-two-devices';
+    const room = admin.database().ref(`sessions/${id}`);
+    t.after(() => room.remove());
+    const device = (owner, platform) => ({ owner, platform, timestampUNIX: 1787000000 });
+    const both = { laptop: device(accounts.basic.uid, 'macos'), phone: device(accounts.basic.uid, 'ios') };
+    const another = { tablet: device(accounts.admin.uid, 'ios') };
+    await room.set({ ...both, ...another });
+
+    const listed = await http.as('basic').get('omega/user/sessions', { id });
+    const ended = await http.as('basic').delete('omega/user/sessions', { id });
+
+    assert.deepStrictEqual(listed.data, both);
+    assertSuccess(ended, 'Sign out of both devices should succeed');
+    assert.strictEqual(ended.data.sessions, 2);
+    assert.deepStrictEqual((await room.get()).val(), another);
   });
 
   // Test 11: Multiple calls are idempotent

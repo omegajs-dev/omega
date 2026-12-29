@@ -1,22 +1,21 @@
 /**
  * The posts made or changed on this computer: a local backend keeps them and their pictures in
  * the target's ignored `.omega/local-content/` (localContentDir), at their paths from the
- * website's folder, and `omega dev` shows them as the website's own. Development only: no
- * production build calls anything here. Other files kept there are not shown.
+ * website's folder, and `omega dev` shows them as the website's own. Of two files with one
+ * address it shows the one saved last. Development only: no production build calls anything
+ * here. Other files kept there are not shown.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const Logger = require('@omega.js/devkit/logger');
 const reads = require('@omega.js/devkit/reads');
-const { PICTURES, undated } = require('@omega.js/devkit/post-picture');
+const { PICTURES } = require('@omega.js/devkit/post-picture');
 const { isInside } = require('@omega.js/devkit/typed-path');
 const { watchFiles } = require('@omega.js/devkit/watch');
 const { localContentDir } = require('@omega.js/config');
-const { BUILT_IN_COLLECTIONS } = require('./collections.js');
-const { permalinkOf, servedUrl } = require('./consumer-scan.js');
+const { addressOf, documentAddress, websiteDocuments } = require('./document-addresses.js');
 const { collectionDocuments, COLLECTIONS } = require('./limit-collections.js');
-const { jekyllPermalink } = require('./page-url.js');
 
 const logger = new Logger('local-content');
 
@@ -54,34 +53,25 @@ function hasLocalPicture(consumerDir, address) {
 }
 
 /**
- * The address a template is served at, by the one rule that works it out for every template.
- * @param {object} data - its data, or the part of it a file alone tells: `page` and `permalink`
- * @returns {string|null} e.g. `/blog/my-post`. Null for none, and for one written in Liquid, which only its render tells
- */
-function addressOf(data) {
-  const permalink = jekyllPermalink(data, BUILT_IN_COLLECTIONS);
-  return typeof permalink === 'string' && /^\/[^{}]*$/.test(permalink) ? servedUrl(permalink) : null;
-}
-
-/**
- * @param {string} file - a post's file
+ * @param {string} file - a document's file
  * @param {string} text - what it holds
+ * @param {object[]} collections - the brand's own collections (readCollections' output)
  * @returns {{ file: string, template: string, address: string|null, savedAt: number }} `template` is the absolute path its template stands at
  */
-function savedPost(file, text) {
-  const page = { inputPath: file.replaceAll(path.sep, '/'), fileSlug: undated(path.parse(file).name) };
-  return { file, template: file, address: addressOf({ page, permalink: permalinkOf(text) ?? undefined }), savedAt: fs.statSync(file).mtimeMs };
+function savedDocument(file, text, collections) {
+  return { file, template: path.resolve(file), address: documentAddress(file, text, collections), savedAt: fs.statSync(file).mtimeMs };
 }
 
 /**
- * Add each local post as a virtual template, the road the samples take. The website's own file
- * steps aside for its local copy, and any file for a post saved later that has its address: two
- * files at one address stop Eleventy's whole build.
+ * Add each local post as a virtual template, the road the samples take, and let one file alone
+ * stand at each address.
  * @param {object} eleventyConfig
- * @param {{ consumerDir: string }} options - the site src dir, the Eleventy input
+ * @param {object} options
+ * @param {string} options.consumerDir - the site src dir, the Eleventy input
+ * @param {object[]} options.collections - the brand's own collections (readCollections' output)
  * @returns {Map<string, string>} each post's text by the absolute path of its template, which has no file to read it from
  */
-function addLocalPosts(eleventyConfig, { consumerDir }) {
+function addLocalPosts(eleventyConfig, { consumerDir, collections }) {
   const source = localSource(consumerDir);
   const texts = new Map();
   const copied = new Set();
@@ -97,17 +87,41 @@ function addLocalPosts(eleventyConfig, { consumerDir }) {
     eleventyConfig.addTemplate(`${TEMPLATES_DIR}/${name.replaceAll(path.sep, '/')}`, text);
     texts.set(template, text);
     copied.add(path.resolve(consumerDir, name));
-    return { ...savedPost(file, text), template };
+    return { ...savedDocument(file, text, collections), template };
   });
-  if (!local.length) return texts;
 
-  // The post shown at each address a local one has. Asked anew before every build: a post of the
-  // website's own is saved with no new config
-  const shown = new Map();
+  showLastSaved(eleventyConfig, { consumerDir, collections, local, copied });
+  return texts;
+}
+
+/**
+ * Let one file alone stand at each address, since two stop Eleventy's whole build. The website's
+ * own file steps aside for its local copy, a document for the one saved last, and a page or a
+ * sample for a local post. A page beside a document of the website's own is Eleventy's to name.
+ * @param {object} eleventyConfig
+ * @param {object} options - `consumerDir` and `collections`, as addLocalPosts() takes them
+ * @param {object[]} options.local - the local posts, as savedDocument() answers them
+ * @param {Set<string>} options.copied - the absolute paths of the website's own files that have a local copy
+ */
+function showLastSaved(eleventyConfig, { consumerDir, collections, local, copied }) {
+  const read = new Map();
+  let documents = new Map();
+  let shown = new Map();
+
+  // A file's text is read again only once it was saved again
+  const ownDocument = (file) => {
+    if (read.get(file)?.savedAt !== fs.statSync(file).mtimeMs) {
+      read.set(file, savedDocument(file, fs.readFileSync(file, 'utf8'), collections));
+    }
+    return read.get(file);
+  };
+
+  // Asked anew before every build: a file of the website's own is saved with no new config
   eleventyConfig.on('eleventy.before', () => {
-    const own = collectionDocuments(consumerDir, 'posts').filter((file) => !copied.has(file)).map((file) => savedPost(file, fs.readFileSync(file, 'utf8')));
-    const last = new Map([...own, ...local].sort((a, b) => a.savedAt - b.savedAt).map((post) => [post.address, post]));
-    local.filter(({ address }) => address).forEach(({ address }) => shown.set(address, last.get(address)));
+    const own = websiteDocuments(consumerDir, collections).filter((file) => !copied.has(path.resolve(file))).map(ownDocument);
+    const all = [...own, ...local].filter(({ address }) => address).sort((a, b) => a.savedAt - b.savedAt);
+    documents = new Map(all.map((entry) => [entry.template, entry]));
+    shown = new Map(all.map((entry) => [entry.address, entry]));
   });
 
   // An explicit `false` drops the template before it renders
@@ -115,16 +129,16 @@ function addLocalPosts(eleventyConfig, { consumerDir }) {
     const template = path.resolve(data.page.inputPath);
     if (copied.has(template)) return false;
 
-    const post = shown.get(addressOf(data));
-    if (!post || post.template === template) return undefined;
+    const last = shown.get(addressOf(data, collections));
+    if (!last || last.template === template) return undefined;
 
-    const aside = local.find((entry) => entry.template === template)?.file ?? template;
-    const [shownName, asideName] = [post.file, aside].map((file) => path.relative(path.dirname(consumerDir), file));
-    logger.warn(`Two files have the address ${post.address}. The post saved last is shown, ${shownName}, and ${asideName} steps aside`);
+    const aside = documents.get(template);
+    if (!aside && !local.some(({ address }) => address === last.address)) return undefined;
+
+    const [shownName, asideName] = [last.file, aside?.file ?? template].map((file) => path.relative(path.dirname(consumerDir), file));
+    logger.warn(`Two files have the address ${last.address}. The post saved last is shown, ${shownName}, and ${asideName} steps aside`);
     return false;
   });
-
-  return texts;
 }
 
 /**

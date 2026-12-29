@@ -65,7 +65,7 @@ describe('Seeded accounts say who they are for', () => {
     assert.strictEqual((await firestore.get(`users/${accounts.admin.uid}`)).roles.admin, true);
     const { status, product } = (await firestore.get(`users/${accounts['premium-active'].uid}`)).subscription;
     assert.strictEqual(status, 'active');
-    assert.ok(config.payment.products.some(({ id, prices }) => id === product.id && prices), `a paid plan, not ${product.id}`);
+    assert.ok(config.payment.products.some(({ id, unitAmount }) => id === product.id && unitAmount), `a paid plan, not ${product.id}`);
   });
 
   // One that waited there would go out in an extended run, for real

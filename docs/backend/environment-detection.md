@@ -57,13 +57,25 @@ omega.getApiUrl()  // this brand's API URL, the SSOT for calling the @omega.js/b
 
 **`omega.getApiUrl()` is the one and only way to get the API URL.** It resolves to the **local** hosting emulator (`http://localhost:5002`) in development OR testing, and to production otherwise: `apiAddress(brand.url, project.projectId)` from `@omega.js/config`, `https://api.{domain}` on an owned host and the project's `omega_api` functions url (`https://us-central1-{projectId}.cloudfunctions.net/omega_api`) on a default Pages host ([docs/shared/config.md](../shared/config.md)). Always call `getApiUrl()` directly; do NOT read the cached `omega.project.apiUrl` property (it's a boot-time snapshot kept only for internal env-var export; the getter is the SSOT and always fresh). Build full endpoints by appending the path: `` `${omega.getApiUrl()}/omega/admin/posts` ``.
 
-Resolving local in test mode is required because tests hit the local emulator — without it, internal @omega.js/backend→@omega.js/backend calls (and tests calling `getApiUrl()`) would leak to the live production server. The three getters take one argument, `environment`, an environment's name: pass it (`getApiUrl('production')`) only to force a specific environment regardless of the current one — rarely needed, and mainly used by tests to pin a specific environment's mapping.
+Resolving local in test mode is required because tests hit the local emulator: without it, internal @omega.js/backend→@omega.js/backend calls (and tests calling `getApiUrl()`) would leak to the live production server. `getApiUrl()` and `getWebsiteUrl()` take one argument, `environment`, an environment's name: pass it (`getApiUrl('production')`) only to force a specific environment regardless of the current one. That is rarely needed, and mainly used by tests to pin a specific environment's mapping.
 
 **Local scheme follows the https stack:** when this process runs behind the mkcert TLS proxy (`omega serve` / `omega emulator` set `OMEGA_HTTPS_PORT`), the local URLs carry `https` — `getApiUrl()` → `https://localhost:5002`, and `getWebsiteUrl()` follows the same signal for the website dev server (`https://localhost:4000`), since one mkcert install drives web and backend dev alike. Without the proxy (`--no-https` / no mkcert) both stay plain `http`. A **test run** is the one place that never inherits `OMEGA_HTTPS_PORT`: a suite holds no mkcert CA, so `omega test` hands the runner and every suite process hosting's internal plain-http port, and every in-process getter answers `http://localhost:<hosting>` ([docs/backend/test-framework.md](test-framework.md#the-stack-a-suite-resolves)).
 
-> `getFunctionsUrl()` (raw Cloud Functions URL) exists for the ONE internal case that must name a specific deployed function by its raw address (`ctx.tryUrl()`). Application/route code should never need it — use `getApiUrl()`.
-
 **Exception, parent helpers stay live:** `omega.getParentApiUrl()` / `getParentUrl()` ALWAYS return the live production URL, even in dev/test. The parent @omega.js/backend is a real remote server with no localhost equivalent, so cross-brand parent calls are never redirected to localhost.
+
+- **The address of a request itself** is `ctx.request.url`. On a local run it shows the host the caller used, such as `127.0.0.1`.
+
+### Never a function's raw address
+
+- A function also has an address of its own at Google, and a call to it goes around Cloudflare, with its firewall, its limits and its logs. No code of a brand calls one.
+- **A deployed backend that holds the brand's edge key answers nobody there**: neither at a function's own address, `cloudfunctions.net` or `.run.app`, nor at the two of its hosting site, `<project>.web.app` and `<project>.firebaseapp.com`. `api.<domain>` is its one address ([the rule and its answer](routes.md#the-api-answers-at-one-address)).
+- **This brand's own backend**: `omega.request('/route')`, or `omega.getApiUrl()` on the backend.
+- **Another brand**: its own address, `https://api.<its domain>`.
+- **An outside service**: its address stands in the `.env`, and the code reads it from there.
+- **Every `omega dev`, `build`, `test` and `deploy` of a target names each place that still has one**, by file and line, with the right ways under them. It warns and stops nothing. It reads the target's `src/` and `hooks/`, and neither a test nor a comment counts.
+- It looks at scripts, `.html` and `.liquid` files. A page written in Markdown and a theme or company folder at the brand's root are not read.
+- A brand on a `github.io` address has no Cloudflare in front, so there `getApiUrl()` answers the function's own address. The code calls it as every brand does.
+- An agent's write that adds one is refused at once, by [the plugin's address hook](../../agent-plugins/claude/README.md#the-address-hook).
 
 ## Where they live
 

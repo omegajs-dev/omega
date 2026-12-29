@@ -267,7 +267,7 @@ describe('Sandbox brand cross-stack e2e', { skip: e2eSkipReason(process.env) }, 
     if (reached.active !== false) {
       throw new Error(`user.active should be false: ${JSON.stringify(reached)}`);
     }
-    console.log(`      refund: ${refund.json.refund.amount} (full)`);
+    console.log(`      refund: ${refund.json.refund.unitAmount} (full)`);
   });
 
   flow('data-request created (pending)', async () => {

@@ -10,7 +10,11 @@ const assert = require('node:assert/strict');
 const { describe, test, applyEnv } = require('@omega.js/backend/test');
 const { renderEmail } = require('../../../dist/omega/libraries/email/generators/lib/mjml-template.js');
 const { contrast, parseHex } = require('../../../dist/vendor/devkit/brand-tokens.js');
+const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
+const newSubscription = loadHandler(require.resolve('../../../dist/omega/events/firestore/payments-webhooks/transitions/subscription/new-subscription.js'));
+const paymentRefunded = loadHandler(require.resolve('../../../dist/omega/events/firestore/payments-webhooks/transitions/subscription/payment-refunded.js'));
 const { buildEmail } = require('../../lib/_built-email.js');
+const { ownMailer } = require('../../lib/_own-omega.js');
 const { brandConfig, campaignCtx, fakeProviderApi, PROVIDER_KEYS, withProviderApi } = require('../../lib/_campaign-harness.js');
 const { buttonsOf, colorOf } = require('../../lib/_mail-colors.js');
 
@@ -40,8 +44,7 @@ const RECEIPT = {
   event: 'confirmation',
   id: 'ORD-12345',
   type: 'subscription',
-  unified: { product: { id: 'premium', name: 'Premium' }, payment: { price: 9.99, frequency: 'monthly' } },
-  _computed: { totalToday: '9.99' },
+  unified: { product: { id: 'premium', name: 'Premium' }, payment: { unitAmount: 999, currency: 'USD', frequency: 'monthly' } },
 };
 
 const MESSAGE = '<p>See <a href="https://testco.example/rows">the rows</a> it holds.</p>';
@@ -83,6 +86,16 @@ async function draw(template, content, color) {
   });
 
   return cheerio.load(html);
+}
+
+/** What a payment's transition hands the order mail of RECEIPT's order, `fields` of the event beside it. */
+async function contentOf(transition, { unified, discount = null, ...fields }) {
+  const { ctx, sent } = ownMailer();
+  const userDoc = { auth: { uid: '_test-brand-color', email: 'buyer@test.dev' } };
+
+  await transition({ ctx, before: null, after: unified, order: { id: RECEIPT.id, type: RECEIPT.type, unified, discount }, uid: userDoc.auth.uid, userDoc, ...fields });
+
+  return sent[0].data.content;
 }
 
 /** The fill of each of the mail's buttons, and the color of the words on it. */
@@ -162,12 +175,9 @@ describe('An email of a brand that states its color', () => {
 
 describe('The amounts of money off and money back in an order mail', () => {
   test('a refund, a promo code and a free trial are green, whatever the brand\'s color', async () => {
-    const discounted = {
-      ...RECEIPT,
-      unified: { ...RECEIPT.unified, trial: { claimed: true } },
-      _computed: { trialExpires: 'Jan 7, 2027', promoCode: 'WELCOME15', promoPercent: 15, promoSavings: '1.50', firstChargeAmount: '8.49', totalToday: '0.00' },
-    };
-    const refunded = { ...RECEIPT, event: 'refunded', _computed: { refundAmount: '4.25', refundCurrency: 'USD' } };
+    const onTrial = { ...RECEIPT.unified, trial: { claimed: true, expires: { timestamp: '2027-01-07T00:00:00.000Z' } } };
+    const discounted = await contentOf(newSubscription, { unified: onTrial, discount: { valid: true, code: 'WELCOME15', percent: 15, duration: 'once' } });
+    const refunded = await contentOf(paymentRefunded, { unified: RECEIPT.unified, refundDetails: { unitAmount: 425, currency: 'USD', reason: null } });
 
     // In the summary an amount fills a cell. The refund's stands again in the text under it, in the text's own gray
     const inSummary = 'td, td > *';

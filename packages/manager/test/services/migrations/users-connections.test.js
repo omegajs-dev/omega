@@ -7,9 +7,10 @@
 const assert = require('node:assert/strict');
 const { stripVTControlCharacters } = require('node:util');
 const { describe, test, before, after, captureConsole, needs } = require('@omega.js/devkit/test');
+const { stamp } = require('@omega.js/account/stamp');
 
 const { startProjects } = require('../../lib/emulator-projects.js');
-const { brandConfig, runService, projectWith, convergedUser } = require('../../lib/migrations-fixtures.js');
+const { brandConfig, runService, projectWith, convergedUser, noticesOf } = require('../../lib/migrations-fixtures.js');
 
 const USER = 'users/uid-1';
 
@@ -56,6 +57,17 @@ describe('migrations-users-connections', { skip: needs('firebase', 'java') }, ()
       },
     }));
     assert.strictEqual(result.output.users.validDocs, 1);
+  });
+
+  test('users: a used sign-in code goes, and the service holds its account alone', async () => {
+    const { result, left } = await migrate(await projectFor(userWith({
+      oauth2: { google: { code: 'used-sign-in-code', token: { refresh_token: 'r-1' }, identity: { id: 'google-sub-1', email: 'g@example.com' } } },
+    })));
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(left.connections, {
+      google: { 'google-sub-1': { token: { refresh_token: 'r-1' }, identity: { id: 'google-sub-1', email: 'g@example.com' }, type: 'oauth2' } },
+    });
   });
 
   // The route matches a connection on its `identity.id`, and a legacy record has
@@ -116,6 +128,26 @@ describe('migrations-users-connections', { skip: needs('firebase', 'java') }, ()
     }));
   });
 
+  test('users: an empty service beside an old one with a token still wins, and one line says that its person has to connect it again', async (t) => {
+    const lines = captureConsole(t);
+    const project = await projectFor(userWith({
+      connections: { google: {} },
+      oauth2: { google: { token: { refresh_token: 'r-1' }, identity: { id: 'google-sub-1' } } },
+    }));
+
+    const { left } = await migrate(project);
+
+    assert.strictEqual('oauth2' in left, false);
+    assert.deepStrictEqual(left.connections.google ?? {}, {});
+    assert.strictEqual(noticesOf(lines, 'uid-1').filter((line) => /google.*connect/i.test(line)).length, 1, lines.join('\n'));
+  });
+
+  test('users: an old service that holds its date alone is no connection', async () => {
+    const { left } = await migrate(await projectFor(userWith({ oauth2: { google: { updated: stamp('2024-06-01T00:00:00.000Z') } } })));
+
+    assert.deepStrictEqual(left, userWith({ connections: {} }));
+  });
+
   // ─── One record per provider → keyed by identity id ──────────────────────────
   test('users: an old one-level connection record moves under its identity id, and a second run changes nothing', async () => {
     // Kick's record predates `identity.id`: the earlier backfill fills it in, and
@@ -168,6 +200,8 @@ describe('migrations-users-connections', { skip: needs('firebase', 'java') }, ()
 
     assert.strictEqual(dropLines().length, 1, `one log line names the user and the provider: ${lines().join(' | ')}`);
     assert.ok(dropLines()[0].includes('Dropped connections.discord'), `with --execute it says the record was dropped: ${dropLines()[0]}`);
+    assert.match(dropLines()[0], /connect discord again/, 'and what its person has to do');
+    assert.ok(lines().some((line) => line.trim() === 'Settle by hand: --ids=uid-1'), `the run ends on whom to look at: ${lines().join(' | ')}`);
 
     // The audit computes the same drop and says it only would
     printed.length = 0;

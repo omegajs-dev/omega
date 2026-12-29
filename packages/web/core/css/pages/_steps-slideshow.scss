@@ -1,0 +1,112 @@
+// Steps slideshow: the numbered walkthrough of the download window and of the page an
+// installed extension opens. What the two share stands here; each page's own sheet
+// holds its look (the badge, the title, the dots) and moves the pointer.
+
+// Its padding is here and no `p-4` in the markup: this sheet is there at the first paint, where
+// the pointer of a drawing with no edge makes the page wider than a phone.
+.instruction-step-container {
+  min-height: 200px;
+  padding: 1.5rem;
+}
+
+// The pointer drawn over a picture, and the ring of its click
+.click-indicator {
+  pointer-events: none;
+
+  .pointer-icon {
+    width: 48px;
+    height: 48px;
+
+    svg {
+      width: 100%;
+      height: 100%;
+    }
+  }
+
+  .click-pulse {
+    width: 30px;
+    height: 30px;
+    top: -2px;
+    left: -2px;
+    opacity: 0;
+  }
+}
+
+// A grid stack: all slides overlap in the same cell, so the container always has the
+// height of the tallest one (no jitter).
+.steps-slideshow {
+  position: relative;
+
+  .steps-slideshow-slides {
+    display: grid;
+    // No slide's longest unbroken line makes the column wider than the card
+    grid-template-columns: minmax(0, 1fr);
+
+    > .step-slide {
+      grid-area: 1 / 1;
+      text-align: center;
+      visibility: hidden;
+      opacity: 0;
+      transition: opacity 0.35s ease-out;
+      display: flex;
+      flex-direction: column;
+
+      &.active {
+        visibility: visible;
+        opacity: 1;
+      }
+
+      .step-number-badge,
+      .step-title {
+        align-self: center;
+      }
+
+      // The last child (visual content area) grows to fill remaining space
+      // and centers its content vertically
+      > :last-child {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+      }
+    }
+  }
+}
+
+// Step number badge
+.step-number-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  margin-bottom: 0.75rem;
+}
+
+// Step title
+.step-title {
+  margin-bottom: 1rem;
+}
+
+// Navigation bar
+.steps-slideshow-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 1.25rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--omega-line);
+}
+
+// Progress dots
+.steps-dots {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+
+  .step-dot {
+    border-radius: 50%;
+    border: none;
+    padding: 0;
+    cursor: pointer;
+  }
+}

@@ -11,11 +11,12 @@ const { assertUnresolvedProduct } = require('../../lib/_unresolved-product.js');
 
 const MOCK_CONFIG = {
   payment: {
+    currency: 'USD',
     products: [
       { id: 'basic', name: 'Basic', type: 'subscription' },
       {
         id: 'credits-100', name: '100 Credits', type: 'one-time',
-        prices: { once: 9.99 },
+        unitAmount: { once: 999 },
       },
     ],
   },
@@ -107,6 +108,8 @@ describe('Chargebee toUnifiedOneTime() transformation', () => {
     assert.strictEqual(result.payment.resourceId, FIXTURE_INVOICE.id, 'Resource ID matches fixture');
     assert.strictEqual(result.payment.orderId, '6789-0123-4567', 'Order ID from meta_data');
     assert.strictEqual(result.product.id, 'credits-100', 'Product from meta_data productId');
+    assert.strictEqual(result.payment.unitAmount, 999, 'The list price of that product');
+    assert.strictEqual(result.payment.currency, 'USD', 'And the currency beside it');
   });
 
   test('unified-shape-complete', async () => {

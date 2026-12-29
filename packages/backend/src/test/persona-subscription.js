@@ -5,6 +5,7 @@
  */
 
 const { daysFor } = require('@omega.js/config');
+const { brandCurrency } = require('../omega/libraries/payment/money.js');
 const {
   DEFAULT_TRIAL_DAYS,
   getCycleExpires,
@@ -23,7 +24,7 @@ const { stamp } = require('@omega.js/client/modules/stamp.js');
  */
 function getFirstPaidProduct(config) {
   const products = config?.payment?.products || [];
-  const paid = products.find(p => p.type === 'subscription' && p.id !== 'basic' && p.prices);
+  const paid = products.find(p => p.type === 'subscription' && p.id !== 'basic' && p.unitAmount);
   return paid
     ? { id: paid.id, name: paid.name }
     : { id: 'premium', name: 'Premium' };
@@ -31,24 +32,24 @@ function getFirstPaidProduct(config) {
 
 /**
  * Resolve what a plan costs and how often it bills, from the brand's own catalog:
- * the cadence it is listed at first and the price carried there. This is the SAME
- * read the unified transforms make (`config.payment.products[].prices[frequency]`,
- * libraries/payment/providers/stripe.js resolvePrice), so a seeded purchase can
- * never quote a number the brand does not sell. No catalog, or a plan with no
- * prices, resolves to nulls, never a hand-typed figure that would drift.
+ * the cadence it is listed at first, the price carried there, and the currency the
+ * brand sells in. A seeded purchase can so never quote a number the brand does not
+ * sell. No catalog, or a plan with no prices, resolves to nulls, never a hand-typed
+ * figure that would drift.
  *
  * @param {object} [config] - @omega.js/backend config
  * @param {string} productId - Product id to price
- * @returns {{ frequency: string|null, price: number|null }}
+ * @returns {{ frequency: string|null, unitAmount: number|null, currency: string|null }}
  */
 function getPlanPricing(config, productId) {
   const product = (config?.payment?.products || []).find(p => p.id === productId);
-  const prices = product?.prices || {};
-  const frequency = Object.keys(prices)[0] || null;
+  const sold = product?.unitAmount || {};
+  const frequency = Object.keys(sold)[0] || null;
 
   return {
     frequency,
-    price: frequency ? prices[frequency] : null,
+    unitAmount: frequency ? sold[frequency] : null,
+    currency: frequency ? brandCurrency(config) : null,
   };
 }
 
@@ -100,7 +101,8 @@ function resolveSeededSubscription(subscription, config) {
   resolved.payment = {
     ...payment,
     frequency: payment.frequency || pricing.frequency,
-    price: payment.price ?? pricing.price,
+    unitAmount: payment.unitAmount ?? pricing.unitAmount,
+    currency: payment.currency ?? pricing.currency,
   };
 
   // Only a running term is re-dated: a lapsed persona's expired term is the
@@ -139,7 +141,7 @@ function resolveSeededSubscription(subscription, config) {
  * The provider record a REAL subscription leaves on the user doc, for a persona
  * bought through the TEST provider: the shape the unified transform writes
  * (libraries/payment/providers/stripe.js toUnifiedSubscription, stamped `test`).
- * `frequency`, `price` and `updatedBy` are deliberately absent:
+ * `frequency`, `unitAmount`, `currency` and `updatedBy` are deliberately absent:
  * resolveSeededSubscription fills them from the catalog and the persona's state.
  * @param {string} key - The persona key; names the provider resource and its order
  * @param {object} [options]

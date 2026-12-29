@@ -101,6 +101,8 @@ describe('An admin who writes a person\'s record to the Realtime Database', () =
       personal: { name: { first: 'Quentin', last: 'Featherstone' } },
       attribution: { source: 'footer' },
       notes: ['a line\n', { text: '  indented' }],
+      // A brand's own field: no rule knows whose words it holds
+      diary: 'It rained on the quarry all day',
     };
 
     const { status, text, lines } = await ask({ path: '/omega/admin/database', method: 'POST', body: { path: '_test/database-lines', document }, key: ADMIN.key });
@@ -108,6 +110,6 @@ describe('An admin who writes a person\'s record to the Realtime Database', () =
     assert.deepStrictEqual([status, JSON.parse(text)], [200, document], 'the answer is what was written');
     assert.deepStrictEqual((await ref.get()).val(), document, 'and it is written as it was sent');
     assertOneHolds(lines, ['_test/database-lines', 'auth', 'personal', 'attribution']);
-    assertNoneHolds(lines, ['quentin', 'featherstone', ...ADMIN.named]);
+    assertNoneHolds(lines, ['quentin', 'featherstone', document.diary, ...ADMIN.named]);
   });
 });

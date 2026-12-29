@@ -25,27 +25,46 @@ const MOVED_ON = [5, 9];
  * each `pending` or `processing` one untouched for PROCESSING_LEASE_SECONDS, whose lost run
  * counts as a try. At the ceiling a job is dead-lettered ONCE, loudly, and left for a human.
  *
- * @param {object} options
- * @param {object} options.admin - The firebase-admin app
- * @param {object} options.ctx - The cron job's Context
- * @param {string} options.collection - The jobs' collection
+ * @param {object} options - { admin, ctx, collection }: the firebase-admin app, the cron job's Context, the jobs
  * @param {function(object): string} options.describe - Names a job's own facts for the log, from its data
- * @returns {Promise<void>}
+ * @param {number} [options.maxTries] - The ceiling. `options.retryFailed: false` leaves a `failed` job, and `options.reset` is written on one put back
+ * @param {function({ ctx, ref, error }): Promise<boolean>} [options.giveUp] - Ends a job at the ceiling, or one
+ *   `options.refusalOf` answers an `error` for, in place of the writes here, and answers whether it did
+ * @param {{ status: string, seconds: number }} [options.waiting] - The status of a job that waits this long on purpose: its next run is no try
  */
-async function sweepJobs({ admin, ctx: jobCtx, collection, describe }) {
-  const { jobs, terminal, tooOld } = await stoppedJobs(admin, collection);
+async function sweepJobs({ admin, ctx: jobCtx, collection, describe, maxTries = MAX_TRIES, retryFailed = true, reset = {}, giveUp, refusalOf, waiting }) {
+  const { jobs, terminal, tooOld } = await stoppedJobs(admin, collection, { retryFailed, waiting });
   const counts = { retried: 0, deadLettered: 0 };
 
-  for (const { doc, lost } of jobs) {
+  for (const { doc, lost, isDue } of jobs) {
     const data = doc.data();
     const ctx = jobCtx.forUser(data.owner);
+
+    if (isDue) {
+      if (await updateUnmoved(doc, { status: 'pending' })) {
+        ctx.log(`Starting ${collection}/${doc.id} once more, as it waited for (${describe(data)})`);
+      }
+
+      continue;
+    }
+
     const tries = (data.retryCount || 0) + (lost ? 1 : 0);
     const reason = lost ? `its run was lost while ${data.status}` : (data.error || 'no error recorded');
-    const spent = tries >= MAX_TRIES;
+    const spent = tries >= maxTries;
+    const refusal = await refusalOf?.({ ctx, job: data });
+
+    if ((spent || refusal) && giveUp) {
+      if (await giveUp({ ctx, ref: doc.ref, error: refusal || undefined })) {
+        ctx.log(`Gave up ${collection}/${doc.id} after ${tries} attempts (${describe(data)})${refusal ? `: ${refusal.message}` : ''}`);
+        counts.deadLettered++;
+      }
+
+      continue;
+    }
 
     const update = spent
       ? { status: 'failed', retryCount: tries, deadLetter: true, ...(lost ? { error: reason } : {}) }
-      : { status: 'pending', retryCount: tries };
+      : { status: 'pending', retryCount: tries, ...reset };
 
     if (!await updateUnmoved(doc, update)) {
       continue;
@@ -55,7 +74,7 @@ async function sweepJobs({ admin, ctx: jobCtx, collection, describe }) {
       ctx.error(`Dead-lettering ${collection}/${doc.id} after ${tries} failed attempts (${describe(data)}): ${redactTextForLog(reason)}. It will NOT be retried again and needs manual reconciliation`);
       counts.deadLettered++;
     } else {
-      ctx.log(`Retrying ${collection}/${doc.id} (attempt ${tries + 1}/${MAX_TRIES}): ${redactTextForLog(reason)}`);
+      ctx.log(`Retrying ${collection}/${doc.id} (attempt ${tries + 1}/${maxTries}): ${redactTextForLog(reason)}`);
       counts.retried++;
     }
   }
@@ -68,10 +87,11 @@ async function sweepJobs({ admin, ctx: jobCtx, collection, describe }) {
 }
 
 /**
- * The jobs that stand still, each with `lost`: whether its run ended without a word. Beside
- * them how many were left: `terminal`, dead-lettered before, and `tooOld`, come in long ago.
+ * The jobs that stand still, each with `lost`: whether its run ended without a word, or with
+ * `isDue`: it waited for this one. Beside them how many were left: `terminal`, dead-lettered
+ * before, and `tooOld`, come in long ago.
  */
-async function stoppedJobs(admin, collection) {
+async function stoppedJobs(admin, collection, { retryFailed, waiting }) {
   const now = Date.now() / 1000;
   const left = { terminal: 0, tooOld: 0 };
 
@@ -91,17 +111,20 @@ async function stoppedJobs(admin, collection) {
     return recent(doc);
   };
 
-  const lost = (doc) => doc.updateTime.seconds <= now - PROCESSING_LEASE_SECONDS && recent(doc);
+  const untouchedFor = (seconds) => (doc) => doc.updateTime.seconds <= now - seconds && recent(doc);
+  const isStuck = untouchedFor(PROCESSING_LEASE_SECONDS);
 
-  const [failures, ...stuck] = await Promise.all([
-    jobsWith(admin, collection, 'failed', failed),
-    jobsWith(admin, collection, 'pending', lost),
-    jobsWith(admin, collection, 'processing', lost),
+  const [failures, due, ...stuck] = await Promise.all([
+    retryFailed ? jobsWith(admin, collection, 'failed', failed) : [],
+    waiting ? jobsWith(admin, collection, waiting.status, untouchedFor(waiting.seconds)) : [],
+    jobsWith(admin, collection, 'pending', isStuck),
+    jobsWith(admin, collection, 'processing', isStuck),
   ]);
 
   return {
     jobs: [
       ...failures.map((doc) => ({ doc, lost: false })),
+      ...due.map((doc) => ({ doc, isDue: true })),
       ...stuck.flat().map((doc) => ({ doc, lost: true })),
     ],
     ...left,

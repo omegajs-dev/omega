@@ -35,10 +35,10 @@ const OPT_OUT = { timeZone: 'America/New_York' };
 
 /** Boot the real banner in one browser: one region, over what the visitor already stored. */
 async function boot({ timeZone = 'Europe/Berlin', storage = {}, html } = {}) {
-  const { call, page } = await brandPage({ timeZone, html, modules: MODULES });
+  const { call, load, page } = await brandPage({ timeZone, html, modules: MODULES });
 
-  await call(async ({ consent, omega, pixels }, config, stored) => {
-    omega.storage.set('', stored);
+  /** Start the page over what the browser holds by then. */
+  const start = () => call(async ({ consent, omega, pixels }, config) => {
     await omega.initialize(config);
     // The providers ARE loaded here, so the banner's own events are visible. In an
     // opt-in region none of them would exist yet, and a banner_show is safe there
@@ -47,11 +47,20 @@ async function boot({ timeZone = 'Europe/Berlin', storage = {}, html } = {}) {
     consent.default({ omega });
     // The mount runs behind the same promise, asked for first.
     await omega.dom.ready();
-  }, { ...PAGE_CONFIG, consent: { config: CONFIG } }, storage);
+  }, { ...PAGE_CONFIG, consent: { config: CONFIG } });
+
+  await call(({ omega }, stored) => { omega.storage.set('', stored); }, storage);
+  await start();
 
   return {
     call,
     look: () => call(({ screen }) => screen.look()),
+    /** Leave for the site's next page, in the same browser. */
+    async nextPage() {
+      await page.reload();
+      await load(MODULES);
+      await start();
+    },
     /** Press one control by the last part of its class, or one switch by its category. */
     press: (name, options) => page.click(`.omega-consent__${name}`, options),
     flip: (category) => page.click(`#omega-consent-${category}`),
@@ -348,13 +357,9 @@ describe('consent-banner', () => {
     await settled(t, visit);
   });
 
-  test('a settled visitor gets the tab, and reopening it asks again', async () => {
-    const visit = await boot({
-      ...OPT_OUT,
-      storage: {
-        trackingConsent: { analytics: true, marketing: true, region: 'opt-out', timestamp: '2026-08-19T00:00:00.000Z', version: 1 },
-      },
-    });
+  test('a settled visitor gets the tab, and reopening it shows their answer, which stands', async () => {
+    const answer = { analytics: true, marketing: false, region: 'opt-out', timestamp: '2026-08-19T00:00:00.000Z', version: 1 };
+    const visit = await boot({ ...OPT_OUT, storage: { trackingConsent: answer } });
 
     const before = await visit.look();
     assert.strictEqual(before.banner, false, 'an answered visitor is not asked again');
@@ -366,10 +371,24 @@ describe('consent-banner', () => {
 
     assert.strictEqual(after.banner, true, 'the panel comes back');
     assert.strictEqual(after.tab, false, 'and the tab steps aside');
-    assert.strictEqual(after.stored, null, 'the old answer is cleared: this is a fresh question');
+    assert.deepStrictEqual(after.switches, { necessary: true, analytics: true, marketing: false }, 'with each switch as they left it');
+    assert.deepStrictEqual(after.stored, answer, 'a look at the settings is no answer');
     assert.ok(after.events.includes('cookie_policy_reopen'));
     assert.ok(!after.events.includes('cookie_banner_show'), 'a reopen is counted as a reopen, never as a second impression');
   });
+
+  for (const [timeZone, region, granted] of [['America/New_York', 'opt-out', false], ['Europe/Berlin', 'opt-in', true]]) {
+    test(`a visitor in ${timeZone} who opens the settings and leaves without a press keeps their ${granted ? 'yes' : 'no'}, and the next page has the tab`, async () => {
+      const answer = { analytics: granted, marketing: granted, region, timestamp: '2026-08-19T00:00:00.000Z', version: 1 };
+      const visit = await boot({ timeZone, storage: { trackingConsent: answer } });
+
+      await visit.press('tab');
+      await visit.nextPage();
+      const { banner, tab, stored } = await visit.look();
+
+      assert.deepStrictEqual({ banner, tab, stored }, { banner: false, tab: true, stored: answer });
+    });
+  }
 
   test('an opt-in visitor who has answered is not asked again either', async () => {
     const { banner, tab } = await (await boot({

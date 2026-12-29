@@ -44,7 +44,8 @@ const USER_DOC = {
     payment: {
       provider: 'stripe',
       frequency: 'monthly',
-      price: 19,
+      unitAmount: 999,
+      currency: 'USD',
       updatedBy: { date: { timestamp: '2026-08-01T00:00:00.000Z' } },
     },
   },
@@ -179,5 +180,15 @@ describe('Marketing custom-field catalog ↔ provider sync agreement', () => {
           .map((name) => FIELDS[name].display)
           .sort(), 'Every field the catalog provisions for Beehiiv is written');
     });
+  });
+
+  // A person reads this field in a mail, and types numbers against it in a dashboard
+  test('both are told what somebody pays as a number with decimals, Beehiiv as the text it takes', async (t) => {
+    const { id } = fieldDefinitions().custom_fields.find(({ name }) => name === 'user_subscription_payment_price');
+
+    const atSendgrid = await withSendgrid(t, async (sendgrid) => (await sendgrid.buildFields(USER_DOC))[id]);
+    const atBeehiiv = withConfig(() => beehiivProvider.buildFields(USER_DOC).find(({ name }) => name === 'Payment Price').value);
+
+    assert.deepStrictEqual({ atSendgrid, atBeehiiv }, { atSendgrid: 9.99, atBeehiiv: '9.99' });
   });
 });

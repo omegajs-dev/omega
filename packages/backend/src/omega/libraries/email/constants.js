@@ -437,7 +437,7 @@ const FIELDS = {
   user_subscription_ever_paid:           { display: 'Ever Paid', source: 'resolved', path: 'everPaid', type: 'text' },
   user_subscription_payment_provider:     { display: 'Payment Provider', source: 'user', path: 'subscription.payment.provider', type: 'text' },
   user_subscription_payment_frequency:   { display: 'Payment Frequency', source: 'user', path: 'subscription.payment.frequency', type: 'text' },
-  user_subscription_payment_price:       { display: 'Payment Price', source: 'user', path: 'subscription.payment.price', type: 'number' },
+  user_subscription_payment_price:       { display: 'Payment Price', source: 'resolved', path: 'paymentPrice', type: 'number' },
   user_subscription_payment_last_date:   { display: 'Last Payment Date', source: 'user', path: 'subscription.payment.updatedBy.date.timestamp', type: 'date' },
 
   // Attribution
@@ -542,18 +542,21 @@ function fieldsForProvider(provider) {
  */
 const _ = require('lodash');
 const { User } = require('../../helpers/account.js');
+const { decimalOf } = require('../payment/money.js');
 
 function resolveFieldValues(userDoc, config) {
   const resolved = new User(userDoc);
   const subscription = userDoc.subscription || {};
 
-  // Computed values from the User's subscription getters + raw status
+  // Computed values from the User's subscription getters + raw status. The price is the one
+  // amount a person reads and types numbers against, so it goes out as a decimal
   const resolvedValues = {
     plan: resolved.plan,
     status: subscription.status || 'active',
     everPaid: String(resolved.everPaid),
     trialing: String(resolved.trialing),
     cancelling: String(resolved.cancelling),
+    paymentPrice: subscription.payment?.unitAmount == null ? null : decimalOf(subscription.payment),
   };
 
   const result = {};

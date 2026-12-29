@@ -12,6 +12,7 @@
 
 import omega from '@omega.js/web/runtime';
 import { isCountedFeature } from '@omega.js/client/modules/features.js';
+import { moneyText } from '@omega.js/client/modules/price-text.js';
 
 // Get the full payment config object
 export function getPaymentConfig() {
@@ -79,29 +80,63 @@ export function getProductLimits(productId) {
 
 // Get a product's prices
 export function getProductPrices(productId) {
-  return getProductById(productId)?.prices || {};
+  return getProductById(productId)?.unitAmount || {};
 }
 
 /**
  * The one browser read of a product's price. The config validator settles the shape
- * (a bare number under a key the product's type sells), so a missing price is a
+ * (a bare whole number under a key the product's type sells), so a missing price is a
  * caller asking for one the product does not sell, never a free one.
  *
  * @param {object} product - the catalog product
  * @param {string} key - a cadence, or `once` for a one-time product
- * @returns {number} the price, 0 included
+ * @returns {number} the price in the smallest unit of the brand's currency, 0 included
  */
-export function productPrice(product, key) {
-  const price = product.prices?.[key];
+export function productAmount(product, key) {
+  const unitAmount = product.unitAmount?.[key];
 
-  if (typeof price !== 'number') {
+  if (typeof unitAmount !== 'number') {
     throw new Error(`Product "${product.id}" has no "${key}" price`);
   }
 
-  return price;
+  return unitAmount;
 }
 
-// Get payment currency
+// The one currency every price of the brand is in
 export function getCurrency() {
   return getPaymentConfig().currency || 'USD';
+}
+
+/**
+ * The currency an account's plan is billed in, the brand's for a record that names none.
+ * A plan keeps the one it was bought in, whatever the brand sells in by now.
+ *
+ * @param {object} subscription - the account's `subscription`
+ * @returns {string} an ISO 4217 code
+ */
+export function billedCurrency(subscription) {
+  return subscription.payment?.currency || getCurrency();
+}
+
+/**
+ * Whether an account's plan is billed in what the brand sells in today. One that is not
+ * can neither move to another plan nor take a flat offer.
+ *
+ * @param {object} subscription - the account's `subscription`
+ * @returns {boolean}
+ */
+export function isBrandCurrency(subscription) {
+  return billedCurrency(subscription) === getCurrency();
+}
+
+/**
+ * One of the brand's own prices as text, in the brand's currency. A plan somebody has, a
+ * past order and a refund each name their own, so their amounts go to `moneyText()` itself.
+ *
+ * @param {number} unitAmount
+ * @param {object} [options] - `moneyText()`'s own (`isShort`)
+ * @returns {string} empty for anything but a number
+ */
+export function brandMoney(unitAmount, options) {
+  return moneyText(unitAmount, getCurrency(), options);
 }

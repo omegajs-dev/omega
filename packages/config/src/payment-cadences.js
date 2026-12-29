@@ -3,6 +3,7 @@
  * the order the checkout lists them, the months and days each one spans, the
  * billing unit each renews on (and PayPal's upper-case name for it, both ways),
  * the one UTC step that moves a date by such units,
+ * what a price comes to per month, what a yearly one saves,
  * and the one rule for which of them a plan sells.
  * A one-time product prices `once` instead. The config validator, the pricing
  * composer, the backend and, through @omega.js/client, the browser read these.
@@ -107,6 +108,18 @@ function daysFor(cadence) {
 }
 
 /**
+ * What a price comes to per month, rounded UP to the smallest unit, so a page never
+ * names less than what is paid (7900 a year is 659).
+ * @param {number} unitAmount - the cadence's price
+ * @param {string} cadence - one of SUBSCRIPTION_CADENCES
+ * @returns {number} a whole number in the smallest unit
+ * @throws {Error} on a cadence the table lacks
+ */
+function pricePerMonth(unitAmount, cadence) {
+  return Math.ceil(unitAmount / cadenceRow(MONTHS_PER_CADENCE, cadence));
+}
+
+/**
  * A date moved by whole billing units, in UTC, so the result is the same instant
  * on every machine. A month past a short month's end rolls over (Jan 31 plus
  * one month is Mar 3, or Mar 2 in a leap year).
@@ -127,11 +140,25 @@ function addInterval(date, unit, count = 1) {
 
 /**
  * The cadences a plan sells: those it prices above 0. A plan selling none is free.
- * @param {object} [prices] - the plan's prices, by cadence; none sells nothing
+ * @param {object} [unitAmount] - the plan's prices, by cadence; none sells nothing
  * @returns {Array<string>} in SUBSCRIPTION_CADENCES order
  */
-function soldCadences(prices) {
-  return SUBSCRIPTION_CADENCES.filter((cadence) => prices?.[cadence] > 0);
+function soldCadences(unitAmount) {
+  return SUBSCRIPTION_CADENCES.filter((cadence) => unitAmount?.[cadence] > 0);
+}
+
+/**
+ * What a plan's yearly price saves over twelve monthly ones, in whole per cent.
+ * @param {object} [unitAmount] - the plan's prices, by cadence
+ * @returns {number} 0 for a plan that saves nothing or does not sell both
+ */
+function annualSavingsPercent(unitAmount) {
+  const sold = soldCadences(unitAmount);
+  if (!sold.includes('monthly') || !sold.includes('annually')) return 0;
+
+  const aYearOfMonths = unitAmount.monthly * MONTHS_PER_CADENCE.annually;
+
+  return Math.max(0, Math.round(((aYearOfMonths - unitAmount.annually) * 100) / aYearOfMonths));
 }
 
 module.exports = {
@@ -143,6 +170,8 @@ module.exports = {
   intervalFromPaypal,
   cadenceFor,
   daysFor,
+  pricePerMonth,
   addInterval,
   soldCadences,
+  annualSavingsPercent,
 };

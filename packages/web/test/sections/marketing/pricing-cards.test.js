@@ -4,9 +4,9 @@
  * The catalog already resolves (`resolved.pricing`, the same view-model
  * /pricing renders) and the home layout simply never surfaced it. Pins: the
  * band renders from that ONE source (no copied numbers), the family `enabled`
- * gate removes it, an empty catalog renders nothing rather than fiction,
- * the monthly-equivalent figure is the resolver's floored one, and the
- * base index layout composes it directly under the WHY band.
+ * gate removes it, an empty catalog renders nothing rather than fiction, a paid
+ * card says what is billed and how often, and the base index layout composes the
+ * band directly under the WHY band.
  */
 const fs = require('node:fs');
 const path = require('node:path');
@@ -18,6 +18,7 @@ const { registerSectionTags } = require('../../../dist/sections.js');
 const { registerLiquid } = require('../../../dist/vendor/template-kit/register-liquid.js');
 const { composePricing } = require('../../../dist/pricing.js');
 const { buildSite, miniData, BARE } = require('../../lib/build.js');
+const { priceCard } = require('../../lib/price-card.js');
 const { BASE_THEME } = require('../../lib/web-target.js');
 
 const SITE = { site: { brand: { name: 'ACME' } } };
@@ -31,7 +32,9 @@ const FEATURES = {
   support: { name: 'Priority support', icon: 'headset' },
 };
 
+// A config that has been loaded always names its currency.
 const CATALOG = {
+  currency: 'USD',
   products: [
     {
       id: 'basic',
@@ -47,7 +50,7 @@ const CATALOG = {
       tagline: 'best for teams',
       popular: true,
       trial: { days: 14 },
-      prices: { monthly: 9.99, annually: 99.99 },
+      unitAmount: { monthly: 999, annually: 9999 },
       features: { requests: -1, support: true },
     },
   ],
@@ -117,18 +120,28 @@ describe('sections-pricing-cards', () => {
     assert.ok(html.includes('Get free trial'), 'the trial CTA comes from product.trial.days, like /pricing');
   });
 
-  test('the monthly-equivalent figure is the resolver\'s floored one', async () => {
+  test('a paid card shows its real price per month and what is billed, in either view', async () => {
     const { engine } = makeEngine();
-    const annual = await renderBand(engine, { annual: true });
+    const { plans } = composePricing({ currency: 'USD', products: [{ id: 'pro', name: 'Pro', type: 'subscription', unitAmount: { monthly: 900, annually: 9000 } }] });
+    const cardIn = async (annual) => {
+      const { amount, billing } = priceCard(await renderBand(engine, { plans, annual }), 'Pro');
+      return [amount, billing];
+    };
 
-    // 99.99 / 12 = 8.33 → the resolver floors to 8; the band never recomputes it.
-    assert.ok(annual.includes('>8<'), `the annual view shows the floored monthly equivalent: ${annual.slice(annual.indexOf('omega-price-card__amount'), annual.indexOf('omega-price-card__amount') + 120)}`);
-    assert.ok(!annual.includes('8.33'), 'no band-side arithmetic');
+    assert.deepStrictEqual(await cardIn(true), ['7.50', 'Billed $90 annually']);
+    assert.deepStrictEqual(await cardIn(false), ['9', 'Billed $9 monthly']);
+  });
+
+  test('a free plan\'s card has no billing line', async () => {
+    const { engine } = makeEngine();
+    const { amount, billing } = priceCard(await renderBand(engine), 'Basic');
+
+    assert.deepStrictEqual([amount, billing], ['Free', '']);
   });
 
   test('a plan priced only weekly shows its weekly price under /week, in either view', async () => {
     const { engine } = makeEngine();
-    const { plans } = composePricing({ products: [{ id: 'weekly', name: 'Weekly', type: 'subscription', prices: { weekly: 3 } }] });
+    const { plans } = composePricing({ currency: 'USD', products: [{ id: 'weekly',name: 'Weekly', type: 'subscription', unitAmount: { weekly: 300 } }] });
 
     for (const annual of [false, true]) {
       const html = await engine.parseAndRender(

@@ -121,6 +121,11 @@
      data ("@type": "") and collapsed every @id anchor to a bare "#". -->
 {% assign brand-type = resolved.config.brand.type | default: "Organization" %}
 
+<!-- Every value printed into a block below goes through omega_json_escape or omega_jsonify,
+     so no title, text or name can break its block or end its script. What a tag gives is
+     captured first: a tag takes no filter. -->
+{% capture brand-logo %}{% omega_external resolved.config.brand.images.brandmark %}{% endcapture %}
+
 <!-- Schema - Breadcrumbs -->
 <!-- Only include the https://schema.org if size > -1 because it throws an error on Google Search Console if the itemListElement is empty -->
 {% assign breadcrumbs = page.url | split: "/" %}
@@ -142,7 +147,7 @@
             "@type": "ListItem",
             "position": {{ forloop.index | minus: 1 }},
             "item": {
-              "@id": "{{ breadcrumb-url }}",
+              "@id": "{{ breadcrumb-url | omega_json_escape }}",
               "name": "{{ breadcrumb | omega_json_escape }}"
             }
           }{% unless forloop.last %},{% endunless %}
@@ -156,9 +161,9 @@
 <script id="omega-schema-brand" type="application/ld+json">
   {
     "@context": "http://schema.org",
-    "@type": "{{ brand-type }}",
-    "@id": "{{ resolved.config.url }}#{{ brand-type }}",
-    "url": "{{ resolved.config.url }}",
+    "@type": "{{ brand-type | omega_json_escape }}",
+    "@id": "{{ resolved.config.url | omega_json_escape }}#{{ brand-type | omega_json_escape }}",
+    "url": "{{ resolved.config.url | omega_json_escape }}",
     "name": "{{ resolved.config.brand.name | omega_json_escape }}",
     "description": "{{ resolved.config.brand.description | omega_json_escape }}",
     {%- comment -%} The parent company when the loader's company.credit says
@@ -170,29 +175,30 @@
       "url": "{{ resolved.config.company.url | omega_json_escape }}"{% endif %}
     },
     {%- endif %}
-    "logo": "{% omega_external resolved.config.brand.images.brandmark %}",
+    "logo": "{{ brand-logo | omega_json_escape }}",
     "sameAs": [
       {%- for social in resolved.config.socials -%}
         {% assign platform = social[0] %}
         {% assign username = social[1] %}
 
         {%- iftruthy username -%}
-          "{% omega_social platform %}",
+          {%- capture social-url -%}{% omega_social platform %}{%- endcapture -%}
+          "{{ social-url | omega_json_escape }}",
         {%- endiftruthy -%}
       {%- endfor -%}
 
-      "{{ resolved.config.url }}"
+      "{{ resolved.config.url | omega_json_escape }}"
     ],
     "address": {
       "@type": "PostalAddress",
-      "addressLocality": "{{ resolved.config.brand.address.locality }}",
-      "addressCountry": "{{ resolved.config.brand.address.country }}"
+      "addressLocality": "{{ resolved.config.brand.address.city | omega_json_escape }}",
+      "addressCountry": "{{ resolved.config.brand.address.country | omega_json_escape }}"
     },
     "contactPoint": {
       "@type": "ContactPoint",
       "contactType": "Customer Support",
       "email": "{{ resolved.config.brand.contact.email | omega_json_escape }}",
-      "url": "{{ resolved.config.url }}/contact"
+      "url": "{{ resolved.config.url | omega_json_escape }}/contact"
     },
     "telephone": "{{ resolved.config.brand.contact.phone | omega_json_escape }}",
     "areaServed": {
@@ -207,100 +213,116 @@
   {
     "@context": "http://schema.org",
     "@type": "WebSite",
-    "@id": "{{ resolved.config.url }}#WebSite",
-    "url": "{{ resolved.config.url }}",
+    "@id": "{{ resolved.config.url | omega_json_escape }}#WebSite",
+    "url": "{{ resolved.config.url | omega_json_escape }}",
     "name": "{{ resolved.config.brand.name | omega_json_escape }}",
     "potentialAction": {
       "@type": "SearchAction",
       {%- comment -%} The blog index IS the site's search surface: it reads ?q= on load {%- endcomment -%}
-      "target": "{{ resolved.config.url }}/blog?q={search_term_string}",
+      "target": "{{ resolved.config.url | omega_json_escape }}/blog?q={search_term_string}",
       "query-input": "required name=search_term_string"
     },
     "publisher": {
-      "@id": "{{ resolved.config.url }}#{{ brand-type }}"
+      "@id": "{{ resolved.config.url | omega_json_escape }}#{{ brand-type | omega_json_escape }}"
     }
   }
 </script>
 
 <!-- Schema - BlogPosting -->
 {%- iftruthy resolved.post.id -%}
+  {% capture author-name %}{% omega_member resolved.post.author, "name" %}{% endcapture %}
+  {% capture author-url %}{% omega_member resolved.post.author, "url" %}{% endcapture %}
+  {% capture post-image %}{% omega_post resolved.post.id, "image" %}{% endcapture %}
+  {% capture post-image %}{% omega_external post-image %}{% endcapture %}
   <script id="omega-schema-blog" type="application/ld+json">
     {
       "@context": "http://schema.org",
       "@type": "BlogPosting",
-      "@id": "{{ resolved.config.url }}{{ page.url }}#BlogPosting",
-      "url": "{{ resolved.config.url }}{{ page.url }}",
+      "@id": "{{ resolved.config.url | omega_json_escape }}{{ page.url | omega_json_escape }}#BlogPosting",
+      "url": "{{ resolved.config.url | omega_json_escape }}{{ page.url | omega_json_escape }}",
       "name": "{{ resolved.post.title | omega_liquify | omega_json_escape }}",
-      "description": "{{ resolved.post.description | omega_liquify | omega_json_escape }} ",
+      "description": "{{ resolved.post.description | omega_liquify | omega_json_escape }}",
       "headline": "{{ resolved.post.title | omega_liquify | omega_json_escape }}",
-      "datePublished": "{{ page.date | omega_date_xmlschema }}",
-      "dateModified": "{{ site.time | omega_date_xmlschema }}",
+      "datePublished": "{{ page.date | omega_date_xmlschema | omega_json_escape }}",
+      "dateModified": "{{ site.time | omega_date_xmlschema | omega_json_escape }}",
       "author": {
         "@type": "Person",
-        "name": "{%- omega_member resolved.post.author, "name" -%}",
-        "url": "{%- omega_member resolved.post.author, "url" -%}#Person"
+        "name": "{{ author-name | omega_json_escape }}",
+        "url": "{{ author-url | omega_json_escape }}#Person"
       },
       "publisher": {
-        "@id": "{{ resolved.config.url }}#{{ brand-type }}"
+        "@id": "{{ resolved.config.url | omega_json_escape }}#{{ brand-type | omega_json_escape }}"
       },
       "isPartOf": {
-        "@id": "{{ resolved.config.url }}/blog"
+        "@id": "{{ resolved.config.url | omega_json_escape }}/blog"
       },
       "mainEntityOfPage": {
-        "@id": "{{ resolved.config.url }}{{ page.url }}"
+        "@id": "{{ resolved.config.url | omega_json_escape }}{{ page.url | omega_json_escape }}"
       },
+      {%- comment -%} A post with `image: false` has none, and an empty address is no picture {%- endcomment -%}
+      {%- if post-image != '' %}
       "image": {
         "@type": "ImageObject",
-        "url": "{{ resolved.config.url }}{%- omega_post resolved.post.id, "image" -%}"
+        "url": "{{ post-image | omega_json_escape }}"
       },
-      "inLanguage": "{{ resolved.config.translation.default |  default: 'en' }}"
+      {%- endif %}
+      "inLanguage": "{{ resolved.config.translation.default | default: 'en' | omega_json_escape }}"
     }
   </script>
 {% endiftruthy %}
 
 <!-- Schema - Person -->
 {%- iftruthy resolved.member.id -%}
+  {% capture member-name %}{% omega_member resolved.member.id, "name" %}{% endcapture %}
+  {% capture member-url %}{% omega_member resolved.member.id, "url" %}{% endcapture %}
+  {% capture member-image %}{% omega_member resolved.member.id, "image" %}{% endcapture %}
+  {% capture member-image %}{% omega_external member-image %}{% endcapture %}
   <script id="omega-schema-person" type="application/ld+json">
     {
       "@context": "http://schema.org",
       "@type": "Person",
-      "@id": "{%- omega_member resolved.member.id, "url" -%}#Person",
-      "url": "{%- omega_member resolved.member.id, "url" -%}",
-      "name": "{%- omega_member resolved.member.id, "name" -%}",
+      "@id": "{{ member-url | omega_json_escape }}#Person",
+      "url": "{{ member-url | omega_json_escape }}",
+      "name": "{{ member-name | omega_json_escape }}",
       "image": {
         "@type": "ImageObject",
-        "url": "{{ resolved.config.url }}{%- omega_member resolved.member.id, "image" -%}"
+        "url": "{{ member-image | omega_json_escape }}"
       },
       "jobTitle": "Blog Author",
       "worksFor": {
-        "@id": "{{ resolved.config.url }}#{{ brand-type }}"
+        "@id": "{{ resolved.config.url | omega_json_escape }}#{{ brand-type | omega_json_escape }}"
       }
     }
   </script>
 {% endiftruthy %}
 
+{% comment %} What the brand sells in, for the two offers below {% endcomment %}
+{% assign brand-currency = resolved.config.payment.currency | default: 'USD' %}
+
 <!-- Schema - Product -->
 {%- iftruthy resolved.schema.product.enabled -%}
   {% assign schema-product = resolved.schema.product %}
-  {% assign product-price = schema-product.price | default: resolved.pricing.lowestPrice %}
+  {% comment %} An empty text when the page names no price and the brand sells no plan {% endcomment %}
+  {% assign lowest-price = resolved.pricing.lowestUnitAmount | omega_decimal: brand-currency %}
+  {% assign product-price = schema-product.price | default: lowest-price %}
   <script id="omega-schema-product" type="application/ld+json">
     {
       "@context": "http://schema.org",
       "@type": "Product",
-      "@id": "{{ resolved.config.url }}{{ page.url }}#Product",
-      "url": "{{ resolved.config.url }}{{ page.url }}",
+      "@id": "{{ resolved.config.url | omega_json_escape }}{{ page.url | omega_json_escape }}#Product",
+      "url": "{{ resolved.config.url | omega_json_escape }}{{ page.url | omega_json_escape }}",
       "name": "{{ schema-product.name | default: resolved.config.brand.name | omega_json_escape }}",
       "description": "{{ schema-product.description | default: resolved.meta.description | omega_liquify | omega_json_escape }}",
-      "image": "{% omega_external resolved.config.brand.images.brandmark %}",
+      "image": "{{ brand-logo | omega_json_escape }}",
       "brand": {
-        "@id": "{{ resolved.config.url }}#{{ brand-type }}"
+        "@id": "{{ resolved.config.url | omega_json_escape }}#{{ brand-type | omega_json_escape }}"
       }
-      {%- unless product-price == nil %},
+      {%- unless product-price == '' %},
       "offers": {
         "@type": "Offer",
-        "url": "{{ resolved.config.url }}{{ page.url }}",
-        "priceCurrency": "{{ resolved.config.payment.currency }}",
-        "price": "{{ product-price }}",
+        "url": "{{ resolved.config.url | omega_json_escape }}{{ page.url | omega_json_escape }}",
+        "priceCurrency": "{{ brand-currency | omega_json_escape }}",
+        "price": "{{ product-price | omega_json_escape }}",
         "itemCondition": "http://schema.org/NewCondition",
         "availability": "http://schema.org/InStock"
       }
@@ -325,25 +347,25 @@
     {
       "@context": "https://schema.org",
       "@type": "SoftwareApplication",
-      "@id": "{{ resolved.config.url }}{{ page.url }}#SoftwareApplication",
-      "url": "{{ resolved.config.url }}{{ page.url }}",
-      "name": "{{ sa.name | default: resolved.config.brand.name }}",
-      "description": "{{ sa.description | default: resolved.meta.description | omega_liquify }}",
-      "applicationCategory": "{{ sa.application_category | default: 'WebApplication' }}",
-      "operatingSystem": "{{ sa.operating_system | default: 'Web-based' }}",
+      "@id": "{{ resolved.config.url | omega_json_escape }}{{ page.url | omega_json_escape }}#SoftwareApplication",
+      "url": "{{ resolved.config.url | omega_json_escape }}{{ page.url | omega_json_escape }}",
+      "name": "{{ sa.name | default: resolved.config.brand.name | omega_json_escape }}",
+      "description": "{{ sa.description | default: resolved.meta.description | omega_liquify | omega_json_escape }}",
+      "applicationCategory": "{{ sa.application_category | default: 'WebApplication' | omega_json_escape }}",
+      "operatingSystem": "{{ sa.operating_system | default: 'Web-based' | omega_json_escape }}",
       "offers": {
         "@type": "Offer",
-        "price": "{{ sa.price | default: '0' }}",
-        "priceCurrency": "{{ sa.price_currency | default: 'USD' }}",
+        "price": "{{ sa.price | default: '0' | omega_json_escape }}",
+        "priceCurrency": "{{ sa.price_currency | default: brand-currency | omega_json_escape }}",
         "availability": "https://schema.org/InStock"
       },
       "provider": {
-        "@id": "{{ resolved.config.url }}#{{ brand-type }}"
+        "@id": "{{ resolved.config.url | omega_json_escape }}#{{ brand-type | omega_json_escape }}"
       },
       "publisher": {
-        "@id": "{{ resolved.config.url }}#{{ brand-type }}"
+        "@id": "{{ resolved.config.url | omega_json_escape }}#{{ brand-type | omega_json_escape }}"
       },
-      "image": "{% omega_external resolved.config.brand.images.brandmark %}",
+      "image": "{{ brand-logo | omega_json_escape }}",
       {% iftruthy sa.features %}
       "featureList": {{ sa.features | omega_jsonify }},
       {% endiftruthy %}
@@ -364,13 +386,13 @@
     {
       "@context": "http://schema.org",
       "@type": "ContactPage",
-      "@id": "{{ resolved.config.url }}{{ page.url }}#ContactPage",
-      "url": "{{ resolved.config.url }}{{ page.url }}",
-      "name": "{{ resolved.meta.title | omega_liquify }}",
-      "description": "{{ resolved.meta.description | omega_liquify }}",
+      "@id": "{{ resolved.config.url | omega_json_escape }}{{ page.url | omega_json_escape }}#ContactPage",
+      "url": "{{ resolved.config.url | omega_json_escape }}{{ page.url | omega_json_escape }}",
+      "name": "{{ resolved.meta.title | omega_liquify | omega_json_escape }}",
+      "description": "{{ resolved.meta.description | omega_liquify | omega_json_escape }}",
       "mainEntity": {
         "@type": "Organization",
-        "@id": "{{ resolved.config.url }}#{{ brand-type }}"
+        "@id": "{{ resolved.config.url | omega_json_escape }}#{{ brand-type | omega_json_escape }}"
       }
     }
   </script>
@@ -399,7 +421,7 @@
       {
         "@context": "https://schema.org",
         "@type": "FAQPage",
-        "@id": "{{ resolved.config.url }}{{ page.url }}#FAQPage",
+        "@id": "{{ resolved.config.url | omega_json_escape }}{{ page.url | omega_json_escape }}#FAQPage",
         "mainEntity": [
           {%- for item in faq_items -%}
             {

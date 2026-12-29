@@ -7,6 +7,7 @@ import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import omega from '@omega.js/web/runtime';
 import { newestOnly } from '__main_assets__/js/libs/newest-only.js';
 import { getDisplayColumns, getNestedValue, renderCellValue } from './modules/cells.js';
+import { showDocsEmpty, showDocsLoading } from './modules/list-notice.js';
 
 // State
 let currentCollection = '';
@@ -18,7 +19,14 @@ let collectionFormManager = null;
 let queryFormManager = null;
 let documentFormManager = null;
 
+// The document as the editor was opened with it. A save sends it along, and the backend writes over no newer one
+let openedDocument = null;
+
 const PAGE_SIZE = 20;
+
+// What the page says of a save that the backend refused, since the stored document is another one by now
+const CHANGED = 'Somebody changed this document after you opened it, so nothing was saved. "Load it again" shows the newer one in place of your text.';
+const GONE = 'This document is gone: somebody deleted it.';
 
 // Each time the list turns to other documents. A slow answer for an earlier one would stand under
 // the path of the collection that is open now, and "Save" would store it there
@@ -144,6 +152,8 @@ function initDocumentDetail() {
   if ($cancelBtn) {
     $cancelBtn.addEventListener('click', showViewer);
   }
+
+  document.getElementById('btn-reload-doc').addEventListener('click', reloadDocument);
 
   // What one admin left half typed is not the next one's to save
   omega.auth.listen({}, ({ user }, last) => {
@@ -413,13 +423,14 @@ function viewDocument(docId, data) {
   if ($path) $path.textContent = currentDocPath;
 
   // Render JSON
-  const $jsonContent = document.getElementById('doc-json-content');
-  if ($jsonContent) {
-    $jsonContent.textContent = JSON.stringify(data, null, 2);
-  }
+  showJson(data);
 
   // Ensure viewer is shown, editor is hidden
   showViewer();
+}
+
+function showJson(data) {
+  document.getElementById('doc-json-content').textContent = JSON.stringify(data, null, 2);
 }
 
 function backToList() {
@@ -432,12 +443,10 @@ function backToList() {
 // Edit Document
 // ============================================
 function startEditing() {
-  const $jsonContent = document.getElementById('doc-json-content');
-  const $editor = document.getElementById('doc-json-editor');
+  const { textContent } = document.getElementById('doc-json-content');
 
-  if ($jsonContent && $editor) {
-    $editor.value = $jsonContent.textContent;
-  }
+  document.getElementById('doc-json-editor').value = textContent;
+  openedDocument = JSON.parse(textContent);
 
   showEditor();
 }
@@ -446,40 +455,98 @@ function startEditing() {
 function endSave() {
   beginSave();
   documentFormManager.reset();
+  showChanged('');
 }
+
+const listedDocument = (docPath) => documents.find((d) => d.id === docPath.split('/').pop());
 
 async function saveDocument(parsedData) {
   const isStillOpen = beginSave();
 
   // Another document, or another collection, can be open once this one is saved
   const docPath = currentDocPath;
-  const doc = documents.find((d) => d.id === docPath.split('/').pop());
+  const doc = listedDocument(docPath);
+  let metadata;
+
+  showChanged('');
 
   try {
     // Never from the browser: the backend logs who saved what, and the database rules refuse a
     // field omega keeps in a person's record
-    await omega.request('/omega/admin/firestore', {
+    ({ metadata } = await omega.request('/omega/admin/firestore', {
       method: 'POST',
       timeout: 30000,
-      body: { path: docPath, document: parsedData, metadataTag: 'admin/firebase' },
-    });
+      body: { path: docPath, document: parsedData, before: openedDocument, merge: false, metadataTag: 'admin/firebase' },
+    }));
   } catch (error) {
     console.error('Failed to save document:', error);
+
+    if (error.code === 409 && isStillOpen()) {
+      showChanged(CHANGED);
+      throw new Error(CHANGED);
+    }
+
     throw new Error(`${isStillOpen() ? 'Save failed' : `Failed to save ${docPath}`}: ${error.message}`);
   }
 
+  // As it is stored now, with the date of this save: the next one starts from it
+  const stored = { ...parsedData, metadata };
+
   // Update the local document cache
-  if (doc) doc.data = parsedData;
+  if (doc) doc.data = stored;
 
   // Update JSON viewer and switch back
-  if (currentDocPath === docPath) {
-    const $jsonContent = document.getElementById('doc-json-content');
-    if ($jsonContent) $jsonContent.textContent = JSON.stringify(parsedData, null, 2);
-  }
+  if (currentDocPath === docPath) showJson(stored);
   if (isStillOpen()) {
     showViewer();
     documentFormManager.moveFocus(document.getElementById('btn-edit-doc'));
   }
+}
+
+// "Load it again": what is stored now takes the place of the typed text
+async function reloadDocument() {
+  const isStillOpen = beginSave();
+  const docPath = currentDocPath;
+  let stored;
+
+  try {
+    stored = await omega.firestore.doc(docPath).get();
+  } catch (error) {
+    console.error('Failed to load document:', error);
+    if (isStillOpen()) documentFormManager.showError(`Failed to load ${docPath}: ${error.message}`);
+    return;
+  }
+
+  if (!isStillOpen()) return;
+
+  if (!stored.exists()) {
+    showChanged(GONE);
+    documentFormManager.showError(GONE);
+    return;
+  }
+
+  const doc = listedDocument(docPath);
+
+  if (doc) {
+    doc.data = stored.data();
+    renderDocuments();
+  }
+
+  // The editor closes and opens anew, with nothing of the refused save left in it
+  showJson(stored.data());
+  showViewer();
+  startEditing();
+  document.getElementById('doc-json-editor').focus();
+}
+
+// Why a save was refused, beside the typed text, and the button that loads the document again.
+// Both go with no words
+function showChanged(words) {
+  const $words = document.getElementById('doc-changed');
+
+  $words.textContent = words;
+  $words.style.display = words ? 'block' : 'none';
+  document.getElementById('btn-reload-doc').classList.toggle('d-none', !words);
 }
 
 // ============================================
@@ -616,34 +683,6 @@ function showDocumentsView() {
   if ($docView) $docView.classList.add('d-none');
 
   endSave();
-}
-
-function showDocsLoading() {
-  const $loading = document.getElementById('docs-loading');
-  const $empty = document.getElementById('docs-empty');
-  const $table = document.getElementById('docs-table');
-  const $footer = document.getElementById('docs-footer');
-
-  if ($loading) $loading.classList.remove('d-none');
-  if ($empty) $empty.classList.add('d-none');
-  if ($table) $table.classList.add('d-none');
-  if ($footer) $footer.classList.add('d-none');
-}
-
-function showDocsEmpty(message) {
-  const $loading = document.getElementById('docs-loading');
-  const $empty = document.getElementById('docs-empty');
-  const $table = document.getElementById('docs-table');
-  const $footer = document.getElementById('docs-footer');
-
-  if ($loading) $loading.classList.add('d-none');
-  if ($table) $table.classList.add('d-none');
-  if ($footer) $footer.classList.add('d-none');
-
-  if ($empty) {
-    $empty.classList.remove('d-none');
-    $empty.textContent = message || 'No documents found';
-  }
 }
 
 function showViewer() {

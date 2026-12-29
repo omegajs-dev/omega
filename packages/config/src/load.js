@@ -25,6 +25,7 @@ const { targetNameFromDir, targetUrl } = require('./targets.js');
 const { pagesAddress } = require('./repo.js');
 const { LEVELS } = require('./levels.js');
 const { onUnlessOff } = require('./env-when.js');
+const { TWO_SHAPES_ERROR, hasTwoShapes, withOneShape } = require('./offer-shape.js');
 
 const FILE_NAME = 'omega.json5';
 const SEO_FILE_NAME = 'seo.json5';
@@ -508,7 +509,7 @@ function configLayers({ localPath, brandPath, hostRoot, environment, env }) {
     brand: brandPath ? [brand, brandSeo, brandOverlay] : [local, localSeo, localOverlay],
     target: brandPath ? [local, localOverlay] : [],
   };
-  const layers = LEVELS.flatMap((level) => (byLevel[level] || []).map((layer) => ({ level, layer })));
+  const layers = LEVELS.flatMap((level) => (byLevel[level] || []).map((layer) => ({ level, layer: withOneShape(layer) })));
 
   return { layers, company, files: { local: localPath, brand: brandPath, company: companyPath } };
 }
@@ -651,6 +652,10 @@ function loadConfig(projectDir, target, options) {
     : null;
 
   const { errors, warnings } = validateConfig(config, { target });
+
+  // A stronger file's save offer hides one with two shapes below it, which is no less wrong
+  const offers = layers.flatMap(({ layer }) => [layer, targetLayerOf(layer, name)]).map((part) => part?.payment?.winback);
+  if (offers.some(hasTwoShapes) && !errors.includes(TWO_SHAPES_ERROR)) errors.push(TWO_SHAPES_ERROR);
 
   // The `company` section comes back filled, so every reader of a parent fact reads one
   // shape whether the brand has a company, IS one, or stands alone. Filled AFTER

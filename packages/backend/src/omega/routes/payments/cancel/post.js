@@ -2,6 +2,7 @@ import path from 'path';
 import { stamp } from '@omega.js/client/modules/stamp.js';
 import account from '../../../helpers/account.js';
 import { redactTextForLog } from '../../../helpers/log-redaction.js';
+import { mergeExisting } from '../../../libraries/existing-doc.js';
 import loadProvider from '../../../libraries/load-provider.js';
 import isAlreadyGone from '../../../libraries/payment/provider-errors.js';
 import isTrialing from './_is-trialing.js';
@@ -95,13 +96,13 @@ export default async ({ ctx, user, data }) => {
       ctx.log(`Provider reports the suspended subscription is already gone (${redactTextForLog(e.message)}), resetting directly`);
       const admin = ctx.omega.firebase.admin;
 
-      await admin.firestore().doc(`users/${uid}`).set({
+      await mergeExisting(admin.firestore().doc(`users/${uid}`), {
         subscription: {
           status: 'cancelled',
           product: account.FREE_PLAN,
           cancellation: { pending: false, date: stamp() },
         },
-      }, { merge: true });
+      });
 
       ctx.log(`Directly cancelled suspended subscription for uid=${uid}`);
       return ctx.respond({ success: true });
@@ -120,6 +121,7 @@ export default async ({ ctx, user, data }) => {
     const admin = ctx.omega.firebase.admin;
 
     await admin.firestore().doc(`payments-orders/${orderId}`).set({
+      owner: uid,
       requests: {
         cancellation: {
           reason: data.reason || null,

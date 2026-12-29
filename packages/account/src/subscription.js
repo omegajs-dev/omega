@@ -38,7 +38,7 @@ function renewalDate(subscription) {
  *   cancelled with time left; `everPaid` once a payment has started
  */
 function resolveSubscription(account, { stale = false } = {}) {
-  const subscription = (account?.subscription || account?.properties?.subscription) || {};
+  const subscription = account?.subscription || {};
   const productId = subscription.product?.id || 'basic';
   const date = stale ? renewalDate(subscription) : null;
   const active = productId !== 'basic' && subscription.status === 'active' && (date === null || date > now());

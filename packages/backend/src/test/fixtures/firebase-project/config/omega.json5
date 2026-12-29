@@ -75,9 +75,9 @@
         trial: {
           days: 14,
         },
-        prices: {
-          monthly: 4.99,
-          annually: 49.99,
+        unitAmount: {
+          monthly: 499,
+          annually: 4999,
         },
         stripe: {
           productId: null,
@@ -97,9 +97,9 @@
         features: {
           requests: -1,
         },
-        prices: {
-          monthly: 19.99,
-          annually: 199.99,
+        unitAmount: {
+          monthly: 1999,
+          annually: 19999,
         },
         stripe: {
           productId: null,
@@ -116,8 +116,8 @@
         id: 'credits-100',
         name: '100 Credits',
         type: 'one-time',
-        prices: {
-          once: 9.99,
+        unitAmount: {
+          once: 999,
         },
         stripe: {
           productId: null,

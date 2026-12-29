@@ -47,6 +47,20 @@ async function hasAuthUser(admin, uid) {
 }
 
 /**
+ * Whether nothing of an account is there: it was deleted, or was never this project's. What
+ * comes in about a payment asks this before anything is written under its uid.
+ *
+ * @param {object} admin - The firebase-admin app
+ * @param {string} uid - The uid
+ * @param {object} record - The snapshot of users/{uid}, which answers for most
+ * @returns {Promise<boolean>}
+ * @throws {Error} When the Auth service itself failed: never read as an absence
+ */
+async function isAccountGone(admin, uid, record) {
+  return !record.exists && !await hasAuthUser(admin, uid);
+}
+
+/**
  * The claims of a sign-in token, or null when the token is not good: expired, forged, from
  * another project, or of an account that is gone.
  *
@@ -99,4 +113,4 @@ function isReadable(token) {
   }
 }
 
-module.exports = { getAuthUser, hasAuthUser, readIdToken };
+module.exports = { getAuthUser, hasAuthUser, isAccountGone, readIdToken };

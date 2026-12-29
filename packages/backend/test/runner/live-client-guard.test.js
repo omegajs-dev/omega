@@ -33,8 +33,7 @@ const CHECK_SPAWNS = ['firebase projects:list', 'gcloud --version'];
 const suffix = () => crypto.randomBytes(4).toString('hex');
 
 /**
- * A backend target of the case's own: its emulator project in `.firebaserc`,
- * firebase-admin resolving from its root to this process's copy, and any extra files.
+ * A backend target of the case's own: its emulator project in `.firebaserc`, and any extra files.
  * @param {string} projectId - The emulator project the target names
  * @param {Object<string, string>} [files] - More files, relative path to contents
  * @returns {string} The target root
@@ -43,10 +42,6 @@ function target(projectId, files = {}) {
   return writeTree({
     'package.json': JSON.stringify({ name: 'live-client-guard-target' }),
     '.firebaserc': JSON.stringify({ projects: { default: projectId } }),
-    // A live initFirebase resolves firebase-admin from the target: without it a target
-    // check could open no app whatever it did, and its case would pass with nothing proven
-    'node_modules/firebase-admin/package.json': JSON.stringify({ name: 'firebase-admin', main: 'index.js' }),
-    'node_modules/firebase-admin/index.js': `module.exports = require(${JSON.stringify(require.resolve('firebase-admin'))});\n`,
     ...files,
   }, 'live-client-guard-');
 }

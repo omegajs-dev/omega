@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { describe, test, before, after, needs, clientPage, PAGE_CONFIG } = require('../lib/door.js');
+const { describe, test, before, after, needs, clientPage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('../lib/door.js');
 const { startFirebase } = require('../lib/emulator.js');
 
 // The flat SENTRY PROVIDER block the build maps from monitoring.providers.sentry
@@ -48,6 +48,20 @@ describe('sentry', () => {
       omega.config = omega._processConfiguration(config);
       await omega.sentry.init(provider);
     }, withoutEnvironment, PROVIDER), { message: /OMEGA_ENVIRONMENT/ });
+  });
+});
+
+describe('sentry, the timings of a page load', () => {
+  test('Sentry traces > the trace of a page opened with a sign-in key in its address is sent without the key', async (t) => {
+    const { requests } = await clientPage({
+      url: 'https://brand.test/signin?authPrivateKey=the-key',
+      config: { ...PAGE_CONFIG, environment: 'production', monitoring: { providers: { sentry: { ...PROVIDER, tracesSampleRate: 1 } } } },
+    });
+    const traces = () => requests('https://o1.ingest.sentry.io/api/1/envelope/').map(({ body }) => body).filter((body) => body.includes('"type":"transaction"'));
+
+    await t.waitFor(() => assert.strictEqual(traces().length, 1), { timeout: SPAWN_TIMEOUT });
+    const [trace] = traces();
+    assert.deepStrictEqual(['/signin', 'the-key'].filter((word) => trace.includes(word)), ['/signin']);
   });
 });
 

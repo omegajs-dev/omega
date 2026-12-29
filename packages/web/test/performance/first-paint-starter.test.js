@@ -32,20 +32,12 @@ const cssRules = (css) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((match)
   decls: match[2].replace(/\s+/g, ' ').trim(),
 }));
 
-// The one media block the reveal contract lives in — everything outside it
-// would hide content from a visitor who asked for reduced motion.
-const noPreferenceBlock = (css) => {
-  const at = css.indexOf('@media (prefers-reduced-motion: no-preference)');
-  assert.notStrictEqual(at, -1, 'the motion sheet still opens a no-preference block');
-  let depth = 0;
-  for (let i = css.indexOf('{', at); i < css.length; i += 1) {
-    if (css[i] === '{') depth += 1;
-    if (css[i] === '}') {
-      depth -= 1;
-      if (depth === 0) return css.slice(at, i + 1);
-    }
-  }
-  throw new Error('unterminated no-preference block');
+// Every media block the reveal contract lives in, one for a screen's width among them:
+// a rule outside them would hide content from a visitor who asked for reduced motion.
+const noPreferenceBlocks = (css) => {
+  const blocks = css.match(/@media \(prefers-reduced-motion: no-preference\)[^{]*\{(?:[^{}]*\{[^{}]*\})*\s*\}/g);
+  assert.ok(blocks, 'the motion sheet still opens a no-preference block');
+  return blocks;
 };
 
 // The built graph, not just the source: a pid-namespaced out dir, since a
@@ -98,7 +90,7 @@ describe('first-paint', () => {
   });
 
   test('the reveal is the original transition, with no JS-bundle gate in its path', () => {
-    const rules = cssRules(noPreferenceBlock(motionCss()));
+    const rules = noPreferenceBlocks(motionCss()).flatMap(cssRules);
 
     // The original contract: hidden under the head stamp, transitioned back by
     // the engine's data-omega-inview stamp.
@@ -183,8 +175,8 @@ describe('first-paint', () => {
 
   test('reduced motion and no-JS still render final states', async () => {
     const css = motionCss();
-    const inside = noPreferenceBlock(css);
-    const outside = css.replace(inside, '');
+    const inside = noPreferenceBlocks(css);
+    const outside = inside.reduce((rest, block) => rest.replace(block, ''), css);
 
     for (const rule of cssRules(outside)) {
       for (const selector of rule.selectors) {
@@ -194,7 +186,7 @@ describe('first-paint', () => {
 
     // The no-JS twin: every reveal lane still hangs off the head stamp, which an
     // inline script sets: no script, no stamp, nothing hidden.
-    for (const rule of cssRules(inside)) {
+    for (const rule of inside.flatMap(cssRules)) {
       for (const selector of rule.selectors) {
         if (!selector.includes('data-omega-reveal')) continue;
         assert.ok(selector.includes('html[data-omega-motion]'), `a reveal hides only under the head stamp (${selector})`);

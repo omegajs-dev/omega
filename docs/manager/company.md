@@ -234,6 +234,7 @@ Today's readers:
 - **It changes nothing, and the run does not count as warned.** omega cannot tell such a line from one the owner wrote on purpose with the same value, so the line may stay.
 - **A line is named only when it holds omega's default and the company says something else.** An equal answer, another value, and a section that holds anything of the brand's own are never named, and a brand with no company has nothing to name.
   - So `marketing.prune.enabled: false` in a brand is named under a company's `true`. Leave it where the brand's contacts should not be cleaned.
+- **A brand's `payment.winback.percent: 50` over its company's flat `unitAmount` is named too.** The two are one answer under two keys, and [the brand's empties the other](../shared/config.md#the-cancel-flow-save-offer-paymentwinback--268).
 - **A section the company turned off with `false` is one path**, when the brand's section holds nothing but omega's defaults.
 - **A company's `targets.<name>` entry** is read against the brand's own entry of that name and against its shared keys, whichever of them hides it.
 - **Only the two `config/omega.json5` files are read.** An environment overlay and `config/seo.json5` are not. A line in the brand's own `targets.<name>` entry over a shared line of the company is not named either.
@@ -251,34 +252,30 @@ Membership is config; LOCATION is a list on this machine, `~/.omega/brands.json`
 ```
 
 - Nobody maintains it: run any omega verb inside a brand once and its line is there. A line whose folder is gone is dropped on the next write. A dry run of a manager verb, and a bare `omega bump`, write no line. One of `omega deploy` does: each target's own deploy reads its config like any run.
-- **A folder inside one of omega's framework packages never gets a line**: its starter config is a template, not a brand. A folder there with a `package.json` of its own is no part of the package, so a test project is listed. Any folder without one counts as the package's, so a brand staged there gets no line.
+- **A folder that is made to be thrown away never gets a line**: one in the computer's temp folder ([below](#a-copy-in-the-temp-folder)), and one inside any of omega's own packages, a starter config and a test project alike. The run leaves the list as it is and says nothing of it.
+- **A command in any brand takes out the line of such a folder**, even where that brand's own line is right. A line whose folder is gone goes in the same write; any omega command in that brand brings it back.
 - `OMEGA_HOME` moves the home, which is how the test lanes keep fixtures out of a developer's real list.
 
 ### A brand in two folders
 
 - **A line keeps its folder for as long as that folder still holds the brand**, so a copy, a second clone or a git worktree never takes it. The other brands of a company go on reading the right config, keys and files.
-  - The one exception is a folder in the computer's temp folder ([below](#a-copy-in-the-temp-folder)).
 - A run in the other folder says so once, with both paths, and goes on. A copy may build, test and deploy:
 
 ```
-Brand acme is in two folders on this machine. brands.json keeps /work/acme; this run is in /tmp/acme. To use this one, delete or rename the other, then run any omega verb here.
+Brand acme is in two folders on this machine. brands.json keeps /work/acme; this run is in /work/acme-copy. To use this one, delete or rename the other, then run any omega verb here.
 ```
 
-- Outside the temp folder, omega cannot know which of the two is the copy. Where a copy ran first, the real folder gets this line, and it says how to put it right.
+- omega cannot know which of the two is the copy. Where a copy ran first, the real folder gets this line, and it says how to put it right.
 - A copy reads its own files, and its company's from the folder the company's line names. A copy of the company brand itself reads the `company/` folder inside the copy.
 - **To move a brand**: move the folder, then run any omega verb in the new place. Where you copied it instead, delete or rename the old folder, or delete the brand's line in `~/.omega/brands.json`, then run any omega verb in the new one.
 - A `config/omega.json5` that cannot be read right now counts as holding the brand, so a typing mistake hands the line to nobody.
 
 #### A copy in the temp folder
 
-- A folder in the temp folder never keeps the line from one outside of it. The next run in the folder outside takes the line back, and says so once:
-
-```
-Brand acme: brands.json named a copy in the temp folder, /private/tmp/copy/acme. It names this folder now: /work/acme.
-```
-
-- A copy in the temp folder may hold the line while no folder outside has run. Until then the brand's other readers get the copy.
-- Two copies that are both in the temp folder follow the rule above: the first one stays.
+- **A run in the temp folder writes no line in the real list and prints nothing about it.** So whoever tries something out in a copy leaves no brand behind.
+- **A list that lies in the temp folder itself takes every line**, as each test's own does. There two copies of one brand follow the rule above: the first one stays.
+- A company and its brands that all lie in the temp folder find each other only through such a list: set `OMEGA_HOME` to a folder in there too.
+- A copy anywhere else, in a `.temp` folder of a repo say, is a folder like any other and gets a line until it is gone.
 - The temp folder is the one Node names (`os.tmpdir()`). Off Windows it is also `/tmp`, `/var/tmp` and `/var/folders`.
 - A folder is judged by its real path, so a link in the temp folder to a folder outside counts as outside.
 

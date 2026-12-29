@@ -74,7 +74,7 @@ function subscription(planId = 'max', planName = 'Max') {
   return {
     product: { id: planId, name: planName },
     status: 'active',
-    payment: { provider: 'internal', frequency: 'annually', price: 0, resourceId: null, orderId: null },
+    payment: { provider: 'internal', frequency: 'annually', unitAmount: 0, resourceId: null, orderId: null },
   };
 }
 

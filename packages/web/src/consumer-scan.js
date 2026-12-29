@@ -89,7 +89,8 @@ function servedUrl(url) {
  */
 function findPermalinkCollisions({ pages, framework }) {
   const claimed = new Map();
-  for (const page of pages) {
+  // A page with `permalink: false` is written nowhere, so it claims no URL
+  for (const page of pages.filter(({ url }) => url !== 'false')) {
     const url = servedUrl(page.url);
     claimed.set(url, [...(claimed.get(url) || []), page]);
   }

@@ -51,7 +51,7 @@ function userFor(uid) {
  * it stored, the one-time session tokenize spends among them.
  */
 async function authorize(settings) {
-  const lane = await connectionsLane({ providers: { [PROVIDER_ID]: PROVIDER_SOURCE } });
+  const lane = await connectionsLane({ people: [CALLER_UID], providers: { [PROVIDER_ID]: PROVIDER_SOURCE } });
 
   await authorizeRoute({
     ctx: lane.ctx,

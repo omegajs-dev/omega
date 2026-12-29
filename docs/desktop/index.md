@@ -73,11 +73,12 @@ omega.initialize().then(() => { const { logger, desktop } = omega; });
 
 ### The instance (`omega`)
 
-- **main**: every lib is a plain property: `omega.windows`, `tray`, `menu`, `contextMenu`, `ipc`, `storage`, `deepLink`, `autoUpdater`, `appState`, `startup`, `protocol`, `theme`, `fontawesome`, `context`, `usage`, `remoteConfig`, `remoteScripts`, `restartManager`, `analytics`, `push`, `sentry`, `logger`, plus `config`, the environment helpers, the URL helpers (`getApiUrl()`, `getWebsiteUrl()`, `getFunctionsUrl()`), `quit()`, `relaunch()`, `request(url, options)` (the client base's harmonized API fetch, carrying a fresh Bearer token from main's session when signed in) and `require(name)`.
+- **main**: every lib is a plain property: `omega.windows`, `tray`, `menu`, `contextMenu`, `ipc`, `storage`, `deepLink`, `autoUpdater`, `appState`, `startup`, `protocol`, `theme`, `fontawesome`, `context`, `usage`, `remoteConfig`, `remoteScripts`, `restartManager`, `analytics`, `push`, `sentry`, `logger`, plus `config`, the environment helpers, the URL helpers (`getApiUrl()`, `getWebsiteUrl()`), `quit()`, `relaunch()`, `request(url, options)` (the client base's harmonized API fetch, carrying a fresh Bearer token from main's session when signed in) and `require(name)`.
   - `omega.auth` is the signed-in account: `.user` (always a `User`), `.getUser()` (the same, once it is known who that is), `.settled` (the promise main code waits on), `.state`, `.listen()`, `.signIn()`, `.finishSignIn(url)`, `.signInWithCustomToken(token)`, `.signOut()`, `.getIdToken()` ([docs/desktop/auth.md](auth.md)).
 - **preload**: exposes `window.desktop` through `contextBridge`; `omega.logger` and the environment helpers.
 - **renderer**: `@omega.js/client`'s base class (`omega.auth`, `omega.storage` the page store, `omega.bindings`, `omega.firestore`, ...) plus `omega.desktop`, the preload's bridge under main's names: `omega.desktop.{ipc,storage,theme,fontawesome,autoUpdater,analytics,context,usage,remoteConfig}`. `omega.desktop.storage` is the app store, async over IPC.
   - `omega.auth.signIn()` and `omega.auth.signOut()` sign the whole app in and out through main ([docs/desktop/auth.md](auth.md)).
+  - `omega.jobs` starts and follows a [background job](../backend/background-jobs.md#on-the-page) of the backend. Main has no Firestore, so it has none: a window follows the job.
   - The renderer carries the same auth click triggers as the extension's pages: `.omega-signin` and `.omega-signout` run those two, and `.omega-account` opens the website's `/account` page in the user's browser.
 
 ### Lib modules
@@ -195,7 +196,7 @@ Every field in `config/omega.json5` is declared in `@omega.js/config`: the share
 
 ### Cross-context helpers
 
-The three process instances (main / preload / renderer) carry the shared helpers as methods, and the build module (`require('@omega.js/desktop/build')`) exports the environment four and `getVersion()` as plain functions: `isDevelopment()`, `isProduction()`, `isTesting()`, `getWebsiteUrl()`, `getEnvironment()`, `getFunctionsUrl()`, `getApiUrl()`. Use these instead of grepping `process.env` ad-hoc. `getEnvironment()` returns `'development' | 'testing' | 'production'` (mutually exclusive), and the three `is*()` checks DERIVE from it; gate side effects on the INTENTIONAL check (`isProduction()` for prod-only, `isDevelopment() || isTesting()` for local-or-test); never `!isDevelopment()`.
+The three process instances (main / preload / renderer) carry the shared helpers as methods, and the build module (`require('@omega.js/desktop/build')`) exports the environment four and `getVersion()` as plain functions: `isDevelopment()`, `isProduction()`, `isTesting()`, `getWebsiteUrl()`, `getEnvironment()`, `getApiUrl()`. Use these instead of grepping `process.env` ad-hoc. `getEnvironment()` returns `'development' | 'testing' | 'production'` (mutually exclusive), and the three `is*()` checks DERIVE from it; gate side effects on the INTENTIONAL check (`isProduction()` for prod-only, `isDevelopment() || isTesting()` for local-or-test); never `!isDevelopment()`.
 
 **The local port chain** (env, then the baked `dev.ports`, then a loud miss, and the host each local URL carries) has one home, `@omega.js/client/modules/dev-ports.js`: [docs/shared/config.md § Port auto-allocation](../shared/config.md#port-auto-allocation-n7).
 

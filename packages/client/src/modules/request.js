@@ -7,8 +7,8 @@
  *   onProperties(props)    -> optional; the response's parsed omega-properties header
  *   onUnauthorized()       -> optional, never awaited; an authenticated request got a 401
  *
- * `uid` names whom a call is for, `wakeup: true` only warms a cold backend. A call with no whole answer throws with
- * `code` 'timeout' or 'network', one the backend refused with its status, one not sent with PERSON_CHANGED.
+ * `uid` names whom a call is for, `wakeup: true` only warms a cold backend. A call throws with `code` 'timeout' or
+ * 'network', the status of a refusal, or PERSON_CHANGED when it was not sent. A cancel throws the caller's reason.
  */
 
 import { PERSON_CHANGED } from '@omega.js/account/session-user';
@@ -53,76 +53,81 @@ function createRequest(deps) {
     }
 
     const headers = { ...(options.headers || {}) };
-
-    // Attach a fresh Bearer ID token unless the caller opted out (public routes), or the
-    // one at hand with `freshToken: false`, which saves a round trip to the Auth server
-    if (options.auth !== false) {
-      const idToken = await Promise.resolve(deps.getIdToken(options.freshToken !== false, options.uid)).catch((error) => {
-        // With somebody else's token the call would act for the wrong person, so it is not sent
-        if (error.code === PERSON_CHANGED) {
-          throw error;
-        }
-
-        return null;
-      });
-
-      if (idToken) {
-        headers['Authorization'] = `Bearer ${idToken}`;
-      } else {
-        logger.warn('No authenticated user: sending without Authorization');
-      }
-    }
-
-    // JSON-encode object bodies (strings/FormData/URLSearchParams pass through)
-    let body = options.body;
-    if (body && typeof body === 'object' && !isRawBody(body)) {
-      body = JSON.stringify(body);
-      if (!hasHeader(headers, 'content-type')) {
-        headers['Content-Type'] = 'application/json';
-      }
-    }
-
-    const init = {
-      ...options,
-      // A body with no explicit method infers POST: a GET or HEAD carrying one is a
-      // TypeError, so the GET default is never right there.
-      method: options.method || (options.body ? 'POST' : 'GET'),
-      headers,
-      body,
-    };
-
-    // A mistake in the call (a bad address, header, method or option) throws here, as it
-    // is and with no second try: `fetch` would report it as it reports a lost server
-    void new Request(target, init);
-
-    // Fetch with bounded retries (network errors + 5xx) and an optional
-    // per-attempt timeout — the wonderful-fetch semantics the legacy
-    // authorizedFetch callers relied on (tries, timeout).
     const tries = Math.max(1, options.tries || 1);
     let response;
     let properties;
     let data;
-    // The last attempt's signal stays armed through the body read, as the
-    // native timeout signal does, and is dropped once the request settles.
-    let timeout = null;
+
+    // The stop of the try that runs. The first one is made before the token is asked for, so its
+    // time limit covers that too, and the last one stays armed while the answer is read
+    let stop = stopOf(options);
 
     try {
+      // Attach a fresh Bearer ID token unless the caller opted out (public routes), or the
+      // one at hand with `freshToken: false`, which saves a round trip to the Auth server
+      if (options.auth !== false) {
+        const idToken = await orStop(() => deps.getIdToken(options.freshToken !== false, options.uid), stop).catch((error) => {
+          if (stop.signal.aborted) {
+            throw callError(error, { stop, signal: options.signal });
+          }
+
+          // With somebody else's token the call would act for the wrong person, so it is not sent
+          if (error.code === PERSON_CHANGED) {
+            throw error;
+          }
+
+          return null;
+        });
+
+        if (idToken) {
+          headers['Authorization'] = `Bearer ${idToken}`;
+        } else {
+          logger.warn('No authenticated user: sending without Authorization');
+        }
+      }
+
+      // JSON-encode object bodies (strings/FormData/URLSearchParams pass through)
+      let body = options.body;
+      if (body && typeof body === 'object' && !isRawBody(body)) {
+        body = JSON.stringify(body);
+        if (!hasHeader(headers, 'content-type')) {
+          headers['Content-Type'] = 'application/json';
+        }
+      }
+
+      const init = {
+        ...options,
+        // A body with no explicit method infers POST: a GET or HEAD carrying one is a
+        // TypeError, so the GET default is never right there.
+        method: options.method || (options.body ? 'POST' : 'GET'),
+        headers,
+        body,
+        // Each try brings its own stop's. The caller's stays out of `Request`, which leaves a
+        // listener on it in Node
+        signal: null,
+      };
+
+      // A mistake in the call (a bad address, header, method or option) throws here, as it
+      // is and with no second try: `fetch` would report it as it reports a lost server
+      void new Request(target, init);
+
+      // A lost connection, a time limit that passed and a 5xx get another try (options.tries)
       for (let attempt = 1; ; attempt++) {
-        timeout = options.timeout ? timeoutSignal(options.timeout) : null;
         try {
-          response = await fetch(target, { ...init, ...(timeout ? { signal: timeout.signal } : {}) });
+          response = await fetch(target, { ...init, signal: stop.signal });
 
           if (response.status < 500 || attempt >= tries) {
             break;
           }
         } catch (e) {
           if (attempt >= tries) {
-            throw callError(e, { timeout, signal: options.signal });
+            throw callError(e, { stop, signal: options.signal });
           }
         }
 
-        timeout?.clear();
-        await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY));
+        stop.clear();
+        await pause(options.signal);
+        stop = stopOf(options);
       }
 
       // omega-properties rides EVERY assistant response (success and error)
@@ -134,10 +139,10 @@ function createRequest(deps) {
       try {
         data = await parseBody(response);
       } catch (e) {
-        throw callError(e, { timeout, signal: options.signal });
+        throw callError(e, { stop, signal: options.signal });
       }
     } finally {
-      timeout?.clear();
+      stop.clear();
     }
 
     if (!response.ok) {
@@ -226,19 +231,22 @@ async function parseBody(response) {
 
 /**
  * The error of a call that got no whole answer: omega's own, in words a person can
- * read, with the browser's as its `cause`. The caller's own stop keeps its error. A
+ * read, with the browser's as its `cause`. A cancel is the caller's own reason as it is. A
  * TypeError is a lost server: a mistake in the call throws one too, before the first try.
- * @param {Error} error - what `fetch` or the body read threw
- * @param {{ timeout: {signal: AbortSignal}|null, signal: AbortSignal|undefined }} stops - the
- *   attempt's own time limit, and the caller's signal
+ * @param {Error} error - what the token, `fetch` or the body read threw
+ * @param {object} stops
+ * @param {{ isTimeout: function(): boolean }} stops.stop - the try's own (stopOf)
+ * @param {AbortSignal} [stops.signal] - the caller's
  * @returns {Error} the error to throw
  */
-function callError(error, { timeout, signal }) {
+function callError(error, { stop, signal }) {
   let failed;
 
-  if (timeout?.signal.aborted) {
+  if (stop.isTimeout()) {
     failed = errorWithCode('The server took too long to answer. Try again.', 'timeout');
-  } else if (!signal?.aborted && error.name === 'TypeError') {
+  } else if (signal?.aborted) {
+    return reasonOf(signal);
+  } else if (error.name === 'TypeError') {
     failed = errorWithCode('We could not reach the server. Check your connection and try again.', 'network');
   } else {
     return error;
@@ -254,17 +262,71 @@ function withWakeupParam(url) {
   return `${url}${url.includes('?') ? '&' : '?'}wakeup=true`;
 }
 
-// One attempt's abort signal. The native timeout signal is newer than the
-// es2020 floor, so a browser without it gets a controller a timer aborts with
-// the same TimeoutError; `clear` drops that timer once the attempt settles.
-function timeoutSignal(ms) {
-  if (typeof AbortSignal.timeout === 'function') {
-    return { signal: AbortSignal.timeout(ms), clear: () => {} };
+/**
+ * What ends one try: its caller's cancel or its time limit, whichever comes first.
+ * @param {object} limits
+ * @param {AbortSignal} [limits.signal] - the caller's
+ * @param {number} [limits.timeout] - milliseconds from now, no limit unless given
+ * @returns {{ signal: AbortSignal, isTimeout: function(): boolean, clear: function(): void }}
+ *   `isTimeout()` is whether the time limit came first: the caller's signal can be a time limit too,
+ *   with an error of the same name. `clear()` ends the timer and the listener on the caller's signal
+ */
+function stopOf({ signal, timeout }) {
+  const controller = new AbortController();
+  const cancel = () => controller.abort(signal.reason);
+  let isLate = false;
+  let timer = null;
+
+  signal?.addEventListener('abort', cancel);
+
+  if (signal?.aborted) {
+    cancel();
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(new DOMException('signal timed out', 'TimeoutError')), ms);
-  return { signal: controller.signal, clear: () => clearTimeout(timer) };
+  if (timeout) {
+    timer = setTimeout(() => {
+      isLate = !controller.signal.aborted;
+      controller.abort(new DOMException('signal timed out', 'TimeoutError'));
+    }, timeout);
+  }
+
+  return {
+    signal: controller.signal,
+    isTimeout: () => isLate,
+    clear: () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
+    },
+  };
+}
+
+// What `work` answers, or a rejection with the stop's reason the moment that comes first. Work
+// is not begun after a stop
+async function orStop(work, { signal }) {
+  if (signal.aborted) {
+    throw reasonOf(signal);
+  }
+
+  return Promise.race([
+    work(),
+    new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(reasonOf(signal)))),
+  ]);
+}
+
+// The wait between two tries. The caller's cancel ends it, one from before the wait included
+async function pause(signal) {
+  const stop = stopOf({ signal });
+
+  try {
+    await orStop(() => new Promise((resolve) => setTimeout(resolve, RETRY_DELAY)), stop);
+  } finally {
+    stop.clear();
+  }
+}
+
+// Why a signal was aborted. A browser from before `reason` keeps none, and has this error for it
+function reasonOf(signal) {
+  return 'reason' in signal ? signal.reason : new DOMException('The call was cancelled', 'AbortError');
 }
 
 function hasHeader(headers, name) {

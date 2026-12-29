@@ -50,11 +50,11 @@ class Analytics {
       ? null
       : self.request.userAgent;
 
-    // Set options. The identity is the request's caller: the signed-in uid, else
-    // the caller's IP, else 'unknown' (forUser() answers for anyone else).
+    // Set options. The identity is the request's caller (ctx.callerId), and forUser()
+    // answers for anyone else.
     const options = {
       dataSource: 'server',
-      uuid: self.ctx.user.auth.uid || self.request.ip || 'unknown',
+      uuid: self.ctx.callerId,
       // Skip real analytics in ANY non-production environment (development OR testing) so
       // test/dev runs never pollute GA4. Intentional `!isProduction()` check.
       isDevelopment: !self.ctx.isProduction(),

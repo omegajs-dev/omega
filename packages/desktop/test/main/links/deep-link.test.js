@@ -1,6 +1,6 @@
 // Main-process tests for lib/deep-link.js: omega's own routes, what a second launch hands a
 // route and shows in the log, the main window a link brings up, and a quit held for a forwarded launch. The
-// patterns, the order and the wait are the client's (test/runtime/deep-link.test.js there);
+// patterns, the order and the wait are the client's (test/runtime/links/deep-link.test.js there);
 // a link into the real built app is test/boot/launch/link-launch.test.js.
 
 const { spawn } = require('child_process');

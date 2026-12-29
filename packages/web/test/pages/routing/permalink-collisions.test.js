@@ -152,6 +152,15 @@ describe('permalink-collisions', () => {
     assert.doesNotThrow(() => configure(fixture, 'development'), 'a dev server keeps serving: the diagnostic is how the brand learns about it');
   });
 
+  test('two pages with permalink: false have no address, so a production build does not stop on them', () => {
+    const fixture = app({
+      'pages/parts/one.md': '---\npermalink: false\n---\none',
+      'pages/parts/two.md': '---\npermalink: false\n---\ntwo',
+    });
+
+    assert.doesNotThrow(() => configure(fixture, 'production'));
+  });
+
   test('a clean brand never trips the check, and the default page it overrides is suppressed', () => {
     const fixture = app({ 'pages/about.md': '---\npermalink: /about.html\n---\nabout' });
 

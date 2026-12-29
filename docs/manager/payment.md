@@ -14,7 +14,7 @@ prices ARCHIVED, since Stripe cannot delete a price).
 
 **PayPal** — `paypal-account` (an auth probe that also resolves live vs sandbox),
 `paypal-webhook`, `paypal-products` (catalog products: config id → exact name → create; billing plans matched by
-interval + amount + trial-cycle presence, duplicates and stale plans deactivated, legacy
+interval + amount + currency + trial-cycle presence, duplicates and stale plans deactivated, legacy
 products' active plans deactivated so no new subscription lands on them). A product with
 `trial.days` gets TWO plans per paid interval — the trial twin and the skip-trial twin,
 named `<Display> (Monthly)` and `<Display> (Monthly, no trial)` — because PayPal puts a
@@ -40,8 +40,33 @@ the key and then skips, saying so.
 ### The order of the changes
 
 - **A product comes first, then its prices.** A refused product gets none, and the other products go on. Chargebee's item family comes before every item.
-- **A price at another amount goes off sale and the new one is made, in one change.** When the new one is refused, the line says that the product may not be on sale until a run makes it.
+- **A price at another amount, or in another currency, goes off sale and the new one is made, in one change** at Stripe and PayPal. Who pays by the old one goes on paying it. When the new one is refused, the line says that the product may not be on sale until a run makes it.
 - **PayPal's legacy plans go last.** They stay on while anything before them in the step was refused, so a brand always has a plan to sell.
+
+### The currency
+
+- **Every price is made in `payment.currency`** ([which codes it takes](../shared/config.md#the-currency)), its amount as [the config has it](../shared/config.md#amounts-of-money). A price is matched by its currency too.
+- **A currency that one provider lacks stops the service before it makes anything anywhere.** Else a brand would sell at one provider and fail at the other. The line names the provider and the two ways out:
+
+```
+PayPal takes no KRW, and payment.currency says KRW. Nothing was made at any payment service. Choose another currency, or turn PayPal off with payment.providers.paypal: false
+```
+
+- **Every provider the config turns on is asked**, by its public keys there: PayPal by its `clientId`, say. It counts as well when `--provider` narrows the run to another one, or when this computer lacks its secret key.
+- The service then ends as failed, and the walk stops there unless it runs with `--continue-on-error`.
+- PayPal takes 22 currencies, listed as `PAYMENT_PROVIDERS.paypal.currencies` in `@omega.js/config`. What Stripe or Chargebee lacks, their own refusal names.
+- **Chargebee takes a currency only once it is switched on there**, by hand: Settings, Configure Chargebee, Currencies. A refused price says so.
+- A Chargebee price in dollars has the id above. In any other currency the code stands behind it, `{brandId}-{productId}-monthly-eur`, and behind its inner name, `(Monthly) EUR`. The name a customer reads has none.
+  - Chargebee keeps one price for each currency and period. So the old one stays, since plans may run on it, and no checkout names it.
+
+### To change the currency
+
+1. On Chargebee, switch the new currency on.
+2. Write `payment.currency`, and every `unitAmount` anew: the products', and `payment.winback.unitAmount`. omega never exchanges a number.
+3. Run `npx omega manage --service=payment --dry-run` and read which prices it would make.
+4. Run it again without `--dry-run`, and deploy the backend and the website right after it. Between the two a new checkout fails.
+
+- Running plans go on in the old currency until they end ([what that means for them](../backend/payment-system.md#a-plan-in-another-currency-than-the-brands)).
 
 ### Webhooks
 

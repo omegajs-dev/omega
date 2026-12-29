@@ -20,18 +20,36 @@ Two consumption paths (plan §4 A0):
 | Name (registered) | Kind | Notes |
 |---|---|---|
 | `omega_strip_ads` | pure | strips `<ad-unit>` blocks + adunit includes |
-| `omega_json_escape` | pure | JSON-escape, no surrounding quotes |
+| `omega_json_escape` | pure | a text escaped for JSON [in a script](#a-value-in-a-script), no surrounding quotes; an absent value prints nothing |
 | `omega_random` | pure | `Math.floor(random * n)` |
 | `omega_hash` | pure | **byte-parity with Ruby verified**: full 128-bit MD5 as BigInt, mod max (`'hello'→994@1000`, `'somiibo'→305@360`, checked against ruby 4.0.0) |
 | `omega_title_case` | pure | client's `titleCase` rule (`@omega.js/client/modules/text-case.js`), Ruby per-word `capitalize` parity ("hello WORLD" → "Hello World"); the input is stringified first, so a number renders as itself |
-| `omega_jsonify` | pure | compact JSON; `omega_jsonify: 2` pretty-prints at that indent; an absent value is `null` |
+| `omega_jsonify` | pure | compact JSON, safe [in a script](#a-value-in-a-script); `omega_jsonify: 2` pretty-prints at that indent; an absent value is `null` |
 | `omega_append_param` | pure | `?`/`&`-aware query param append |
 | `omega_cachebreak` | pure | appends `cb=<process-consistent ms timestamp>` |
 | `omega_pluralize` | pure | singular only for exactly 1; default plural = singular+`s` |
 | `omega_commaify` | pure | **deliberate divergence**: Ruby also groups decimal digits (`1234.5678`→`1,234.5,678`, a latent bug); ours commas the whole part only (`1,234.5678`) |
+| `omega_price` | pure | [a price](#prices) with no sign: `{{ 750 \| omega_price: plan.currency }}` is `7.50`, `1000` is `10`, `199000` is `1,990` |
+| `omega_money` | pure | a price with its currency's sign: `{{ 950 \| omega_money: resolved.config.payment.currency }}` is `€9.50` |
+| `omega_decimal` | pure | a price as a search engine or another service reads it: `{{ 1000 \| omega_decimal: plan.currency }}` is `10.00`, and `1000` for yen |
+| `omega_currency_sign` | pure | the sign alone: `EUR` is `€` |
 | `omega_increment_return` | context | per-render-context counter (WeakMap in the adapter) |
 | `omega_liquify` | context | recursive Liquid render, max depth 10, no-change guard |
 | `omega_content_format` | context | liquify + markdownify when `page.extension === '.md'` (markdown converter injected) |
+
+### A value in a script
+
+- **Every value a template prints into an inline `<script>` goes through `omega_jsonify` or `omega_json_escape`**, the hidden search data (`application/ld+json`) too. Both write each `<` as `\u003c`, so no title, text or name can end the script, and it reads there as it was written.
+- What a tag gives (`omega_member`, `omega_post`, `omega_external`, `omega_social`) takes no filter, so capture it first and print the captured text through one.
+- Both answer with the client's one function, [`scriptJson`](../client/modules.md#json-in-a-script-script-jsonjs).
+
+### Prices
+
+- Each filter takes [an amount as the config has it](../shared/config.md#amounts-of-money), a whole number in the smallest unit, and its currency. They write what the client's [`price-text.js`](../client/modules.md#prices-as-text-price-textjs) and [`amounts.js`](../client/modules.md#amounts-of-money-amountsjs) write, so a page and its scripts name one price the same way.
+- `omega_price` and `omega_money` show cents only when there are some, `omega_decimal` always.
+- An amount that is missing prints nothing. **A currency that is missing or not three letters stops the build**, in all four.
+- **So does a part of a unit.** A page that divides a price rounds it first: `{{ plan.shown.annually.unitAmount | divided_by: 7.0 | round | omega_money: plan.currency }}`.
+- A brand's own prices, and the text around them: [frontmatter.md § Your plans in your own text](frontmatter.md#your-plans-in-your-own-text).
 
 ## Tags (from `lib/tags/*.rb`) — registered names are EXACT, incl. the four unprefixed ones
 

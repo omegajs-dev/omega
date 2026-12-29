@@ -64,7 +64,7 @@ function subscription(planId = 'grandmaster', planName = 'Grandmaster') {
   return {
     product: { id: planId, name: planName },
     status: 'active',
-    payment: { provider: 'internal', frequency: 'annually', price: 0, resourceId: null, orderId: null },
+    payment: { provider: 'internal', frequency: 'annually', unitAmount: 0, resourceId: null, orderId: null },
   };
 }
 
@@ -411,6 +411,7 @@ describe('forms', () => {
       const uid = await project.signIn(CONTACT, PASSWORD);
       assert.ok(uid, 'the account signs in with the pinned password');
       const user = await project.read(`users/${uid}`);
+      assert.strictEqual(user.owner, uid);
       assert.strictEqual(user.auth.uid, uid);
       assert.strictEqual(user.auth.email, CONTACT);
       assert.match(user.api.privateKey, /^[A-Za-z0-9]{43}$/, 'real api key generated');
@@ -537,6 +538,16 @@ describe('forms', () => {
       assert.strictEqual((await project.read(formPath)).owner, 'uid_existing9');
       assert.deepStrictEqual([...new Set(project.writes())], [formPath], 'only the form doc written');
       assert.strictEqual(await project.signIn(CONTACT, 'its-own-password'), 'uid_existing9');
+    });
+
+    test('forms 2b: an account that is there and turned off, with no document yet, gets one that says so', async () => {
+      const project = await projectWithDonor();
+      await project.addUser({ uid: 'uid_off', email: CONTACT, password: 'its-own-password', disabled: true });
+
+      const result = await runService(createConfig(), { project, brandRoot: rootWith('{ enabled: true, templateFormId: "tmplForm1" }') });
+
+      assert.strictEqual(result.status, 'success');
+      assert.strictEqual((await project.read('users/uid_off')).auth.disabled, true);
     });
 
     test('forms 2b: a missing template doc fails loud instead of minting garbage', async () => {

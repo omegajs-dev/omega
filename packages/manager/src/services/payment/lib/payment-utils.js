@@ -23,7 +23,7 @@ const { redactWebhookUrl, hidingKey } = require('../../../lib/webhook-key.js');
  * @returns {Array} Paid, non-archived products
  */
 function paidProducts(brandConfig) {
-  return (brandConfig.payment?.products || []).filter((p) => p.prices && !p.archived);
+  return (brandConfig.payment?.products || []).filter((p) => p.unitAmount && !p.archived);
 }
 
 /**

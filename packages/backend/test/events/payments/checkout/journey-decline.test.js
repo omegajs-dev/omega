@@ -24,7 +24,7 @@ describe('Payment journey: declined checkout → suspended (no access) → recov
 
     // Resolve first paid subscription product. If the brand has none configured,
     // skip the entire journey: this is a config-gap, not a code failure.
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.type === 'subscription' && p.prices);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.type === 'subscription' && p.unitAmount);
     if (!paidProduct) {
       return t.skip('No paid subscription product configured in this brand');
     }

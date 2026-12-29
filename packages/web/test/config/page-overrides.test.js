@@ -11,7 +11,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, mkTmp, casePage } = require('@omega.js/web/test');
 
 const { configureOmega } = require('../../dist/index.js');
 const { SITE_FACT_KEYS } = require('../../dist/config-sections.js');
@@ -131,7 +131,7 @@ describe('page-config-overrides', () => {
   test('a page that restates a site list, each item with its keys in another order, carries no config line of its own', async () => {
     const withProducts = {
       ...bareData,
-      payment: { products: [{ id: 'basic', name: 'Basic', type: 'subscription' }, { id: 'pro', name: 'Pro', type: 'subscription' }] },
+      payment: { currency: 'USD', products: [{ id: 'basic', name: 'Basic', type: 'subscription' }, { id: 'pro', name: 'Pro', type: 'subscription' }] },
     };
     const consumerDir = makeConsumer([
       'config:',
@@ -157,6 +157,17 @@ describe('page-config-overrides', () => {
     });
   }
 
+  // The extension's token stands in that page's own address
+  test('the page /token turns the recording of visits off for itself alone', async () => {
+    const pages = await switchedPages();
+    const ratesOn = (url) => {
+      const { replaysSessionSampleRate, replaysOnErrorSampleRate } = readPageConfig(pages, pages.get(url)).monitoring.providers.sentry;
+      return [replaysSessionSampleRate, replaysOnErrorSampleRate];
+    };
+
+    assert.deepStrictEqual({ token: ratesOn('/token'), signin: ratesOn('/signin') }, { token: [0, 0], signin: [undefined, undefined] });
+  });
+
   /** What a page is given of `client`, for a brand that writes this under it and a page that writes that. */
   async function clientGiven(brands, pages) {
     // The one layout that moves no config section itself
@@ -178,6 +189,30 @@ describe('page-config-overrides', () => {
       const [key] = Object.keys(brands);
 
       assert.strictEqual((await clientGiven(brands, { pushNotifications: { config: { autoRequest: 0 } } }))[key], false);
+    });
+  }
+
+  // A closing tag ends a script where it stands, and the pair of the last one makes a browser read past the script's end
+  for (const [environment, tag] of [['development', '</script>'], ['production', '</script>'], ['production', '<!-- <script>']]) {
+    test(`a setting that holds ${tag} reads as it was written, and none of it is shown, on a ${environment} page`, async () => {
+      const setting = { first: `before ${tag} SETTING`, second: 'also set' };
+      const consumerDir = makeConsumer([`config: ${JSON.stringify({ client: { newsBar: setting } })}`], 'core/root');
+      fs.appendFileSync(path.join(consumerDir, 'pages', 'index.md'), 'The words of the page.\n');
+      const pages = await buildSite(consumerDir, { ...bareData, client: { newsBar: { first: '' } } }, { environment }, 'page-config-script-tag');
+      const html = pages.get('/');
+
+      // The page as a visitor's browser loads it, its bundles left empty
+      const { call } = await casePage({
+        html,
+        routes: {
+          ...Object.fromEntries([...html.matchAll(/(?:src|href)=["']?(\/[^"'?\s>]+)/g)].map(([, address]) => [address, { body: '' }])),
+          '/build.js': { body: pages.get('/build.js'), headers: { 'content-type': 'text/javascript' } },
+        },
+      });
+      const { read, shown } = await call(() => ({ read: self.OMEGA_BUILD_JSON.config.client.newsBar, shown: document.body.innerText }));
+
+      assert.deepStrictEqual(read, setting);
+      assert.ok(shown.includes('The words of the page.') && !shown.includes('SETTING'), shown);
     });
   }
 

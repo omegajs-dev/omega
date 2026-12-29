@@ -128,7 +128,7 @@ describe('the report of a payment', () => {
       await answered.promise;
       return Response.json({});
     });
-    const unified = { product: { id: 'premium', name: 'Premium' }, status: 'active', trial: { claimed: false }, payment: { frequency: 'monthly', price: 4.99, resourceId: RESOURCE_ID } };
+    const unified = { product: { id: 'premium', name: 'Premium' }, status: 'active', trial: { claimed: false }, payment: { frequency: 'monthly', unitAmount: 499, currency: 'USD', resourceId: RESOURCE_ID } };
     let ended = false;
 
     const running = analytics.trackPayment({

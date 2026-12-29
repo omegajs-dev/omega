@@ -12,12 +12,13 @@ import Device from './modules/device.js';
 import Verts from './modules/verts.js';
 import Triggers from './modules/triggers.js';
 import Icons from './modules/icons.js';
+import Jobs from './modules/jobs.js';
 import { startChat } from './modules/chat.js';
 import { createMotion } from './modules/motion.js';
 import { createRequest, mergeUsageIntoBindings } from './modules/request.js';
 import { createLogger } from './modules/logger.js';
 import { pathPrefix } from './modules/path-prefix.js';
-import { FUNCTIONS_REGION, apiAddress } from './modules/api-address.js';
+import { apiAddress } from './modules/api-address.js';
 import { announceStart } from './modules/firebase-databases.js';
 import { loadOnce, loadFirestore, loadMessaging } from './modules/firebase-services.js';
 // The environment is the ONE module's, vendored in at prepare time like every
@@ -26,7 +27,8 @@ import { loadOnce, loadFirestore, loadMessaging } from './modules/firebase-servi
 import { getEnvironment, isDevelopment, isProduction, isTesting } from '@omega.js/config/environment';
 import { devFactMissing } from '@omega.js/config/dev-facts';
 import { mergeValue } from '@omega.js/config/merge';
-import { requiredPort, localApiUrl, localFunctionsUrl, localAuthEmulatorUrl } from './modules/dev-ports.js';
+import { safeEvaluate } from './modules/safe-evaluate.js';
+import { requiredPort, localApiUrl, localAuthEmulatorUrl } from './modules/dev-ports.js';
 import { isLoopback } from './modules/loopback.js';
 
 const firebaseLogger = createLogger('firebase');
@@ -91,6 +93,7 @@ class Omega {
     this.auth = new Auth(this);
     this.bindings = new Bindings(this);
     this.firestore = new Firestore(this);
+    this.jobs = new Jobs(this);
     this.notifications = new Notifications(this);
     this.serviceWorker = new ServiceWorker(this);
     this.sentry = new Sentry(this);
@@ -147,7 +150,7 @@ class Omega {
 
       // Initialize Firebase only when the resolved config can boot the SDK: without
       // an apiKey it crashes with auth/invalid-api-key. A config carrying only a
-      // projectId still resolves, for the getFunctionsUrl derivation.
+      // projectId still resolves, for the API address on a default Pages host.
       if (this._resolveFirebaseConfig()?.apiKey) {
         await this._initializeFirebase();
       } else {
@@ -281,8 +284,8 @@ class Omega {
         config: {
           position: 'bottom-left',
           content: {
-            message: 'We use cookies to improve your experience, measure traffic, and personalize marketing. See our { terms }.',
-            panelIntro: 'We and our partners use cookies and similar technologies to operate this site, measure how it is used, and personalize marketing. Necessary technologies are always active; the rest are yours to switch on or off, here or later, and a choice takes effect the moment you make it. See our { cookies } and { terms }.',
+            message: 'We use cookies to improve your experience, measure traffic, and personalize ads. See our { terms }.',
+            panelIntro: 'We and our partners use cookies and similar technologies to operate this site, measure how it is used, and personalize ads. Necessary technologies are always active; the rest are yours to switch on or off, here or later, and a choice takes effect the moment you make it. See our { cookies } and { terms }.',
             accept: 'Accept',
             customize: 'Customize',
             acceptAll: 'Accept all',
@@ -316,9 +319,7 @@ class Omega {
         enabled: true,
         config: {
           dsn: '',
-          release: '',
-          replaysSessionSampleRate: 0.01,
-          replaysOnErrorSampleRate: 0.01
+          release: ''
         }
       },
       exitPopup: {
@@ -675,21 +676,6 @@ class Omega {
     return localAuthEmulatorUrl(this._providedDevPorts(), DEV_FACT_WRITER);
   }
 
-  getFunctionsUrl(environment) {
-    const env = environment || this.getEnvironment();
-    const projectId = this._resolveFirebaseConfig()?.projectId;
-
-    if (!projectId) {
-      throw new Error('Firebase project ID not configured');
-    }
-
-    if (this._localStack(env)) {
-      return localFunctionsUrl(this._providedDevPorts(), projectId, DEV_FACT_WRITER);
-    }
-
-    return `https://${FUNCTIONS_REGION}-${projectId}.cloudfunctions.net`;
-  }
-
   getApiUrl(environment, url) {
     // Precedence: passed environment > query string > the one environment
     // surface, which reads the baked `config.environment`.
@@ -849,25 +835,6 @@ class Omega {
     }
   }
 }
-
-// Safely evaluate timeout string expressions
-const safeEvaluate = (str) => {
-  if (typeof str !== 'string') return str;
-
-  // Only allow numbers, *, +, -, /, parentheses, and whitespace
-  if (!/^[\d\s\*\+\-\/\(\)]+$/.test(str)) {
-    console.warn('Invalid expression format:', str);
-    return str;
-  }
-
-  try {
-    // Use Function constructor instead of eval for safer evaluation
-    return new Function(`return ${str}`)();
-  } catch (e) {
-    console.warn('Failed to evaluate expression:', str, e);
-    return str;
-  }
-};
 
 // The class only: each browser framework subclasses it and exports its one instance
 export default Omega;

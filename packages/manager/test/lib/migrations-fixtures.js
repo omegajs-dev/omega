@@ -2,7 +2,7 @@
  * Shared fixtures for the migrations suites: the service run on a case's own
  * project (emulator-projects.js), and the documents more than one suite stores:
  * a user and a notification already converged, and the legacy attribution with
- * the touch it folds into.
+ * the touch it folds into. Beside them, the readers of what a run prints.
  */
 const { join } = require('node:path');
 const { stripVTControlCharacters } = require('node:util');
@@ -63,7 +63,8 @@ async function projectWith(google, docs, uids = []) {
 /** A users document already converged to the @omega.js/account schema (auth creation time reconciled). */
 function convergedUser(uid = 'uid-1') {
   const data = structuredClone(DEFAULT_USER);
-  data.auth = { uid, email: emailOf(uid), temporary: false };
+  data.owner = uid;
+  Object.assign(data.auth, { uid, email: emailOf(uid) });
   data.affiliate.code = 'abc1234';
   data.api = { clientId: 'client-1', privateKey: 'f'.repeat(64) };
   data.metadata = { created: stamp(CREATION_TIME), updated: stamp('2024-04-01T00:00:00.000Z') };
@@ -134,7 +135,25 @@ function foldedAttribution() {
 /** The ids on the printed `--ids` line that repeats what was refused, undefined with no such line. */
 const repeatedIds = (lines) => stripVTControlCharacters(lines.join('\n')).match(/--ids[= ]([\w,-]+)/)?.[1];
 
+/** The lines a run prints under each record, as plain text by the record's id, a record it comes to twice with both. */
+function linesByRecord(lines) {
+  const told = {};
+  let id = null;
+
+  for (const line of lines.map(stripVTControlCharacters)) {
+    const [, record] = line.match(/^\s*\[\d+\/\d+\] (.+)$/) || [];
+    // The count of a page ends the records on it
+    if (record || /^\s*Processed \d+\/\d+ /.test(line)) id = record ?? null;
+    else if (id) (told[id] ??= []).push(line);
+  }
+
+  return told;
+}
+
+/** The lines under one record that are no word on a fix: what they tell is for a person to act on. */
+const noticesOf = (lines, id) => (linesByRecord(lines)[id] || []).filter((line) => !/(?:Fixed|Would fix|Not fixed) \(|Valid$/.test(line));
+
 module.exports = {
-  CREATION_TIME, emailOf, stageBrand, brandConfig, runService, projectWith, repeatedIds,
+  CREATION_TIME, emailOf, stageBrand, brandConfig, runService, projectWith, repeatedIds, linesByRecord, noticesOf,
   convergedUser, convergedNotification, legacyAttribution, foldedTouch, foldedAttribution,
 };

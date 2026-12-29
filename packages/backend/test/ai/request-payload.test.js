@@ -6,8 +6,8 @@
  *
  * The same prompt forms must reach the two Claude providers (anthropic, claude-code)
  * through their shared `anthropic-format.buildMessages`, so that side is asserted too.
- *
- * Pure helpers called directly: no network, no ctx.
+ * Those are pure helpers called directly. What a model is sent, a second try included,
+ * is read off the real `ai.request()`.
  */
 const path = require('path');
 const jetpack = require('fs-jetpack');
@@ -16,7 +16,9 @@ const format = require('../../dist/omega/libraries/ai/providers/anthropic-format
 const AI = require('../../dist/omega/libraries/ai/index.js');
 const assert = require('node:assert/strict');
 const { describe, test, mkTmp } = require('@omega.js/backend/test');
-const { normalizePrompt, loadContent, formatHistory, VALID_PROMPT_ROLES } = OpenAI._internals;
+const { ownOmega, ownContext } = require('../lib/_own-omega.js');
+const { REAL_PROVIDERS, askModel, modelServer } = require('../lib/_model-server.js');
+const { normalizePrompt, formatHistory, VALID_PROMPT_ROLES } = OpenAI._internals;
 const { normalizeOptions, SYSTEM_PROMPT_INJECTIONS } = AI._internals;
 
 function noopLog() {}
@@ -281,17 +283,20 @@ describe('AI request payload shape (system/developer/user roles)', () => {
         { role: 'developer', path: OPERATOR_PATH },
       ],
     });
-    const loaded = normalizePrompt(out.prompt).map((segment) => ({
-      role: segment.role,
-      content: loadContent(segment, noopLog),
-    }));
 
-    assert.strictEqual(loaded.length, 3, 'rules + both file-backed segments');
-    assert.strictEqual(loaded.some((s) => s.content instanceof Error), false, 'no segment failed to load');
-    assert.strictEqual(loaded[0].content.includes(SYSTEM_PROMPT_INJECTIONS[0]), true, 'rules segment loaded');
-    assert.strictEqual(loaded[1].content, 'House style for OMEGA Playground.', 'system prompt file read and templated');
-    assert.strictEqual(loaded[2].role, 'developer', 'developer role preserved through loading');
-    assert.strictEqual(loaded[2].content, 'Operator config.', 'developer prompt file read');
+    assert.strictEqual(out.prompt.length, 3, 'rules + both file-backed segments');
+    assert.strictEqual(out.prompt[0].content.includes(SYSTEM_PROMPT_INJECTIONS[0]), true, 'rules segment leads');
+    assert.strictEqual(out.prompt[1].content, 'House style for OMEGA Playground.', 'system prompt file read and templated');
+    assert.strictEqual(out.prompt[2].role, 'developer', 'developer role preserved through loading');
+    assert.strictEqual(out.prompt[2].content, 'Operator config.', 'developer prompt file read');
+  });
+
+  test('normalize-options-missing-prompt-file-throws', async () => {
+    assert.throws(
+      () => normalizeOptions({ prompt: [{ role: 'system', path: path.join(FIXTURES_DIR, 'nope.md') }] }),
+      /options\.prompt\[0\].*nope\.md/,
+      'the error names the input and the missing file',
+    );
   });
 
   test('normalize-options-array-prompt-with-messages-fails-loudly', async () => {
@@ -410,16 +415,11 @@ describe('AI request payload shape (system/developer/user roles)', () => {
       message: { path: OPERATOR_PATH },
     });
 
-    // OpenAI reads the message through its own loader (a no-op second pass
-    // now the path is consumed); the Claude formatters read message.content
-    const promptSegments = normalizePrompt(out.prompt).map((segment) => ({
-      role: segment.role,
-      content: loadContent(segment, noopLog),
-    }));
+    // Every format is handed the finished text, and reads no file of its own
     const openaiPayload = formatHistory(
       baseOptions({ message: { ...out.message, attachments: [] } }),
-      promptSegments,
-      loadContent(out.message, noopLog),
+      out.prompt,
+      out.message.content,
       noopLog,
     );
     const openaiUserText = openaiPayload[openaiPayload.length - 1].content[0].text;
@@ -481,17 +481,76 @@ describe('AI request payload shape (system/developer/user roles)', () => {
     assert.strictEqual(system, 'platform rules', 'only system/developer segments feed the system prompt');
     assert.deepStrictEqual(messages, [{ role: 'user', content: 'seed question\n\nreal question' }], 'consecutive user content rides ONE turn (the Messages API rejects repeats)');
   });
+});
 
-  test('anthropic-format-missing-prompt-file-throws', async () => {
-    let threw = false;
+/** Every text of a request's body in order, one empty line between two, on whichever provider it was sent. */
+function textIn({ input, system, messages }) {
+  const texts = input
+    ? input.flatMap(({ content }) => content.map(({ text }) => text))
+    : [system, ...messages.map(({ content }) => content)];
 
-    try {
-      format.buildMessages({ prompt: [{ role: 'system', path: path.join(FIXTURES_DIR, 'nope.md') }] });
-    } catch (e) {
-      threw = true;
-      assert.strictEqual(String(e.message).includes('nope.md'), true, 'error names the missing file');
-    }
+  return texts.join('\n\n');
+}
 
-    assert.strictEqual(threw, true, 'a missing prompt file fails loudly');
+describe('A user\'s text is never read as a template', () => {
+  // A student's code, with a name of the settings, a name of the template's and one every JavaScript object has
+  const CODE = 'print(f"{message}") `{level}` {constructor}';
+  const settings = { level: 'beginner', message: CODE };
+  const RULES = SYSTEM_PROMPT_INJECTIONS.join('\n');
+
+  for (const provider of REAL_PROVIDERS) {
+    test(`${provider}: it is sent to the letter from the prompt, from the message and by itself, and the template around it is filled`, async (t) => {
+      const file = path.join(mkTmp('omega-ai-user-text-'), 'tutor.md');
+      jetpack.write(file, 'You tutor a {level}, who wrote: {message}');
+      const requests = modelServer(t, ['It prints.', 'It prints.']);
+      const { ai } = ownContext(ownOmega()).ctx;
+
+      await ai.request({ provider, prompt: { path: file, settings }, message: { content: 'Explain to a {level}: {message}', settings } });
+      await ai.request({ provider, message: { content: CODE } });
+
+      assert.deepStrictEqual(requests.map(({ body }) => textIn(body)), [
+        `${RULES}\n\nYou tutor a beginner, who wrote: ${CODE}\n\nExplain to a beginner: ${CODE}`,
+        `${RULES}\n\n${CODE}`,
+      ]);
+    });
+  }
+
+  test('a prompt segment with no settings is no template either, and goes out as written', async (t) => {
+    const { answer, requests } = askModel(t, { provider: 'openai', prompt: [{ role: 'system', content: CODE }], message: { content: 'Explain it.' }, turns: ['It prints.'] });
+    await answer;
+
+    assert.strictEqual(textIn(requests[0].body), `${RULES}\n\n${CODE}\n\nExplain it.`);
+  });
+});
+
+describe('A request OpenAI fails', () => {
+  const DOWN = { status: 500, error: { type: 'server_error', message: 'The server had an error while processing your request.' } };
+  const PICTURE = 'data:image/png;base64,iVBORw0KGgo=';
+
+  for (const [named, options] of [
+    ['a message', { message: { content: 'hello' } }],
+    ['a message with an attachment', { message: { content: 'hello', attachments: [{ type: 'image', content: PICTURE }] } }],
+    ['a conversation', { messages: [{ role: 'user', content: 'hello' }] }],
+  ]) {
+    test(`${named} is sent again exactly as it was`, async (t) => {
+      const { answer, requests } = askModel(t, { provider: 'openai', retries: 2, turns: [DOWN, 'Hello to you.'], ...options });
+
+      assert.strictEqual((await answer).content, 'Hello to you.');
+      assert.strictEqual(requests.length, 2);
+      assert.deepStrictEqual(requests[1].body, requests[0].body);
+    });
+  }
+
+  test('one it calls invalid is not sent again, and fails with its own words and the code 400', async (t) => {
+    const message = 'Invalid value: \'picture\'. Supported values are: \'input_text\'.';
+    const { answer, requests } = askModel(t, {
+      provider: 'openai',
+      message: { content: 'hello' },
+      retries: 2,
+      turns: [{ status: 400, error: { type: 'invalid_request_error', message } }],
+    });
+
+    await assert.rejects(answer, { message, code: 400 });
+    assert.strictEqual(requests.length, 1);
   });
 });

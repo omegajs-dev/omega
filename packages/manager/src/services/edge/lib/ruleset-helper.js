@@ -112,15 +112,16 @@ function baseDiffers(current, expected) {
  * @param {Function} spec.differs - (current, expected) => whether the zone's rule has to change
  * @param {Function} [spec.own] - (rule) => whether it is the step's own: every other one stays as it is, before those, and one `spec.sibling` says yes to may stand behind
  * @param {Function} [spec.hide] - (rule) => the rule as the read on disk holds it
+ * @param {object|null} [spec.held] - What fetchRuleset answered a step that had to look first
  */
-async function ensureRules(context, { key, phase, label, name, description, rules, expected, differs, own, sibling = () => false, hide = (rule) => rule }) {
+async function ensureRules(context, { key, phase, label, name, description, rules, expected, differs, own, sibling = () => false, hide = (rule) => rule, held }) {
   if (!hasZone(context)) return;
 
   const { cloudflareApi: api, brandRoot } = context;
   const zoneId = getZoneId(context);
 
-  // === READ ===
-  const ruleset = await fetchRuleset(api, zoneId, phase);
+  // === READ === null is an answer: a phase never used
+  const ruleset = held === undefined ? await fetchRuleset(api, zoneId, phase) : held;
   const current = ruleset?.rules || [];
   console.log(`      ${chalk.green('✓')} Read ${chalk.dim(`(${current.length} items)`)}`);
   cacheRead(brandRoot, key, { count: current.length, ruleset: ruleset && { ...ruleset, rules: ruleset.rules?.map(hide) } });
@@ -194,5 +195,5 @@ function hasZone(context) {
 }
 
 module.exports = {
-  ensureRules, baseRule, baseDiffers, getZoneId, hasZone, refuseTwice,
+  ensureRules, fetchRuleset, baseRule, baseDiffers, getZoneId, hasZone, refuseTwice,
 };

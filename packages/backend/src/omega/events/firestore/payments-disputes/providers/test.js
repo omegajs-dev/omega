@@ -1,5 +1,6 @@
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { accountByEmail } = require('../../../../libraries/look-up.js');
+const { currencyOf, moneyOf } = require('../../../../libraries/payment/money.js');
 const TestLib = require('../../../../libraries/payment/providers/test.js');
 
 /**
@@ -60,18 +61,18 @@ module.exports = {
 
     const uid = account.id;
     const subscription = account.data().subscription || {};
-    const price = parseFloat(subscription.payment?.price || 0);
+    const payment = subscription.payment || {};
 
-    // Amount is half the real provider's match, and the half that makes an
+    // Amount and currency are half the real provider's match, and the half that makes an
     // unrelated alert miss rather than land on whoever shares the card.
-    if (Math.round(price * 100) !== Math.round(parseFloat(alert.amount) * 100)) {
-      ctx.log(`Test dispute provider: uid=${uid} paid $${price}, alert ${alert.id} names $${alert.amount}: no match`);
+    if (payment.unitAmount !== alert.unitAmount || currencyOf(payment) !== currencyOf(alert)) {
+      ctx.log(`Test dispute provider: uid=${uid} paid ${moneyOf(payment) || 'nothing'}, alert ${alert.id} names ${moneyOf(alert)}: no match`);
       return null;
     }
 
-    const resourceId = subscription.payment?.resourceId || null;
+    const resourceId = payment.resourceId || null;
 
-    ctx.log(`Test dispute provider: matched uid=${uid}, subscription=${resourceId}, amount=$${price}, card=****${alert.card.last4}`);
+    ctx.log(`Test dispute provider: matched uid=${uid}, subscription=${resourceId}, amount=${moneyOf(payment)}, card=****${alert.card.last4}`);
 
     return {
       method: 'test-amount-and-card',
@@ -79,8 +80,9 @@ module.exports = {
       invoiceId: null,
       subscriptionId: resourceId,
       customerId: `_test-cus-${uid}`,
-      orderId: subscription.payment?.orderId || null,
+      orderId: payment.orderId || null,
       productId: subscription.product?.id || null,
+      frequency: payment.frequency || null,
       uid: uid,
       email: email,
     };
@@ -105,8 +107,8 @@ module.exports = {
 
     const result = {
       refundId: `_test-re-dispute-${alert.id}`,
-      amountRefunded: Math.round(parseFloat(alert.amount) * 100),
-      currency: 'usd',
+      amountRefunded: alert.unitAmount,
+      currency: currencyOf(alert),
       refundStatus: 'success',
       cancelStatus: 'skipped',
       errors: [],
@@ -146,9 +148,11 @@ module.exports = {
       trial_end: null,
       items: TestLib.subscriptionItems({
         product: stripeProductId,
-        interval: 'month',
+        interval: TestLib.intervalOf(match.frequency),
         periodStart: now - (30 * 86400),
         periodEnd: now,
+        unitAmount: alert.unitAmount,
+        currency: currencyOf(alert),
       }),
     };
 

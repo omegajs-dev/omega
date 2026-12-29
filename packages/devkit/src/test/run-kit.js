@@ -311,7 +311,7 @@ async function initSetups(roots, targetRoot, error) {
  * The one entry every `omega test` verb runs through: the typed paths checked across the chosen scopes, then the
  * verb's `prepare` awaited once, then each chosen scope's `test/_init.js` setup, then each scope run, brand first,
  * the run's facts in `RUN_FACTS_ENV`. `prepare(runs, { stop, handOver })` answers `{exitCode}` to end the run there,
- * else any of `runs` (the planned runs it narrows), `env`, `facts`, `setup(roots)` (the setups' stand-in, answering `{exitCode}` or `{facts}`) and `done(stopped)`, awaited once the run ends however it
+ * else any of `runs` (the planned runs it narrows), `env`, `facts`, `setup(roots)` (the setups' stand-in, answering `{exitCode}` or `{facts}`), `check()` (checkedCode's) and `done(stopped)`, awaited once the run ends however it
  * ends, told whether a stop ended it: one that fails says so and changes no code. A stop, heard through `stop` from the
  * prepare on, ends the runner, then `done()`, then whatever is left. `handOver(done)` gives a teardown ahead of a boot,
  * for a stop during it: one that may run again once the boot has settled.
@@ -348,15 +348,37 @@ async function runScopes({ scope, own = false, targetRoot, frameworkRoot, paths 
   let code;
   try {
     const set = await Promise.race([ready, stop.asked]);
-    if (stop.ask() === null) {
-      code = set.exitCode === undefined
-        ? await runReady(runsOf(), { filter, pool, env: { ...env, ...prepared.env }, facts: { ...prepared.facts, ...set.facts }, log, stop })
-        : set.exitCode;
+    if (stop.ask() === null && set.exitCode === undefined) {
+      code = await runReady(runsOf(), { filter, pool, env: { ...env, ...prepared.env }, facts: { ...prepared.facts, ...set.facts }, log, stop });
+      code = await checkedCode(code, prepared.check, { error, stop });
+    } else {
+      code = set.exitCode;
     }
   } finally {
     await stop.unwind(ready, tearDown);
   }
   return stop.ask() === null ? code : signalExitCode(stop.ask().signal);
+}
+
+/**
+ * A run's exit code once the verb's `check()` has read what the suites left behind, ahead of the
+ * teardown. A red run keeps its own code, a check that fails counts as 1, and a stopped run asks nothing.
+ * @param {number} code - The code the suites ended with.
+ * @param {(function(): Promise<{exitCode: number}|void>)|undefined} check - What the verb's `prepare` answered, if it has one.
+ * @param {{error: function(string): void, stop: object}} options - The verb's logger and the run's hearStop.
+ * @returns {Promise<number>} The run's code.
+ */
+async function checkedCode(code, check, { error, stop }) {
+  if (check === undefined || stop.ask() !== null) return code;
+
+  try {
+    // Raced: a stop is not kept waiting, and its teardown takes away what the check reads
+    const answer = await Promise.race([check(), stop.asked]);
+    return code || answer?.exitCode || 0;
+  } catch (thrown) {
+    error(`The run's check failed: ${thrown.message}`);
+    return code || 1;
+  }
 }
 
 /**

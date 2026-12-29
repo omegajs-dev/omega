@@ -413,7 +413,7 @@ async function toggleDisabled(row) {
   const disabled = !(row.auth?.disabled);
   const email = row.email || row.uid;
 
-  if (disabled && !confirm(`Disable ${email}?\n\nThey will be signed out and blocked from signing in until re-enabled.`)) {
+  if (disabled && !confirm(`Disable ${email}?\n\nThis ends their sign-in, their open sessions and their API key at once. Enabling them again gives the sign-in and the key back.`)) {
     return;
   }
 

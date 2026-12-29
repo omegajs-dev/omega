@@ -4,13 +4,15 @@
  *
  * What lives here is what only the client can know: when to load the SDK, this
  * page's release tag (`brand.id@version`), where the signed-in user comes from,
- * and the public surface, `omega.sentry.captureException(err)`.
+ * whether the visit may be recorded, and the public surface,
+ * `omega.sentry.captureException(err)`.
  */
 
 import monitoring from '@omega.js/monitoring/browser';
 import monitoringCore from '@omega.js/monitoring/core';
 import { createLogger } from './logger.js';
 import { whenSettled } from './dom.js';
+import { allowsTracking, onTrackingAnswer } from './tracking-consent.js';
 
 const logger = createLogger('sentry');
 
@@ -112,6 +114,7 @@ class Sentry {
 
         sdk.init(this.config);
         this.initialized = true;
+        this._recordVisit(config);
         this._replayEarlyErrors();
 
         return { initialized: true };
@@ -122,6 +125,35 @@ class Sentry {
         this._closeEarlyErrors();
         throw error;
       });
+  }
+
+  /**
+   * Let the SDK record the visit while the visitor allows analytics: from now, or from a
+   * later yes, until the first no after it. Sentry's recorder starts once for each page, so
+   * what a no has stopped stays off until the next one.
+   * @param {Object} config - the resolved Sentry settings for this surface
+   */
+  _recordVisit(config) {
+    let started = false;
+
+    const start = () => {
+      started = true;
+      monitoring.createRecorder({ Sentry: this.Sentry, config })
+        .forEach((integration) => this.Sentry.addIntegration(integration));
+    };
+
+    if (allowsTracking(this.omega, 'analytics')) {
+      start();
+    }
+
+    const stopListening = onTrackingAnswer(this.omega, 'analytics', (allowed) => {
+      if (allowed && !started) {
+        start();
+      } else if (!allowed && started) {
+        stopListening();
+        this.Sentry.getReplay()?.stop();
+      }
+    });
   }
 
   /**

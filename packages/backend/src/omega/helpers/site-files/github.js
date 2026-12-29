@@ -7,13 +7,16 @@
  * reaches the site. A brand nobody has deployed locally yet has no deploy branch: a write
  * lands on the default branch alone, and the caller is told so.
  */
+const { posix } = require('node:path');
 const { Octokit } = require('@octokit/rest');
 const { sourceRepo, repoMissing } = require('@omega.js/config');
 const { SNAPSHOT_REF, buildDispatch, dispatchWorkflow } = require('@omega.js/devkit/deploy');
+const { defaultBranchOf } = require('@omega.js/devkit/deploy-snapshot');
 const { composedWorkflowNameFor } = require('@omega.js/devkit/ci-workflows');
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const env = require('../../libraries/env.js');
 const { redactTextForLog } = require('../log-redaction.js');
+const { assertUnchanged } = require('./changed-meanwhile.js');
 
 // The most files one request for texts names. GitHub refuses a query that asks for too much
 const TEXTS_PER_REQUEST = 100;
@@ -141,12 +144,14 @@ async function branchHead({ octokit, owner, repo }, branch) {
   return head ? { name: branch, ref, sha: head.data.object.sha } : null;
 }
 
-// The default branch's head: `master`, else `main`
+// The default branch's head, the one GitHub names, since every read with no branch is of that
 async function defaultBranchHead(repository) {
-  const head = await branchHead(repository, 'master') || await branchHead(repository, 'main');
+  const { owner, repo } = repository;
+  const name = await defaultBranchOf({ owner, repo, token: env.get('GH_TOKEN') });
+  const head = name && await branchHead(repository, name);
 
   if (!head) {
-    throw new Error(`No master or main branch on ${repository.owner}/${repository.repo}`);
+    throw new Error(`No ${name || 'default'} branch on ${owner}/${repo}`);
   }
 
   return head;
@@ -189,14 +194,14 @@ async function commitTree({ octokit, owner, repo }, { head, tree, message }) {
  * Write ONE file to both branches, through the contents API.
  *
  * @param {object} repository - As folderFiles() takes it.
- * @param {{ path: string, bytes: Buffer, sha?: string }} file - The file, `sha` the one the caller read on the default branch, looked up when it read none.
+ * @param {{ path: string, bytes: Buffer }} file - The file.
  * @param {string} message - The commit message, used on both branches.
  * @returns {Promise<boolean>} Whether the deploy branch got it too.
  */
-async function writeFile(repository, { path, bytes, sha }, message) {
+async function writeFile(repository, { path, bytes }, message) {
   const { octokit, owner, repo } = repository;
   const content = bytes.toString('base64');
-  const known = sha || (await contentAt(repository, path))?.sha;
+  const known = (await contentAt(repository, path))?.sha;
 
   // The record, first and unconditionally: whatever happens to the deploy
   // branch, the file exists in the branch the site is authored on
@@ -216,62 +221,82 @@ async function writeFile(repository, { path, bytes, sha }, message) {
 }
 
 /**
- * Write several files in ONE commit on each branch, through the Git Trees API. A blob
- * belongs to the repo, so nothing uploads twice.
+ * Both branches as they are now, the default one first, each with what `pick` says of it. A
+ * change asks them all before its first commit, so a read that fails changes none.
  *
  * @param {object} repository - As folderFiles() takes it.
- * @param {Array<{ path: string, bytes: Buffer }>} files - The files.
- * @param {string} message - The commit message, used on both branches.
- * @returns {Promise<boolean>} Whether the deploy branch got them too.
+ * @param {function} pick - As `files.write()` and `files.remove()` take it.
+ * @returns {Promise<Array<{ head: object, paths: string[]|null }>>} The default branch alone for a brand with no deploy branch.
  */
-async function writeTree(repository, files, message) {
-  const { octokit, owner, repo } = repository;
-
-  // The commit stands on the default branch as it is now
-  const head = await defaultBranchHead(repository);
-  const tree = [];
-
-  for (const { path, bytes } of files) {
-    const blob = await octokit.rest.git.createBlob({ owner, repo, content: bytes.toString('base64'), encoding: 'base64' });
-
-    tree.push({ path, mode: '100644', type: 'blob', sha: blob.data.sha });
-  }
-
-  await commitTree(repository, { head, tree, message });
-
-  // On top of what the deploy branch holds: a tree cut from the other branch would
-  // deploy its files away
-  const deployHead = await deployBranchHead(repository);
-
-  if (deployHead) {
-    await commitTree(repository, { head: deployHead, tree, message });
-  }
-
-  return Boolean(deployHead);
-}
-
-/**
- * `files.remove()`: one commit on each branch that holds some of the files, the default
- * branch first. Both are read before the first commit, so a read that fails changes none.
- *
- * @param {object} ctx - The request's context.
- * @param {object} repository - As folderFiles() takes it.
- * @param {object} options - `{ pick, message }`, as `files.remove()` takes them. GitHub refuses a path the branch does not hold.
- * @returns {Promise<boolean>} Whether a branch was changed.
- */
-async function removeFiles(ctx, repository, { pick, message }) {
+async function pickedBranches(repository, pick) {
   const heads = [await defaultBranchHead(repository), await deployBranchHead(repository)].filter(Boolean);
-  const removals = [];
+  const picked = [];
 
   for (const head of heads) {
     // Read at the head's own commit, so what is read is what the new commit stands on
-    const paths = await pick({ name: head.name, ...filesAt(repository, head.sha) });
-    if (paths.length) removals.push({ head, paths });
+    picked.push({ head, paths: await pick({ name: head.name, ...filesAt(repository, head.sha) }) });
   }
 
+  return picked;
+}
+
+// The tree items that take these files away. GitHub refuses one the branch does not hold
+const goneItems = (paths) => paths.map((path) => ({ path, mode: '100644', type: 'blob', sha: null }));
+
+/**
+ * Write files, and take others away, in ONE commit on each branch, through the Git Trees API.
+ * Each stands on what its branch holds: a tree cut from the other one would deploy its files
+ * away. A blob belongs to the repo, so nothing uploads twice.
+ *
+ * @param {object} ctx - The request's context.
+ * @param {object} repository - As folderFiles() takes it.
+ * @param {Array<{ path: string, bytes?: Buffer, sha?: string }>} files - The files, as `files.write()` takes them.
+ * @param {{ pick?: function, message: string }} options - `pick` as `files.write()` takes it, and the commit message of both branches.
+ * @returns {Promise<boolean>} Whether there is a deploy branch, which has them too.
+ * @throws {Error} A `code: 409` error when a file is another one by now than the caller read, or what `pick` throws. Nothing is written then.
+ */
+async function writeTree(ctx, repository, files, { pick = () => [], message }) {
+  const { octokit, owner, repo } = repository;
+  const branches = await pickedBranches(repository, pick);
+  const [{ head: record }] = branches;
+
+  for (const { path, sha } of files.filter((file) => file.bytes && file.sha)) {
+    const { files: beside } = await folderFiles(repository, posix.dirname(path), { at: record.sha, nested: false });
+
+    assertUnchanged(sha, beside.find((file) => file.path === path)?.sha);
+  }
+
+  const changes = branches.filter(({ paths }) => paths !== null);
+  const written = [];
+
+  for (const { path, bytes, sha } of changes.length ? files : []) {
+    const blob = bytes && await octokit.rest.git.createBlob({ owner, repo, content: bytes.toString('base64'), encoding: 'base64' });
+
+    written.push({ path, mode: '100644', type: 'blob', sha: blob ? blob.data.sha : sha });
+  }
+
+  for (const { head, paths } of changes) {
+    const sha = await commitTree(repository, { head, tree: [...written, ...goneItems(paths)], message });
+
+    ctx.log(`siteFiles(): ${written.length} files written to ${head.name} and ${paths.length} removed as ${sha}`);
+  }
+
+  return branches.length > 1;
+}
+
+/**
+ * `files.remove()`: one commit on each branch that holds some of the files.
+ *
+ * @param {object} ctx - The request's context.
+ * @param {object} repository - As folderFiles() takes it.
+ * @param {object} options - `{ pick, message }`, as `files.remove()` takes them.
+ * @returns {Promise<boolean>} Whether a branch was changed.
+ */
+async function removeFiles(ctx, repository, { pick, message }) {
+  const removals = (await pickedBranches(repository, pick)).filter(({ paths }) => paths.length);
+
   for (const { head, paths } of removals) {
-    const tree = paths.map((path) => ({ path, mode: '100644', type: 'blob', sha: null }));
-    const sha = await commitTree(repository, { head, tree, message });
+    const sha = await commitTree(repository, { head, tree: goneItems(paths), message });
 
     ctx.log(`siteFiles(): ${paths.length} files removed from ${head.name} as ${sha}`);
   }
@@ -355,14 +380,14 @@ function githubFiles(ctx, { data }) {
   return {
     ...filesAt(repository, 'HEAD'),
     read: (path) => readFile(repository, path),
-    write: async (files, message) => {
+    write: async (files, message, { pick } = {}) => {
       const { path } = files.at(-1);
-      const deployBranch = files.length === 1
+      const deployBranch = files.length === 1 && !pick
         ? await writeFile(repository, files[0], message)
-        : await writeTree(repository, files, message);
+        : await writeTree(ctx, repository, files, { pick, message });
 
       if (deployBranch) {
-        ctx.log(`siteFiles(): ${path} written to the default branch and ${SNAPSHOT_REF}`);
+        ctx.log(`siteFiles(): ${path} is on the default branch and ${SNAPSHOT_REF}`);
       } else {
         ctx.warn(`siteFiles(): no ${SNAPSHOT_REF} branch on ${source.owner}/${source.name}, so ${path} is on the default branch only. Run \`omega deploy\` once from the brand.`);
       }

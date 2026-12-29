@@ -36,7 +36,7 @@ function existingOrder() {
     unified: {
       product: { id: 'premium', name: 'Premium' },
       status: 'completed',
-      payment: { provider: 'chargebee', orderId: ORDER_ID, resourceId: INVOICE_ID, price: 9.99 },
+      payment: { provider: 'chargebee', orderId: ORDER_ID, resourceId: INVOICE_ID, unitAmount: 999, currency: 'USD' },
     },
     metadata: {
       created: stamp(1785196800),
@@ -95,8 +95,7 @@ describe('A Chargebee refund with no credit note records the transaction\'s amou
     const refund = store.get(`payments-orders/${ORDER_ID}`)?.unified?.payment?.refund;
 
     assert.ok(calls.some(({ endpoint }) => endpoint === `/transactions/${TRANSACTION_ID}`), 'the transaction is read back by the id the payload names: an identifier, nothing more');
-    assert.strictEqual(refund.amount, '9.99', 'the amount is Chargebee\'s record of the transaction');
-    assert.notStrictEqual(refund.amount, '999.99', 'and never the number the envelope carried');
+    assert.strictEqual(refund.unitAmount, 999, 'the amount is Chargebee\'s record of the transaction, never the 99999 the envelope carried');
     assert.strictEqual(refund.currency, 'USD', 'the currency comes off the same record');
   });
 
@@ -117,7 +116,7 @@ describe('A Chargebee refund with no credit note records the transaction\'s amou
     const refund = store.get(`payments-orders/${ORDER_ID}`)?.unified?.payment?.refund;
 
     assert.ok(!calls.some(({ endpoint }) => endpoint.startsWith('/transactions/')), 'there is no id to ask about');
-    assert.strictEqual(refund.amount, null, 'an unverifiable amount is not invented');
+    assert.strictEqual(refund.unitAmount, null, 'an unverifiable amount is not invented');
     assert.match(logs.join('\n'), /no credit note/i, 'and the gap is named');
   });
 });

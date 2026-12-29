@@ -13,6 +13,7 @@
 
 const { resolveConfig, normalizeUser, releaseTag } = require('./core.js');
 const { readGates } = require('./env.js');
+const { withoutQueries } = require('./addresses.js');
 const { createLogger } = require('./logger.js');
 
 const logger = createLogger('main');
@@ -60,6 +61,8 @@ const main = {
       sampleRate:       options.sampleRate,
       tracesSampleRate: options.tracesSampleRate,
       attachScreenshot: options.attachScreenshot,
+      // The traces of the SDK in a renderer come through here too
+      beforeSendTransaction: withoutQueries,
     });
 
     main._Sentry = Sentry;

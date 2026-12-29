@@ -11,7 +11,8 @@
  * events/payments/plans/journey-plan-switch.test.js.
  */
 const { buildUser, callHandler, recordingResponse } = require('../../lib/_route-harness.js');
-const { stamp } = require('../../lib/_webhook-harness.js');
+const { stamp, stripeAccount, withStripe } = require('../../lib/_webhook-harness.js');
+const { ownOmega } = require('../../lib/_own-omega.js');
 
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../dist/omega/routes/payments/plan/post.js'));
@@ -28,7 +29,7 @@ function providerModule(name) {
 // Two distinct paid subscription products from the brand's own config: the
 // switch has no meaning without them, so a brand that lacks a pair skips.
 function paidPair(t, config) {
-  const paid = (config.payment?.products || []).filter((p) => p.id !== 'basic' && p.type === 'subscription' && p.prices);
+  const paid = (config.payment?.products || []).filter((p) => p.id !== 'basic' && p.type === 'subscription' && p.unitAmount);
 
   if (paid.length < 2) {
     t.skip('Fewer than two paid subscription products configured in this brand');
@@ -39,7 +40,7 @@ function paidPair(t, config) {
 }
 
 // A paying subscriber sitting on `product` at `frequency`.
-function subscriber(omega, { uid, product, frequency, provider, resourceId, pending }) {
+function subscriber(omega, { uid, product, frequency, provider, resourceId, pending, unitAmount, currency }) {
   const lastYearUNIX = Math.floor(Date.now() / 1000) - (365 * 24 * 60 * 60);
 
   return buildUser({
@@ -53,6 +54,7 @@ function subscriber(omega, { uid, product, frequency, provider, resourceId, pend
         provider: provider === undefined ? 'test' : provider,
         resourceId: resourceId === undefined ? 'sub_test_plan_guard' : resourceId,
         frequency: frequency,
+        ...(currency ? { unitAmount, currency } : {}),
         startDate: stamp(lastYearUNIX),
       },
     },
@@ -99,7 +101,7 @@ async function switchPlanReadingProperties(omega, user, settings) {
 
 // The frequency a product is actually priced at in this brand's config.
 function frequencyOf(product) {
-  return Object.keys(product.prices)[0];
+  return Object.keys(product.unitAmount)[0];
 }
 
 describe('Payment plan endpoint: guards + provider capability gate', () => {
@@ -194,7 +196,7 @@ describe('Payment plan endpoint: guards + provider capability gate', () => {
     if (!pair) return;
     const { from } = pair;
 
-    for (const frequency of Object.keys(from.prices)) {
+    for (const frequency of Object.keys(from.unitAmount)) {
       const user = subscriber(omega, { uid: `_test-plan-same-${frequency}`, product: from, frequency });
 
       const sent = await switchPlan(omega, user, { productId: from.id, frequency });
@@ -213,7 +215,7 @@ describe('Payment plan endpoint: guards + provider capability gate', () => {
     if (!pair) return;
     const { from } = pair;
 
-    for (const frequency of Object.keys(from.prices)) {
+    for (const frequency of Object.keys(from.unitAmount)) {
       const user = subscriber(omega, { uid: `_test-plan-no-frequency-${frequency}`, product: from, frequency: undefined });
 
       const { sent, properties } = await switchPlanReadingProperties(omega, user, { productId: from.id, frequency });
@@ -278,6 +280,30 @@ describe('Payment plan endpoint: guards + provider capability gate', () => {
     assert.match(`${sent.body}`, /cancel/i, `The refusal should name the cancellation, got: ${sent.body}`);
   });
 
+  test('refuses-a-plan-billed-in-another-currency-than-the-brand-sells-in', async () => {
+    // No payment service changes the currency of a plan that runs, so the brand's
+    // new prices are out of its reach: the route says what to do instead
+    const plus = { id: 'plus', name: 'Plus', type: 'subscription', unitAmount: { monthly: 999 } };
+    const pro = { id: 'pro', name: 'Pro', type: 'subscription', unitAmount: { monthly: 1999 } };
+    const omega = ownOmega({ config: { payment: { currency: 'EUR', products: [plus, pro] } } });
+    const stripe = stripeAccount();
+    const change = { productId: 'pro', frequency: 'monthly' };
+
+    const inDollars = subscriber(omega, { uid: '_test-plan-dollars', product: plus, frequency: 'monthly', provider: 'stripe', unitAmount: 799, currency: 'USD' });
+    const { sent, properties } = await withStripe(stripe, () => switchPlanReadingProperties(omega, inDollars, change));
+
+    assert.strictEqual(sent.code, 400, `Expected a refusal, got ${sent.code}: ${sent.body}`);
+    assert.strictEqual(properties?.additional?.code, 'currency-changed');
+    assert.match(`${sent.body}`, /Your plan is billed in USD, and our plans are sold in EUR now\. Cancel your plan, and choose a new one when it has ended\./);
+    assert.deepStrictEqual(stripe.calls, [], 'Stripe is asked for nothing');
+
+    // One in the brand's own currency gets past it, to the gate that knows no such provider
+    const inEuros = subscriber(omega, { uid: '_test-plan-euros', product: plus, frequency: 'monthly', provider: 'unknown-provider', unitAmount: 799, currency: 'EUR' });
+    const other = await switchPlanReadingProperties(omega, inEuros, change);
+
+    assert.match(`${other.sent.body}`, /Unknown provider/);
+  });
+
   test('lets-a-frequency-change-on-the-same-product-through', async (t) => {
     const { omega, config } = await emulator();
     // Monthly → annually on ONE product is a real switch: the same-plan guard
@@ -287,7 +313,7 @@ describe('Payment plan endpoint: guards + provider capability gate', () => {
     const pair = paidPair(t, config);
     if (!pair) return;
     const { from } = pair;
-    const frequencies = Object.keys(from.prices);
+    const frequencies = Object.keys(from.unitAmount);
 
     if (frequencies.length < 2) {
       return t.skip(`Product ${from.id} is priced at a single frequency`);

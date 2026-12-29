@@ -21,23 +21,14 @@ const ACCEPT = '#cancel-winback-accept-btn';
 const DECLINE = '#cancel-winback-decline-btn';
 const APPLY = 'POST /omega/payments/winback';
 
-/** The offer as the discount the apply route records and hands back (`libraries/payment/winback.js` toDiscount). */
-function appliedDiscount(offer) {
-  const isAmount = offer.amount > 0;
-
-  return {
-    valid: true,
-    code: isAmount ? `WINBACK${offer.amount}OFF` : `WINBACK${offer.percent}`,
-    ...(isAmount ? { amount: offer.amount } : { percent: offer.percent }),
-    duration: offer.duration,
-  };
-}
+/** The default offer as the discount the apply route records and hands back (`libraries/payment/winback.js` toDiscount). */
+const APPLIED = { valid: true, code: 'WINBACK50', percent: 50, duration: 'once' };
 
 /** The billing tab, the apply route answering `answer`, or the discount it applied. */
 function cancelPage(account, { answer, ...options } = {}) {
   return billingPage(account, {
     ...options,
-    routes: { [APPLY]: answer || { json: { success: true, discount: appliedDiscount(paymentConfig().winback) } } },
+    routes: { [APPLY]: answer || { json: { success: true, discount: APPLIED } } },
   });
 }
 
@@ -269,8 +260,8 @@ describe('billing-winback-offer', () => {
     const cases = [
       { account: paidAccount(), headline: 'Take 50% off your next month', what: 'the framework default is 50% off the next cycle' },
       { account: paidAccount(), winback: { percent: 25 }, headline: 'Take 25% off your next month', what: 'the brand\'s own percentage' },
-      { account: paidAccount({ payment: { frequency: 'annually', price: 100, provider: 'stripe', resourceId: 'sub_live_premium' } }), headline: 'Take 50% off your next year', what: 'the cycle word follows the subscription, not the copy' },
-      { account: paidAccount(), winback: { amount: 10 }, headline: 'Take $10.00 off your next month', what: 'an amount offer reads in the brand currency' },
+      { account: paidAccount({ payment: { frequency: 'annually', unitAmount: 10000, currency: 'USD', provider: 'stripe', resourceId: 'sub_live_premium' } }), headline: 'Take 50% off your next year', what: 'the cycle word follows the subscription, not the copy' },
+      { account: paidAccount(), winback: { unitAmount: 1000 }, headline: 'Take $10.00 off your next month', what: 'an amount offer reads in the brand currency' },
       { account: paidAccount(), winback: { duration: 'forever' }, headline: 'Take 50% off for as long as you stay', what: 'a permanent cut does not promise one cycle' },
     ];
     const { call } = await cancelPage(cases[0].account);
@@ -285,6 +276,17 @@ describe('billing-winback-offer', () => {
     }, cases.map(({ account, winback }) => ({ account, payment: paymentConfig(winback) })));
 
     cases.forEach(({ headline, what }, index) => assert.strictEqual(shown[index], headline, what));
+  });
+
+  test('at a brand that sells in euros, somebody on a dollar plan is never pitched a flat sum of euros, and is pitched a percentage', async () => {
+    const pitched = async (offer) => {
+      const payment = { ...paymentConfig(offer), currency: 'EUR' };
+      const { state } = await (await billingPage(paidAccount(), { payment, config: { payment } })).flow();
+      return state.winbackOffer.show;
+    };
+
+    assert.strictEqual(await pitched({ unitAmount: 1000 }), false);
+    assert.strictEqual(await pitched({ percent: 25 }), true);
   });
 
   test('a persisted winback claim suppresses the pitch, a checkout code does not', async () => {
@@ -315,9 +317,9 @@ describe('billing-winback-offer', () => {
     // `payment.resourceId`, so the apply route can only refuse: a dialog whose only
     // button 400s is no offer. This cancel meets the retention warning instead.
     const cases = [
-      { what: 'no provider details at all', payment: { frequency: 'monthly', price: 10 } },
-      { what: 'a provider but no resource', payment: { frequency: 'monthly', price: 10, provider: 'stripe' } },
-      { what: 'a resource but no provider', payment: { frequency: 'monthly', price: 10, resourceId: 'sub_live_premium' } },
+      { what: 'no provider details at all', payment: { frequency: 'monthly', unitAmount: 1000, currency: 'USD' } },
+      { what: 'a provider but no resource', payment: { frequency: 'monthly', unitAmount: 1000, currency: 'USD', provider: 'stripe' } },
+      { what: 'a resource but no provider', payment: { frequency: 'monthly', unitAmount: 1000, currency: 'USD', resourceId: 'sub_live_premium' } },
     ];
     const accounts = cases.map(({ payment }) => paidAccount({ payment }));
     const states = await billingStates(accounts);

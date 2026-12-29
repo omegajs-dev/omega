@@ -40,10 +40,11 @@ const { toSiteGlobal } = require('./site-global.js');
 const { PLATFORMS, FORMATS, enabledFormats, formatKeys, windowsCloudProviderKeys, snapName, snapNameError, formatKeysSet, desktopProductName, sanitizeProductName, desktopArtifactName, desktopArtifactNames } = require('./platforms.js');
 const { WINDOWS_SIGNING_STRATEGIES, DEFAULT_WINDOWS_SIGNING_STRATEGY, WINDOWS_CLOUD_PROVIDERS, windowsSigningStrategy } = require('./windows-signing.js');
 const { resolveWinbackOffer, WINBACK_OFFER_DEFAULTS, WINBACK_DURATIONS } = require('./winback.js');
-const { PAYMENT_PROVIDERS, paymentProvider, STRIPE_API_VERSION } = require('./payment-providers.js');
+const { PAYMENT_PROVIDERS, paymentProvider, takesCurrency, UNNAMED_CURRENCY, chargebeeItemPriceId, cadenceOfItemPrice, STRIPE_API_VERSION } = require('./payment-providers.js');
 const { EMAIL_PROVIDERS, emailProvider, emailProviderForRole } = require('./email-providers.js');
 const { ANALYTICS_PROVIDERS, analyticsProvider } = require('./analytics-providers.js');
 const { SUBSCRIPTION_CADENCES, MONTHS_PER_CADENCE, INTERVAL_PER_CADENCE, intervalFor, paypalIntervalFor, intervalFromPaypal, cadenceFor, daysFor, addInterval, soldCadences } = require('./payment-cadences.js');
+const { currencyDigits, toUnitAmount, toDecimal, afterDiscount, priceText, moneyText } = require('./amounts.js');
 const { REPO_PROVIDERS, HOSTING_PROVIDERS, repoBlock, sourceRepo, repoDrift, repoMissing, releasesRepo, releasesOn, websiteRepo, hostingProvider, pagesHost, pagesAddress, defaultAddressReason, brandVisibility } = require('./repo.js');
 const { FUNCTIONS_REGION, isDefaultPagesHost, apiAddress, runServiceName } = require('./api-address.js');
 const { isDemoProject } = require('./demo.js');
@@ -300,6 +301,20 @@ module.exports = {
   // reads it and the browser bake carries it as payment.capabilities
   PAYMENT_PROVIDERS,
   paymentProvider,
+  takesCurrency,
+  // The id of a price at Chargebee, the currency it and the price's name leave out, and the
+  // cadence read back out of one
+  UNNAMED_CURRENCY,
+  chargebeeItemPriceId,
+  cadenceOfItemPrice,
+  // The one home of a sum of money: whole numbers in the smallest unit, in and out, what a
+  // code leaves of one, and how a person reads it
+  currencyDigits,
+  toUnitAmount,
+  toDecimal,
+  afterDiscount,
+  priceText,
+  moneyText,
   SUBSCRIPTION_CADENCES,
   MONTHS_PER_CADENCE,
   INTERVAL_PER_CADENCE,

@@ -13,10 +13,13 @@ const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js')
 const newSubscription = loadHandler(require.resolve('../../../dist/omega/events/firestore/payments-webhooks/transitions/subscription/new-subscription.js'));
 const purchaseCompleted = loadHandler(require.resolve('../../../dist/omega/events/firestore/payments-webhooks/transitions/one-time/purchase-completed.js'));
 const checkoutDeclined = loadHandler(require.resolve('../../../dist/omega/events/firestore/payments-webhooks/transitions/subscription/checkout-declined.js'));
+const paymentRefunded = loadHandler(require.resolve('../../../dist/omega/events/firestore/payments-webhooks/transitions/subscription/payment-refunded.js'));
+const planChanged = loadHandler(require.resolve('../../../dist/omega/events/firestore/payments-webhooks/transitions/subscription/plan-changed.js'));
 const capture = require('../../../dist/test/utils/email-capture.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator } = require('@omega.js/backend/test');
 const { ownMailer } = require('../../lib/_own-omega.js');
+const { textOf } = require('../../lib/_mail-links.js');
 
 const UID = '_test-transition-order-emails';
 const USER_DOC = {
@@ -33,6 +36,29 @@ function theOneCaptured(omega) {
   return records[0];
 }
 
+/** A plan that costs `paid`, its `unitAmount` and its `currency` */
+const planAt = (paid) => ({ product: { id: 'premium', name: 'Premium' }, payment: { ...paid, frequency: 'annually', provider: 'test' }, status: 'active' });
+
+// The mails of a plan that name money: the transition that sends each, and what it is handed beside the plan
+const PLAN_MAILS = {
+  'the receipt': [newSubscription, () => ({ before: null })],
+  'the mail of a refund': [paymentRefunded, (paid) => ({ before: planAt(paid), refundDetails: { ...paid, reason: null } })],
+  'the mail of a change of plan': [planChanged, (paid) => ({ before: { ...planAt(paid), product: { id: 'starter', name: 'Starter' } } })],
+};
+
+/** The words of one of PLAN_MAILS, about a plan that costs `paid`, from a brand that sells in `sellsIn`; `fields` go over what its transition is handed */
+async function wordsOf(which, paid, sellsIn, fields = {}) {
+  const [transition, beside] = PLAN_MAILS[which];
+  const { ctx, mails } = ownMailer({ config: { payment: { currency: sellsIn, products: [] } } });
+  const after = planAt(paid);
+
+  await transition({ after, order: { id: '_test-order-money', type: 'subscription', unified: after, discount: null }, uid: UID, userDoc: USER_DOC, ctx, ...beside(paid), ...fields });
+
+  const [{ content: [{ value: html }] }] = await mails();
+
+  return textOf(html);
+}
+
 describe('Payment transitions send the order email their customer is owed', () => {
   test('a-new-subscription-emails-the-receipt-that-names-the-plan', async () => {
     const { omega, ctx } = await emulator();
@@ -40,7 +66,7 @@ describe('Payment transitions send the order email their customer is owed', () =
 
     const after = {
       product: { id: 'premium', name: 'Premium' },
-      payment: { price: 4.99, frequency: 'monthly', provider: 'test' },
+      payment: { unitAmount: 499, currency: 'USD', frequency: 'monthly', provider: 'test' },
       status: 'active',
     };
 
@@ -80,7 +106,7 @@ describe('Payment transitions send the order email their customer is owed', () =
 
     const after = {
       product: { id: 'credits-100', name: '100 Credits' },
-      payment: { price: 9.99, provider: 'test', resourceId: '_test-charge' },
+      payment: { unitAmount: 999, currency: 'USD', provider: 'test', resourceId: '_test-charge' },
       status: 'completed',
     };
 
@@ -118,7 +144,7 @@ describe('Payment transitions send the order email their customer is owed', () =
   for (const [what, first, greeting] of [['the-name', 'Ordell', 'Hey Ordell, thanks for subscribing'], ['no-name-where-a-host-stands-in-its-place', 'evil.example.com', 'Thanks for subscribing']]) {
     test(`a-receipt-greets-by-${what}`, async () => {
       const { ctx, mails } = ownMailer();
-      const after = { product: { id: 'premium', name: 'Premium' }, payment: { price: 4.99, frequency: 'monthly', provider: 'test' }, status: 'active' };
+      const after = { product: { id: 'premium', name: 'Premium' }, payment: { unitAmount: 499, currency: 'USD', frequency: 'monthly', provider: 'test' }, status: 'active' };
 
       await newSubscription({
         before: null,
@@ -135,6 +161,28 @@ describe('Payment transitions send the order email their customer is owed', () =
       assert.strictEqual(to[0].name, first === 'Ordell' ? first : undefined, 'and is addressed the same way');
     });
   }
+
+  for (const which of Object.keys(PLAN_MAILS)) {
+    for (const { unitAmount, currency, sellsIn, says } of [
+      { unitAmount: 199000, currency: 'USD', sellsIn: 'USD', says: '$1,990.00' },
+      { unitAmount: 999, currency: 'USD', sellsIn: 'EUR', says: '$9.99' },
+      { unitAmount: 999, currency: 'EUR', sellsIn: 'EUR', says: '€9.99' },
+    ]) {
+      test(`${which} of a plan billed in ${currency} says ${says} at a brand that sells in ${sellsIn}`, async () => {
+        const text = await wordsOf(which, { unitAmount, currency }, sellsIn);
+
+        assert.ok(text.includes(says), `in: ${text}`);
+        assert.deepStrictEqual([...new Set(text.match(/[$€]/g))], [says[0]], `one currency alone, in: ${text}`);
+      });
+    }
+  }
+
+  test('the mail of a refund whose amount the payment service does not name says that it was made, and no sum', async () => {
+    const text = await wordsOf('the mail of a refund', { unitAmount: 999, currency: 'USD' }, 'USD', { refundDetails: { unitAmount: null, currency: 'USD', reason: null } });
+
+    assert.ok(text.includes('Your refund has been processed'), `in: ${text}`);
+    assert.doesNotMatch(text, /\$|0\.00|Refund amount|null|undefined|NaN/);
+  });
 
   test('a-transition-that-owes-no-email-sends-none', async (t) => {
     const { omega, ctx } = await emulator();

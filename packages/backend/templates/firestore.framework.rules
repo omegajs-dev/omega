@@ -27,7 +27,7 @@ service cloud.firestore {
     }
 
     // Protect user account data. A brand TIGHTENS it with its own block on
-    // this path. DELETE is not declared: the auth trigger removes the doc, and
+    // this path. DELETE is not declared: the deletion's job removes the doc, and
     // no block here allows a client one, where `allow write` would deny it by an
     // evaluation error (a delete carries no data).
     match /users/{uid} {
@@ -66,6 +66,15 @@ service cloud.firestore {
       allow read: if isUser(uid);
     }
 
+    // A background job is read by the person it belongs to. A visitor's belongs to nobody,
+    // and is read by whoever names its random id: list is denied, so no id can be harvested.
+    // One that is not there reads as gone, so a page can tell that from "not yours". No
+    // client write.
+    match /background-jobs/{id} {
+      allow get: if getExistingData().get('owner', null) == null || isOwner();
+      allow list: if false;
+    }
+
     // ========== Auth ==========
     function getAuthEmail() {
       return request.auth.token.email;
@@ -92,9 +101,12 @@ service cloud.firestore {
     }
 
     // ========== Account ==========
-    // The get() below bills ONE document read, every time it is called.
+    // The get() below bills ONE document read, every time it is called. The same read says
+    // that an account is turned off: it has no role then, though its token still runs.
+    // `.get()`: a record without the mark is on, and reading a missing key denies the rule.
     function getRoles() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.roles;
+      let account = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return account.get(['auth', 'disabled'], false) == true ? {} : account.roles;
     }
     function isAdmin() {
       return getRoles().admin == true;
@@ -142,7 +154,7 @@ service cloud.firestore {
     // `allow create, update: if !isWritingAny(['xp']);`. Why each key is here:
     // @omega.js/manager/docs/backend/firestore.md § User-doc keys the framework owns.
     function isWritingFrameworkField() {
-      return isWritingAny(['auth', 'connections', 'roles', 'flags', 'subscription', 'affiliate', 'api', 'metadata', 'activity', 'usage', 'owns', 'consent', 'trackingConsent', 'attribution', 'verifications', 'authenticated', 'uid', 'email', 'plan', 'active', 'trialing', 'cancelling', 'everPaid', 'agreed', 'toJSON', 'profile']);
+      return isWritingAny(['owner', 'auth', 'connections', 'roles', 'flags', 'subscription', 'affiliate', 'api', 'metadata', 'activity', 'usage', 'owns', 'consent', 'trackingConsent', 'attribution', 'verifications', 'authenticated', 'uid', 'email', 'plan', 'active', 'trialing', 'cancelling', 'everPaid', 'agreed', 'toJSON', 'profile']);
     }
 
     // ========== Payments ==========

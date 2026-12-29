@@ -13,6 +13,7 @@
     "./profile": "./src/profile.js",
     "./schema": "./src/schema.js",
     "./stamp": "./src/stamp.js",
+    "./disabled-account": "./src/disabled-account.js",
     "./engine": "./src/engine.js",
     "./subscription": "./src/subscription.js",
     "./features": "./src/features.js",
@@ -26,7 +27,7 @@
   },
   "devDependencies": {
     "@omega.js/devkit": "*",
-    "workkit-core": "^0.128.0"
+    "workkit-core": "^0.129.0"
   },
   "engines": {
     "node": ">=24"

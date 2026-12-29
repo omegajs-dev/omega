@@ -35,12 +35,43 @@ async function api(t, answers = []) {
   return { url, calls };
 }
 
+// A server that takes each request and answers none until `answer(body)`: `{ url, asked, answer }`,
+// `asked` the path of each request.
+async function slowServer(t) {
+  const asked = [];
+  const { promise, resolve: answer } = Promise.withResolvers();
+  const url = await serve(t, async (req, res) => {
+    asked.push(req.url);
+    res.end(await promise);
+  });
+  return { url, asked, answer };
+}
+
+// A server whose answer stops halfway: its `url`, the `deps` of a call that watches for the headers,
+// and `isAnswered()`, which fails until they are there and the body is being read.
+async function halfAnswer(t) {
+  let answered = false;
+  const url = await serve(t, (req, res) => {
+    res.writeHead(200, { 'content-type': 'text/plain', 'omega-properties': '{}' });
+    res.write('partial');
+  });
+  return {
+    url,
+    deps: { onProperties: () => { answered = true; } },
+    isAnswered: () => assert.ok(answered, 'the headers arrived, and the body is being read'),
+  };
+}
+
+// How a surface gets its token when a slow server stands in for the sign-in server.
+const tokenOf = ({ url }) => () => fetch(`${url}/token`).then((said) => said.text());
+
 // What a person is shown when a call fails before a whole answer arrived, and its code.
 const TOO_LONG = { code: 'timeout', message: 'The server took too long to answer. Try again.' };
 const UNREACHED = { code: 'network', message: 'We could not reach the server. Check your connection and try again.' };
 
-// The time limit a case gives its call, in ms.
+// The time limit a case gives its call, in ms, and one far behind the end the case is about.
 const LIMIT = 200;
+const FAR_LIMIT = 10_000;
 
 describe('request', () => {
   let createRequest;
@@ -51,25 +82,46 @@ describe('request', () => {
     ({ createRequest, mergeUsageIntoBindings, WAKEUP_ROUTE } = await import('../../src/modules/request.js'));
   });
 
-  // What a request ends with at its own limit, in a browser with no AbortSignal.timeout: on a clock
-  // the case moves, once `pending` holds, so it is still open at the last millisecond before the limit.
-  async function abortedAtLimit(t, url, { pending, onProperties }) {
+  // A call on a clock that stands still until the case moves it, so no limit and no wait of the call's
+  // ends by itself. `now()` is what it has ended with by now, its error or `{ data }`, null while it is open.
+  function callOnClock(t, url, options, deps) {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+
+    let end = null;
+    const request = createRequest({ getApiUrl: () => url, getIdToken: () => null, ...deps });
+    const ended = request('/never', options).then((data) => ({ data }), (error) => error);
+    ended.then((what) => { end = what; });
+
+    async function now() {
+      await new Promise((resolve) => { setImmediate(resolve); });
+      return end;
+    }
+
+    // What it ends with at its limit, `spent` of which is gone, and not a millisecond before.
+    async function atLimit(spent = 0) {
+      t.mock.timers.tick(LIMIT - spent - 1);
+      assert.strictEqual(await now(), null, 'the call is still open before its limit');
+      t.mock.timers.tick(1);
+      const what = await now();
+      assert.notStrictEqual(what, null, 'the limit ended the call');
+      return what;
+    }
+
+    return { ended, now, atLimit };
+  }
+
+  // The browsers of omega's floor that have no AbortSignal.timeout: this one, for the rest of the case.
+  function withoutNativeTimeout(t) {
     const native = AbortSignal.timeout;
     t.after(() => { AbortSignal.timeout = native; });
     delete AbortSignal.timeout;
-    t.mock.timers.enable({ apis: ['setTimeout'] });
+  }
 
-    let ended = null;
-    const request = createRequest({ getApiUrl: () => 'unused', getIdToken: () => null, onProperties });
-    request(url, { auth: false, timeout: LIMIT }).then(() => { ended = new Error('RESOLVED'); }, (error) => { ended = error; });
-    await t.waitFor(pending, { timeout: SPAWN_TIMEOUT });
-
-    t.mock.timers.tick(LIMIT - 1);
-    await new Promise((resolve) => { setImmediate(resolve); });
-    assert.strictEqual(ended, null, 'the request is still open before its limit');
-    t.mock.timers.tick(1);
-    await t.waitFor(() => assert.notStrictEqual(ended, null, 'the limit ended the request'), { timeout: SPAWN_TIMEOUT });
-    return ended;
+  // A caller that can stop its call, and the reason it does so with.
+  function caller() {
+    const stop = new AbortController();
+    const reason = new Error('the page moved on');
+    return { signal: stop.signal, reason, cancel: () => stop.abort(reason) };
   }
 
   test('Request Module > should require getApiUrl and getIdToken deps', () => {
@@ -157,16 +209,74 @@ describe('request', () => {
     assert.deepStrictEqual(asked, [[true, 'ada'], [false, 'ada'], [true, null]]);
   });
 
-  test('Request Module > should send without Authorization when the token could not be fetched', async (t) => {
-    const { url, calls } = await api(t);
-    const request = createRequest({
-      getApiUrl: () => url,
-      getIdToken: async () => { throw errorWithCode('Firebase: Error (auth/network-request-failed).', 'auth/network-request-failed'); },
-    });
+  for (const [named, options] of [['', {}], [', with a limit too', { timeout: FAR_LIMIT }]]) {
+    test(`Request Module > should send without Authorization when the token could not be fetched${named}`, async (t) => {
+      const { url, calls } = await api(t);
+      const request = createRequest({
+        getApiUrl: () => url,
+        getIdToken: async () => { throw errorWithCode('Firebase: Error (auth/network-request-failed).', 'auth/network-request-failed'); },
+      });
 
-    await request('/omega/public');
-    assert.deepStrictEqual(calls.map(({ headers }) => headers.authorization ?? null), [null]);
+      await request('/omega/public', options);
+      assert.deepStrictEqual(calls.map(({ headers }) => headers.authorization ?? null), [null]);
+    });
+  }
+
+  // ---- The limit and the sign-in token --------------------------------------
+
+  for (const [named, options, prepare] of [
+    ['', {}, () => {}],
+    [', in a browser with no AbortSignal.timeout too', {}, withoutNativeTimeout],
+    [', with tries: 3 too', { tries: 3 }, () => {}],
+  ]) {
+    test(`Request Module > a sign-in server that never answers ends the call at its one limit, asked once and with nothing sent${named}`, async (t) => {
+      prepare(t);
+      const { url, calls } = await api(t);
+      const signIn = await slowServer(t);
+      const call = callOnClock(t, url, { ...options, timeout: LIMIT }, { getIdToken: tokenOf(signIn) });
+      await t.waitFor(() => assert.strictEqual(signIn.asked.length, 1, 'the token was asked for'), { timeout: SPAWN_TIMEOUT });
+
+      const error = await call.atLimit();
+
+      assert.deepStrictEqual({ code: error.code, message: error.message }, TOO_LONG);
+      assert.strictEqual(error.cause.name, 'TimeoutError');
+      assert.deepStrictEqual(calls, []);
+      assert.strictEqual(signIn.asked.length, 1);
+    });
+  }
+
+  test('Request Module > a token that took half the limit leaves the API the other half', async (t) => {
+    const server = await slowServer(t);
+    const signIn = await slowServer(t);
+    const call = callOnClock(t, server.url, { timeout: LIMIT }, { getIdToken: tokenOf(signIn) });
+    await t.waitFor(() => assert.strictEqual(signIn.asked.length, 1, 'the token was asked for'), { timeout: SPAWN_TIMEOUT });
+
+    t.mock.timers.tick(LIMIT / 2);
+    signIn.answer('id-token-123');
+    await t.waitFor(() => assert.strictEqual(server.asked.length, 1, 'the call went out'), { timeout: SPAWN_TIMEOUT });
+    const error = await call.atLimit(LIMIT / 2);
+
+    assert.deepStrictEqual({ code: error.code, message: error.message }, TOO_LONG);
   });
+
+  for (const [named, options, takes] of [
+    ['a token that comes at the last moment of the limit', { timeout: LIMIT }, LIMIT - 1],
+    ['a token that takes an hour, for a call with no limit,', {}, 60 * 60 * 1000],
+  ]) {
+    test(`Request Module > ${named} is waited for, and the call goes out with it`, async (t) => {
+      const { url, calls } = await api(t);
+      const signIn = await slowServer(t);
+      const call = callOnClock(t, url, options, { getIdToken: tokenOf(signIn) });
+      await t.waitFor(() => assert.strictEqual(signIn.asked.length, 1, 'the token was asked for'), { timeout: SPAWN_TIMEOUT });
+
+      t.mock.timers.tick(takes);
+      assert.strictEqual(await call.now(), null, 'the call waits for its token');
+      signIn.answer('id-token-123');
+      await call.ended;
+
+      assert.deepStrictEqual(calls.map(({ headers }) => headers.authorization), ['Bearer id-token-123']);
+    });
+  }
 
   test('Request Module > wakeup: the ping carries the param, skips the token, and never awaits a body', async (t) => {
     const { url, calls } = await api(t, [{ json: { wakeup: true } }]);
@@ -238,15 +348,17 @@ describe('request', () => {
   });
 
   // The browser's own error stays on `cause`, for a log.
-  test('Request Module > a server that never answers fails as a timeout in plain words, the browser\'s error its cause', async (t) => {
-    const url = await serve(t, () => {});
-    const request = createRequest({ getApiUrl: () => url, getIdToken: () => null });
+  for (const [named, options] of [['', {}], [', beside a signal nobody aborts too', { signal: new AbortController().signal }]]) {
+    test(`Request Module > a server that never answers fails as a timeout in plain words, the browser's error its cause${named}`, async (t) => {
+      const url = await serve(t, () => {});
+      const request = createRequest({ getApiUrl: () => url, getIdToken: () => null });
 
-    const error = await request('/silent', { auth: false, timeout: LIMIT }).catch((e) => e);
+      const error = await request('/silent', { ...options, auth: false, timeout: LIMIT }).catch((e) => e);
 
-    assert.deepStrictEqual({ code: error.code, message: error.message }, TOO_LONG);
-    assert.strictEqual(error.cause.name, 'TimeoutError');
-  });
+      assert.deepStrictEqual({ code: error.code, message: error.message }, TOO_LONG);
+      assert.strictEqual(error.cause.name, 'TimeoutError');
+    });
+  }
 
   for (const [kind, type, part] of [['JSON', 'application/json', '{"a":'], ['text', 'text/plain', 'partial']]) {
     test(`Request Module > a ${kind} answer that stops halfway fails as a timeout, never as an answer`, async (t) => {
@@ -300,13 +412,90 @@ describe('request', () => {
     assert.strictEqual(await request('/omega/health', { auth: false }), null);
   });
 
-  test('Request Module > a call its caller stops ends with the caller\'s own error', async (t) => {
-    const stop = new AbortController();
-    const reason = new Error('the page moved on');
-    const url = await serve(t, () => stop.abort(reason));
+  // ---- The caller's own stop ------------------------------------------------
+
+  for (const [named, options] of [
+    ['', {}],
+    [', beside a limit too', { timeout: FAR_LIMIT }],
+    [', with tries: 3 too', { tries: 3 }],
+    [', with tries: 3 and beside a limit too', { tries: 3, timeout: FAR_LIMIT }],
+  ]) {
+    test(`Request Module > a call its caller stops ends at once with the caller's own error, and is not tried again${named}`, async (t) => {
+      const server = await slowServer(t);
+      const { signal, reason, cancel } = caller();
+      const call = callOnClock(t, server.url, { ...options, auth: false, signal });
+      await t.waitFor(() => assert.strictEqual(server.asked.length, 1, 'the request reached the server'), { timeout: SPAWN_TIMEOUT });
+
+      cancel();
+
+      assert.strictEqual(await call.now(), reason);
+      assert.strictEqual(server.asked.length, 1);
+    });
+  }
+
+  test('Request Module > a call its caller stops halfway through the answer ends at once with the caller\'s own error, beside a limit too', async (t) => {
+    const { url, deps, isAnswered } = await halfAnswer(t);
+    const { signal, reason, cancel } = caller();
+    const call = callOnClock(t, url, { auth: false, signal, timeout: FAR_LIMIT }, deps);
+    await t.waitFor(isAnswered, { timeout: SPAWN_TIMEOUT });
+
+    cancel();
+
+    assert.strictEqual(await call.now(), reason);
+  });
+
+  // The browser names the end of both limits alike, a TimeoutError, so only what came first tells them apart.
+  test('Request Module > a caller\'s signal that is a limit of its own and comes first ends the call with its own reason, never omega\'s', async (t) => {
+    const server = await slowServer(t);
+    const signal = AbortSignal.timeout(LIMIT);
+    const call = callOnClock(t, server.url, { auth: false, signal, timeout: FAR_LIMIT });
+
+    await t.waitFor(() => assert.ok(signal.aborted, 'the caller\'s limit is over'), { timeout: SPAWN_TIMEOUT });
+
+    assert.strictEqual(await call.now(), signal.reason);
+  });
+
+  test('Request Module > a cancel in the wait between two tries ends the call at once, and no other try starts', async (t) => {
+    const heard = [];
+    const url = await serve(t, (req, res) => {
+      heard.push(req.url);
+      res.destroy();
+    });
+    const { signal, reason, cancel } = caller();
+    const fetched = t.mock.method(globalThis, 'fetch');
+    const call = callOnClock(t, url, { auth: false, signal, tries: 3 });
+    await t.waitFor(() => assert.strictEqual(fetched.mock.callCount(), 1), { timeout: SPAWN_TIMEOUT });
+    await assert.rejects(fetched.mock.calls[0].result);
+    assert.strictEqual(await call.now(), null, 'the next try is still to come');
+
+    cancel();
+
+    assert.strictEqual(await call.now(), reason);
+    assert.strictEqual(heard.length, 1);
+  });
+
+  test('Request Module > a signal aborted before the call ends it with its reason, and nothing is sent, beside a limit too', async (t) => {
+    const { url, calls } = await api(t);
+    const { signal, reason, cancel } = caller();
     const request = createRequest({ getApiUrl: () => url, getIdToken: () => null });
 
-    assert.strictEqual(await request('/silent', { auth: false, signal: stop.signal }).catch((e) => e), reason);
+    cancel();
+
+    assert.strictEqual(await request('/omega/health', { signal, timeout: FAR_LIMIT }).catch((e) => e), reason);
+    assert.deepStrictEqual(calls, []);
+  });
+
+  test('Request Module > a cancel while the sign-in token is on its way ends the call at once, and nothing is sent', async (t) => {
+    const { url, calls } = await api(t);
+    const signIn = await slowServer(t);
+    const { signal, reason, cancel } = caller();
+    const call = callOnClock(t, url, { signal }, { getIdToken: tokenOf(signIn) });
+    await t.waitFor(() => assert.strictEqual(signIn.asked.length, 1, 'the token was asked for'), { timeout: SPAWN_TIMEOUT });
+
+    cancel();
+
+    assert.strictEqual(await call.now(), reason);
+    assert.deepStrictEqual(calls, []);
   });
 
   // A call no browser can make is a mistake in the code around it, never a server that was not reached.
@@ -331,31 +520,25 @@ describe('request', () => {
   }
 
   test('Request Module > a browser with no AbortSignal.timeout still aborts a timed-out request at its limit', async (t) => {
-    // A real server that takes the request and never answers it.
-    const received = [];
-    const url = await serve(t, (req) => { received.push(req.url); });
+    withoutNativeTimeout(t);
+    const server = await slowServer(t);
+    const call = callOnClock(t, server.url, { auth: false, timeout: LIMIT });
+    await t.waitFor(() => assert.strictEqual(server.asked.length, 1, 'the request reached the server'), { timeout: SPAWN_TIMEOUT });
 
-    const error = await abortedAtLimit(t, `${url}/never`, {
-      pending: () => assert.deepStrictEqual(received, ['/never'], 'the request reached the server'),
-    });
+    const error = await call.atLimit();
 
     assert.deepStrictEqual({ code: error.code, message: error.message }, TOO_LONG);
     assert.strictEqual(error.cause.name, 'TimeoutError');
   });
 
   test('Request Module > a browser with no AbortSignal.timeout still aborts a body that never finishes at its limit', async (t) => {
-    // Headers at once, then a body that never ends: the fetch resolves, and
-    // only the signal still armed through the body read can end the request.
-    const url = await serve(t, (req, res) => {
-      res.writeHead(200, { 'content-type': 'text/plain', 'omega-properties': '{}' });
-      res.write('partial');
-    });
-    let answered = false;
+    // Only the signal still armed through the body read can end the request.
+    withoutNativeTimeout(t);
+    const { url, deps, isAnswered } = await halfAnswer(t);
+    const call = callOnClock(t, url, { auth: false, timeout: LIMIT }, deps);
+    await t.waitFor(isAnswered, { timeout: SPAWN_TIMEOUT });
 
-    const error = await abortedAtLimit(t, `${url}/never`, {
-      onProperties: () => { answered = true; },
-      pending: () => assert.strictEqual(answered, true, 'the headers arrived, and the body is being read'),
-    });
+    const error = await call.atLimit();
 
     assert.deepStrictEqual({ code: error.code, message: error.message }, TOO_LONG);
   });

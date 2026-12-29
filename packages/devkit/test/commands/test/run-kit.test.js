@@ -86,16 +86,22 @@ function installedPackage() {
 
 /**
  * Call runScopes over `root` (FOLDER by default) in a node of its own, its answer as that node's exit code.
- * @param {{paths?: string[], filter?: string}} options - What the verb hands runScopes besides the scope and its roots
+ * @param {{paths?: string[], filter?: string, prepare?: string}} options - What the verb hands runScopes besides the scope and its roots, its `prepare` as source
  * @param {object} [env] - Env vars that node runs with, over verbEnv's
  * @param {string} [root] - The target
  * @param {string} [cwd] - The folder that node runs in, the target by default
  * @returns {{status: number|null, output: string}}
  */
-function callRunScopes(options, env, root = FOLDER, cwd = root) {
-  const result = run(process.execPath, ['-e', runScopesCall(root, options)], { cwd, env: verbEnv(env) });
+function callRunScopes({ prepare, ...options }, env, root = FOLDER, cwd = root) {
+  const result = run(process.execPath, ['-e', runScopesCall(root, options, prepare)], { cwd, env: verbEnv(env) });
   return { status: result.status, output: stripVTControlCharacters(result.output) };
 }
+
+/** The source of a verb's prepare whose check answers `answer`, the check and the teardown each saying that it runs. */
+const checking = (answer) => `async () => ({
+  check: async () => { console.log('the check runs'); return ${JSON.stringify(answer)}; },
+  done: async () => console.log('the teardown runs'),
+})`;
 
 describe('the kit runner runScopes starts', () => {
   test('runs every suite in the folder, passes the runner\'s output through, and answers non-zero on a red run', () => {
@@ -140,6 +146,33 @@ describe('the kit runner runScopes starts', () => {
     assert.ok(marked(output, '✓', 'installed lane case'), output);
     assert.deepStrictEqual(totals(output), { passed: 1, failed: 0 }, output);
     assert.strictEqual(status, 0, output);
+  });
+
+  test('a check of the verb\'s own runs after the last suite and before the teardown, and fails a green run with its code', () => {
+    const { status, output } = callRunScopes({ paths: ['test/green.test.js'], prepare: checking({ exitCode: 1 }) });
+
+    assert.strictEqual(status, 1, output);
+    const steps = ['keep beta', 'the check runs', 'the teardown runs'].map((step) => output.indexOf(step));
+    assert.ok(steps[0] >= 0 && steps[0] < steps[1] && steps[1] < steps[2], output);
+  });
+
+  test('a check that answers no code leaves a green run 0, and one that finds a fault leaves a red run its own code', () => {
+    const green = callRunScopes({ paths: ['test/green.test.js'], prepare: checking() });
+    assert.ok(green.output.includes('the check runs'), green.output);
+    assert.strictEqual(green.status, 0, green.output);
+
+    const red = callRunScopes({ prepare: checking({ exitCode: 7 }) });
+    assert.strictEqual(red.status, callRunScopes({}).status, red.output);
+  });
+
+  test('a run that is stopped asks no check, and is still torn down', { skip: process.platform === 'win32' && 'no process groups on Windows' }, async (t) => {
+    const { verb } = await holdingVerb(t, '', checking({ exitCode: 1 }));
+    verb.child.kill('SIGTERM');
+    const { status } = await verb.done;
+
+    assert.strictEqual(status, 143, verb.output());
+    assert.ok(verb.output().includes('the teardown runs'), verb.output());
+    assert.ok(!verb.output().includes('the check runs'), verb.output());
   });
 
   test('a filter that matches no case still reaches the no-match file a root run handed this process', () => {

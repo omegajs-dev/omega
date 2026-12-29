@@ -274,6 +274,10 @@ describe('admin-slow-answers', () => {
 
   const WRITE = 'POST /omega/admin/firestore';
 
+  // The backend's answer to a save of `users/doc-1`: the date it put on it, which the page keeps
+  const DATED = { tag: 'admin/firebase' };
+  const WRITTEN = { json: { path: 'users/doc-1', metadata: DATED } };
+
   test('the explorer lists the collection that is open, however late the one before comes', async () => {
     const opened = await adminPage('firebase', COLLECTIONS);
     const { call, letGo } = opened;
@@ -300,23 +304,24 @@ describe('admin-slow-answers', () => {
     await press(opened, '#btn-back-to-list');
     await press(opened, '.btn-view-doc', 1);
 
-    write.resolve({ json: { path: 'users/doc-1' } });
+    write.resolve(WRITTEN);
     await call(({ visit }) => visit.answered());
 
     assert.deepStrictEqual(await shown(), ['users/doc-2', { of: 'users, too' }]);
     await press(opened, '#btn-back-to-list');
     await press(opened, '.btn-view-doc', 0);
-    assert.deepStrictEqual(await shown(), ['users/doc-1', { of: 'a save' }], 'and the list has what was saved');
+    assert.deepStrictEqual(await shown(), ['users/doc-1', { of: 'a save', metadata: DATED }], 'and the list has what was saved');
   });
 
   /**
    * The explorer with a save of `users/doc-1` under way, its editor still open.
+   * @param {Object<string, object>} [records] - What the database holds beside the collections, a document by its path.
    * @returns {Promise<object>} The page, with `answerSave(answer)`, the backend's to every save, which waits until then; it
    *   answers once the page has heard it.
    */
-  async function savingPage() {
+  async function savingPage(records) {
     const write = Promise.withResolvers();
-    const opened = await adminPage('firebase', COLLECTIONS, { [WRITE]: () => write.promise });
+    const opened = await adminPage('firebase', { ...COLLECTIONS, ...records }, { [WRITE]: () => write.promise });
     await press(opened, '[data-collection="users"]');
     await opened.letGo('users');
     await press(opened, '.btn-view-doc', 0);
@@ -358,11 +363,31 @@ describe('admin-slow-answers', () => {
     await press(opened, '#btn-edit-doc');
     await opened.call(() => { document.getElementById('doc-json-editor').value = 'typed since'; });
 
-    await opened.answerSave({ json: { path: 'users/doc-1' } });
+    await opened.answerSave(WRITTEN);
 
     assert.deepStrictEqual(await opened.call(() => ({
       isOpen: !document.getElementById('doc-editor-wrapper').classList.contains('d-none'), holds: document.getElementById('doc-json-editor').value,
     })), { isOpen: true, holds: 'typed since' });
+  });
+
+  test('the explorer keeps the document that is open as it is, and what is typed there, however late "Load it again" of the one before is answered', async () => {
+    const opened = await savingPage({ 'users/doc-1': { of: 'somebody else' } });
+    const { answerSave, call, letGo } = opened;
+    await answerSave({ status: 409, body: 'The document was changed meanwhile: read it again, then save once more' });
+    await press(opened, '#btn-reload-doc');
+    await press(opened, '#btn-back-to-list');
+    await press(opened, '.btn-view-doc', 1);
+    await press(opened, '#btn-edit-doc');
+    await call(() => { document.getElementById('doc-json-editor').value = 'typed since'; });
+
+    await letGo('users/doc-1');
+
+    assert.deepStrictEqual(await call(() => ({
+      open: document.getElementById('doc-detail-path').textContent,
+      viewer: JSON.parse(document.getElementById('doc-json-content').textContent),
+      isEditing: !document.getElementById('doc-editor-wrapper').classList.contains('d-none'),
+      holds: document.getElementById('doc-json-editor').value,
+    })), { open: 'users/doc-2', viewer: { of: 'users, too' }, isEditing: true, holds: 'typed since' });
   });
 
   for (const [meanwhile, goOn] of [

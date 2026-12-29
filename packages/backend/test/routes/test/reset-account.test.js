@@ -25,7 +25,7 @@ describe('Reset a seeded persona back to its seed (development/testing only)', (
     const { accounts, firestore, config } = await emulator();
     const http = (await emulator()).http.as('journey-flows-cancel');
     const uid = accounts['journey-flows-cancel'].uid;
-    const paidProduct = config.payment.products.find((product) => product.id !== 'basic' && product.prices);
+    const paidProduct = config.payment.products.find((product) => product.id !== 'basic' && product.unitAmount);
     const seededOrderId = '_test-order-journey-flows-cancel';
     const strayOrderId = '_test-order-journey-flows-cancel-stray';
 

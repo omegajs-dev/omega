@@ -1,14 +1,18 @@
+const crypto = require('crypto');
 const fetch = require('wonderful-fetch');
 const jetpack = require('fs-jetpack');
 const _ = require('lodash');
 const JSON5 = require('json5');
 const path = require('path');
-const mimeTypes = require('mime-types');
 const { parseJsonReply } = require('@omega.js/devkit/parse-json-reply');
 const { emptyTokens, buildTokens, addTokens } = require('../tokens.js');
-const { VALID_PROMPT_ROLES, normalizePrompt, loadContent } = require('../prompt.js');
+const { VALID_PROMPT_ROLES, normalizePrompt } = require('../prompt.js');
 const { parseToolArguments } = require('../tool-arguments.js');
+const { createParts } = require('../parts.js');
+const { loadAttachment } = require('./openai-attachment.js');
+const { readStream, textOf } = require('./openai-stream.js');
 const env = require('../../env.js');
+const { networkOf } = require('../../../helpers/address.js');
 const { projectUserForLog, redactTextForLog } = require('../../../helpers/log-redaction.js');
 
 // Constants
@@ -398,9 +402,7 @@ OpenAI.prototype.request = function (options) {
 
     // Format message
     options.message = options.message || {};
-    options.message.path = options.message.path || '';
-    options.message.content = options.message.content || options.message.content || '';
-    options.message.settings = options.message.settings || {};
+    options.message.content = options.message.content || '';
     options.message.attachments = options.message.attachments || [];
 
     // Format history
@@ -426,13 +428,11 @@ OpenAI.prototype.request = function (options) {
     // input (see formatMessages). The last user turn's text still feeds moderation.
     const useMessages = Array.isArray(options.messages) && options.messages.length > 0;
 
-    // Load prompt segments (one entry per role) and the user message
-    const promptSegments = useMessages ? [] : options.prompt.map((segment) => ({
-      role: segment.role,
-      content: loadContent(segment, _log),
-    }));
-    const message = useMessages ? lastUserText(options.messages) : loadContent(options.message, _log);
-    const user = options.user?.auth?.uid || ctx.request?.geolocation.ip || 'unknown';
+    // The prompt segments (one entry per role) and the user message, sent as they come:
+    // normalizeOptions() has read their files and filled their placeholders
+    const promptSegments = useMessages ? [] : options.prompt;
+    const message = useMessages ? lastUserText(options.messages) : options.message.content;
+    const user = safetyIdentifier(ctx, options.user);
 
     // Log
     for (const segment of promptSegments) {
@@ -440,17 +440,6 @@ OpenAI.prototype.request = function (options) {
     }
     _log('Message', message);
     _log('User', user);
-
-    // Check for errors
-    for (const segment of promptSegments) {
-      if (segment.content instanceof Error) {
-        return reject(ctx.report(`Error loading prompt[${segment.role}]: ${segment.content}`, {code: 400}));
-      }
-    }
-
-    if (message instanceof Error) {
-      return reject(ctx.report(`Error loading message: ${message}`, {code: 400}));
-    }
 
     // Moderate if needed (skipped in direct-messages mode when the last turn
     // carries no user text — e.g. a tool-result continuation turn)
@@ -484,13 +473,13 @@ OpenAI.prototype.request = function (options) {
 /**
  * Generate an image via OpenAI's image API. gpt-image-* always answers base64, never a URL.
  * @param {object} options
- * @param {string}  options.prompt           - The image description (required)
+ * @param {string}  options.prompt           - The image description (required); `options.n` is how many images (default 1)
  * @param {string} [options.model]           - Image model (default gpt-image-2)
  * @param {string} [options.size]            - 1024x1024 | 1536x1024 | 1024x1536 | auto (default 1024x1024)
  * @param {string} [options.quality]         - low | medium | high | auto (default medium)
  * @param {string} [options.background]      - transparent | opaque | auto
- * @param {number} [options.n]               - How many images (default 1)
- * @param {number} [options.timeout]         - ms (default 300000: image gen is slow); `options.log` traces the call
+ * @param {number} [options.timeout]        - ms (default 300000: image gen is slow); `options.log` traces the call
+ * @param {object} [options.user]            - The account the picture is for (default: the request's own)
  * @returns {Promise<{buffer, b64, mime, revisedPrompt, model, size, quality, raw}>} An array of those when n > 1
  */
 OpenAI.prototype.image = function (options) {
@@ -517,6 +506,7 @@ OpenAI.prototype.image = function (options) {
       size: options.size,
       quality: options.quality,
       n: options.n,
+      safety_identifier: safetyIdentifier(ctx, options.user),
     };
 
     // background is opt-in (transparent/opaque/auto)
@@ -568,6 +558,29 @@ OpenAI.prototype.image = function (options) {
   });
 };
 
+/**
+ * Who a request is for, as a code that names nobody. OpenAI stops one abuser by it, and not
+ * the whole brand.
+ * @param {object} ctx - The request's context.
+ * @param {object} [user] - The account the request is for (default: the request's own).
+ * @returns {string|undefined} The account's id, a keyed hash of the visitor's network, or the id
+ *   of a visitor's background job. Nothing for work nobody asked for, or for a visitor of a
+ *   backend with no OMEGA_ADMIN_KEY.
+ */
+function safetyIdentifier(ctx, user) {
+  const id = user?.auth?.uid || ctx.callerId;
+
+  if (id !== ctx.request?.geolocation.ip) {
+    return id === 'unknown' ? undefined : id;
+  }
+
+  const key = ctx.omega.env.get('OMEGA_ADMIN_KEY');
+
+  // Keyed, since there are few enough addresses to try a plain hash of each. One home's
+  // devices are one visitor, as the usage counter takes them
+  return key ? crypto.createHmac('sha256', key).update(networkOf(id)).digest('hex') : undefined;
+}
+
 function tryParse(content) {
   try {
     return JSON5.parse(content);
@@ -601,69 +614,6 @@ function resolveSchema(schema, _log) {
 
   const raw = jetpack.read(filePath);
   return JSON5.parse(raw);
-}
-
-function loadAttachment(type, content, _log) {
-  if (!content) {
-    return null;
-  }
-
-  _log('Loading attachment:', type, content.substring(0, 100));
-
-  // Handle remote URLs (https://, http://)
-  if (content.startsWith('http://') || content.startsWith('https://')) {
-    _log('Remote URL detected:', content);
-    return {
-      contentType: 'url',
-      data: content
-    };
-  }
-
-  // Handle base64 data URLs (data:image/png;base64,...)
-  if (content.startsWith('data:')) {
-    _log('Base64 data URL detected');
-    return {
-      contentType: 'base64',
-      data: content
-    };
-  }
-
-  // Handle local file paths - need to read and convert to base64
-  try {
-    const exists = jetpack.exists(content);
-    if (!exists) {
-      throw new Error(`File not found: ${content}`);
-    }
-    if (exists === 'dir') {
-      throw new Error(`Path is a directory: ${content}`);
-    }
-
-    _log('Local file detected, reading:', content);
-
-    // Read file as buffer
-    const fileBuffer = jetpack.read(content, 'buffer');
-    if (!fileBuffer) {
-      throw new Error(`Failed to read file: ${content}`);
-    }
-
-    // Get MIME type from file extension
-    const mimeType = mimeTypes.lookup(content) || 'application/octet-stream';
-    _log('Detected MIME type:', mimeType);
-
-    // Convert to base64 data URL
-    const base64Data = fileBuffer.toString('base64');
-    const dataUrl = `data:${mimeType};base64,${base64Data}`;
-
-    _log('Converted to base64 data URL, length:', dataUrl.length);
-    return {
-      contentType: 'base64',
-      data: dataUrl
-    };
-
-  } catch (error) {
-    _log('Error loading attachment:', error.message);
-    throw new Error(`Failed to load attachment: ${error.message}`);
-  }
 }
 
 function formatMessageContent(content, attachments, _log, mode = 'responses', role = 'user') {
@@ -898,8 +848,11 @@ function attemptRequest(options, self, promptSegments, message, user, moderation
   // Log
   _log(`Request ${attempt.count}/${retries}`);
 
+  // The parts of this attempt: another one begins its answer anew
+  const parts = options.onPart ? createParts(options) : null;
+
   // Request
-  makeRequest('responses', options, self, promptSegments, message, user, _log)
+  makeRequest('responses', options, self, promptSegments, message, user, _log, parts)
   .then((r) => {
     // { status, incomplete_details,
     //   output: [{ type: 'message', role, content: [{ type: 'output_text', text, annotations }] }],
@@ -912,10 +865,7 @@ function attemptRequest(options, self, promptSegments, message, user, moderation
     const content = output.find((o) => o.type === 'message')?.content || [];
 
     // Trim and combine all output text
-    const outputText = content
-      .filter((c) => c.type === 'output_text')
-      .map((c) => c.text.trim())
-      .join('\n').trim();
+    const outputText = textOf(content);
 
     // Set token counts + prices from THIS response, then roll them into the
     // instance counter — the caller gets its own usage, never a running total
@@ -950,6 +900,7 @@ function attemptRequest(options, self, promptSegments, message, user, moderation
       // Parse a JSON response if needed, never on a tool-call turn, where empty
       // text is the normal intermediate state (the caller continues the loop)
       const parsed = options.response === 'json' && !toolCalls.length ? parseJsonReply(outputText, 'openai') : outputText;
+      parts?.end(parsed);
 
       // Return
       return resolve({
@@ -977,14 +928,14 @@ function attemptRequest(options, self, promptSegments, message, user, moderation
   .catch((e) => {
     const parsed = tryParse(e.message)?.error || {};
     const type = parsed?.type || '';
-    const message = parsed?.message || e.message;
+    const reason = parsed?.message || e.message;
 
     // Log
-    ctx.error(`Error requesting (type=${type}, message=${redactTextForLog(message)})`, redactTextForLog(e));
+    ctx.error(`Error requesting (type=${type}, message=${redactTextForLog(reason)})`, redactTextForLog(e));
 
     // Check for invalid request error
     if (type === 'invalid_request_error') {
-      return reject(ctx.report(message, {code: 400}));
+      return reject(ctx.report(reason, {code: 400}));
     }
 
     // Retry
@@ -997,7 +948,8 @@ function attemptRequest(options, self, promptSegments, message, user, moderation
   });
 }
 
-function makeRequest(mode, options, self, promptSegments, message, user, _log) {
+// `parts` hears the reply as it is written, and has it sent as a stream
+function makeRequest(mode, options, self, promptSegments, message, user, _log, parts = null) {
   return new Promise(async function(resolve, reject) {
     const request = {
       url: '',
@@ -1024,7 +976,6 @@ function makeRequest(mode, options, self, promptSegments, message, user, _log) {
       request.body = {
         model: MODERATION_MODEL,
         input: input,
-        user: user,
       }
     } else if (mode === 'responses') {
       // Format input for the Responses API — direct-messages mode maps the
@@ -1039,7 +990,7 @@ function makeRequest(mode, options, self, promptSegments, message, user, _log) {
       request.body = {
         model: options.model,
         input: history,
-        user: user,
+        safety_identifier: user,
         max_output_tokens: options.maxTokens,
         text: resolveFormatting(options),
       }
@@ -1068,8 +1019,15 @@ function makeRequest(mode, options, self, promptSegments, message, user, _log) {
       }
     }
 
+    if (parts) {
+      request.response = 'raw';
+      request.body.stream = true;
+    }
+
     // Request
-    await fetch(request.url, request)
+    const sent = fetch(request.url, request);
+
+    await (parts ? readStream(sent, { onText: parts.text, timeout: options.timeout }) : sent)
     .then(async (r) => {
       // Log raw response
       _log('Response RAW', JSON.stringify(r, null, 2));
@@ -1164,7 +1122,7 @@ module.exports = OpenAI;
 module.exports._internals = {
   MODEL_TABLE,
   normalizePrompt,
-  loadContent,
+  safetyIdentifier,
   formatHistory,
   formatMessages,
   normalizeToolEntry,

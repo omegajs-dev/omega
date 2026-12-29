@@ -26,7 +26,9 @@ The plugin has one name, `omega` (plugin id `omega@omega`), declared by the repo
 
 A marketplace pointed at a checkout loads in place, so an edit here is live at the next session start, or mid-session with `/reload-plugins`; `claude --plugin-dir ./agent-plugins/claude` is only for same-session iteration. The GitHub copy follows releases: `plugin.json`'s `version` is the family version, the release check holds the two together, and `omega manage` runs `claude plugin marketplace update omega` and `claude plugin update omega@omega` when the installed copy is older than the brand's OMEGA. The whole contract: [docs/shared/agent-docs.md](../../docs/shared/agent-docs.md#the-omega-plugin-reaches-every-machine-from-the-right-place).
 
-**The plugin must keep working with older brands.** A brand on an older OMEGA loads the newest published plugin, so a hook never assumes the installed framework's layout: when what it reads is not there, it allows the action. The guard hook below is the one hook that reads an installed framework's layout, and it fails open on a missing one; `scripts/agent-plugins-guard.test.js` holds that.
+**The plugin must keep working with older brands.** A brand on an older OMEGA loads the newest published plugin, so a hook never assumes the installed framework's layout: when what it reads is not there, it allows the action.
+
+- The guard, the address hook and the fields hook below read an installed framework, and each fails open on a missing one. Their suites hold that.
 
 ## Layout
 
@@ -37,7 +39,7 @@ agent-plugins/
     ├── .mcp.json                    the one MCP declaration — the @omega.js/mcp-router endpoint
     ├── mcp-router-launch.js         the launcher it names: the router from this folder, then the open project, else an empty tool list
     ├── README.md                    this file
-    ├── hooks/                       hooks.json, the inject/gate/guard/npx/shape/quality hooks, and lib/ (the shared scope guard, skill map, and gate-marker naming)
+    ├── hooks/                       hooks.json, the inject/gate/guard/address/fields/npx/shape/quality hooks, and lib/ (the shared scope guard, skill map, gate-marker naming, and the reader of a list omega ships)
     └── skills/                      the skills, one directory each (see skills/README.md)
 ```
 
@@ -145,6 +147,59 @@ What is exempt is exempt by name, and each name is traceable to a document:
 `omega customize` closes the loop from the other side: materializing a file writes the `omega:consumer-override:` marker into its own provenance header (`packages/web/src/overrides.js` `provenanceHeader()`), so the sanctioned way to take a copy produces a file the guard already accepts.
 
 The monorepo itself is exempt — `packages/` is the framework's own source and `brands/` are the crew's fixtures — found by walking to the git root for a manifest named `omega` beside a `packages/` directory, which is what keeps a brand fixture from answering first. Everything else fails open: no `jq`, no brand root, no framework in the target's manifest, no install to read, and the write goes through. Covered by `scripts/agent-plugins-guard.test.js`.
+
+## The address hook
+
+A brand's API lives at `api.<brand>`, behind Cloudflare, with its firewall, its limits and its logs. A call to a function's raw address goes around all three. `hooks/address/run.sh` runs on `PreToolUse` (`Write|Edit`) beside the guard and refuses a write that adds one, in a brand and in omega itself:
+
+```
+omega:address: <file> would call a function by its raw address (<found>), which goes around Cloudflare.
+This brand's own backend: omega.request('/route'), or omega.getApiUrl() on the backend.
+```
+
+- The lines under the first one name the right way for each case: the brand's own backend, another brand, an outside service, and work that takes longer than 60 seconds.
+- **One list says what to look for and what to use instead**, devkit's [`function-addresses.json`](../../packages/devkit/src/function-addresses.json). The hook reads it from omega's own source here, and in a brand from the omega installed there. The [check every target runs](../../docs/backend/environment-detection.md#never-a-functions-raw-address) and omega's own suite read the same file.
+- It looks for an address on `cloudfunctions.net` or `run.app`, a whole address on `web.app` or `firebaseapp.com`, Firebase's `httpsCallable`, and the names `getFunctionsUrl`, `project.functionsUrl` and `OMEGA_FUNCTIONS_URL`.
+- It compares the whole file before the write with the whole file after it, and refuses when there are more after. A file that holds one can still be edited, and one can be taken out.
+- **What passes**: a script, an `.html` or a `.liquid` file is looked at, and every other kind passes. So does a test: a `*.test.*` file, or one under a folder named `test`.
+- A brand's own `workers/` folder, and its company's, may name a function's raw address, since that call comes from Cloudflare itself. omega's own exceptions stand in the list's `allow`, each with its reason.
+- **A comment passes in both.** The hook goes line by line: a comment behind code still counts there, and so does the middle line of a block comment that opens with no `*`. The check of a target passes those too.
+- **What it does not see**, so a review looks for it: an address put together from parts, one read from a config or a `.env`, and a file a shell command wrote. The check finds that file at the next `omega dev`, `build`, `test` or `deploy`.
+- No marker and no variable switches it off. It fails open: no `jq`, a project without omega, or an omega with no such list, and the write goes through.
+- Covered by `scripts/agent-plugins-address.test.js`. `scripts/function-addresses.test.js` holds omega's own source to the same list, and fails on an exception that is no longer needed.
+
+## The fields hook
+
+[The fields every document shares](../../docs/backend/firestore.md#the-fields-every-document-shares) have one name in every OMEGA database, such as `owner` for a document's person. `hooks/fields/run.sh` runs on `PreToolUse` (`Write|Edit`) beside the address hook and refuses a write that brings another name in, in a brand and in omega itself:
+
+```
+omega:fields: <file> names userId, which is called owner in every OMEGA database.
+The id of the person the document belongs to, or null when it belongs to nobody.
+The list: packages/config/src/records.json in omega. Docs: docs/backend/firestore.md.
+```
+
+- **One list says the names**, config's [`records.json`](../../packages/config/src/records.json). The hook reads it from omega's own source here, and in a brand from the omega installed there. [A new field](../../docs/backend/firestore.md#a-field-for-the-list) is one entry in it.
+- [`omega test`](../../docs/backend/test-framework.md#the-check-of-the-documents) holds the stored documents to the same file.
+- What it reads goes by the kind of file:
+
+| File | What it reads |
+|---|---|
+| A script, a page's and a test's too | The field that `.where()`, `.orderBy()` and `.orderByChild()` ask for. The first level of an object that `.set()`, `.create()`, `.add()` or `.update()` stores on a document, a batch, a transaction or a writer, or `.push()` behind a `.ref()` |
+| `firestore.rules` | A field of a document's data, behind a dot, in brackets or in `.get('...')`, and a list of keys |
+| `database.rules.json` | `child('...')`, `orderByChild` and `.indexOn`, outside omega's own block |
+| `firestore.indexes.json` | `fieldPath` |
+
+- **It knows a document by the last word of its name**: `ref`, `doc`, `collection`, `subcollection`, `batch` or `transaction`, as in `userRef`. `t`, `tx`, `txn` and `trx` count too.
+  - Of the writers it knows `writer`, `bulkWriter`, `batchWriter`, `dbWriter` and `firestoreWriter`.
+  - A part of a page is no document, such as `formRef`, `inputRef` or `modalRef`. Neither is a kind of file: `pdfDoc`, `xmlDoc`, `htmlDoc`, `svgDoc` or `iframeDoc`.
+- **Some names are wrong only beside a person's id**, a value that ends in `uid`, `userId` or `ownerId`: `author: user.uid` is refused, and `author: 'Ada'` passes.
+- It compares the whole file before the write with the whole file after it, and refuses when there are more after. A file that holds one can still be edited, and one can be taken out.
+- **What passes**: a comment, every other kind of file, a call that stores no document (`ctx.respond({ uid })`), and a name below the first level (`auth: { uid }`).
+- **What it does not see**, so a review looks for it: an object put together before the call that stores it, and a file a shell command wrote. `omega test` finds what the suites store of them.
+  - Nor a store on a name that does not say it is a document. A stored form in `formRef`, any other writer, and `userref` in one word are such names.
+- Nor does it know the id a document stands under, so `docId` with that id in it is for `omega test` alone.
+- No marker and no variable switches it off. It fails open: no `jq`, a project without omega, or an omega with no such list, and the write goes through.
+- Covered by `scripts/agent-plugins-fields.test.js`.
 
 ## The npx hook
 

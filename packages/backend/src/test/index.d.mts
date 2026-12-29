@@ -69,8 +69,21 @@ interface ProductMeta {
   stripeProductId: string;
   frequency: string | null;
   interval: string | null;
-  price: number;
+  unitAmount: number;
   trial: any;
+}
+
+interface EndedJob {
+  id: string;
+  status: string;
+  progress: any;
+  result: any;
+  error: string | null;
+}
+
+interface JobOptions {
+  uid?: string;
+  files?: Record<string, string | Buffer>;
 }
 
 interface Emulator {
@@ -78,6 +91,7 @@ interface Emulator {
   accounts: Record<string, Account> | null;
   firestore: FirestoreHelper;
   cron: { run(functionName: string): Promise<void> };
+  jobs: { run(name: string, data?: object, options?: JobOptions): Promise<EndedJob> };
   admin: Admin;
   omega: any;
   ctx: any;

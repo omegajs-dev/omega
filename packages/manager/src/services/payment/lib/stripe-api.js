@@ -89,11 +89,11 @@ class StripeAPI {
   /**
    * Create a recurring price on a subscription cadence's billing unit; any other cadence throws
    */
-  async createRecurringPrice(productId, amount, interval, currency = 'usd') {
+  async createRecurringPrice(productId, unitAmount, interval, currency) {
     return this.stripe.prices.create({
       product: productId,
-      unit_amount: Math.round(amount * 100), // Stripe uses cents
-      currency,
+      unit_amount: unitAmount,
+      currency: currency.toLowerCase(),
       recurring: {
         interval: intervalFor(interval),
       },
@@ -103,11 +103,11 @@ class StripeAPI {
   /**
    * Create a one-time price
    */
-  async createOneTimePrice(productId, amount, currency = 'usd') {
+  async createOneTimePrice(productId, unitAmount, currency) {
     return this.stripe.prices.create({
       product: productId,
-      unit_amount: Math.round(amount * 100),
-      currency,
+      unit_amount: unitAmount,
+      currency: currency.toLowerCase(),
     });
   }
 

@@ -11,7 +11,7 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
-const { billingStates, paidAccount, FREE_ACCOUNT } = require('../../../lib/billing-page.js');
+const { billingPage, billingStates, paymentConfig, paidAccount, FREE_ACCOUNT } = require('../../../lib/billing-page.js');
 
 const HOUR_FROM_NOW = Math.floor(Date.now() / 1000) + 3600;
 const TERM_END = Math.floor(Date.now() / 1000) + (86400 * 20);
@@ -39,6 +39,13 @@ function row({ dateLabel, date, amount, cadence }) {
     cadence: cadence || 'Unknown',
     cadenceClass: cadence ? INK : MUTED,
   };
+}
+
+/** The card of `account` at a brand that sells in euros, once it is drawn. */
+async function inEuros(account) {
+  const payment = { ...paymentConfig(), currency: 'EUR' };
+
+  return (await billingPage(account, { payment, config: { payment } })).flow();
 }
 
 describe('billing-actions', () => {
@@ -132,15 +139,20 @@ describe('billing-actions', () => {
       },
       {
         what: 'a price with no recorded cadence places the cadence alone',
-        account: paidAccount({ status: 'active', expires: { timestampUNIX: TERM_END }, payment: { price: 10, provider: 'stripe' } }),
+        account: paidAccount({ status: 'active', expires: { timestampUNIX: TERM_END }, payment: { unitAmount: 1000, currency: 'USD', provider: 'stripe' } }),
         details: row({ dateLabel: 'Renews', date: shown(TERM_END), amount: '$10.00', cadence: '' }),
+      },
+      {
+        what: 'somebody on an older price sees what they pay, never the plan\'s price of today',
+        account: paidAccount({ status: 'active', expires: { timestampUNIX: TERM_END }, payment: { frequency: 'monthly', unitAmount: 799, currency: 'USD', provider: 'stripe' } }),
+        details: row({ dateLabel: 'Renews', date: shown(TERM_END), amount: '$7.99', cadence: 'Monthly' }),
       },
       {
         // The QA persona _test-journey-flows-cancel: a live subscription whose
         // doc carries neither price nor frequency. Both unknown slots still
         // render, never one date beside a blank half-row.
         what: 'the hollow persona places BOTH unknown slots and still dates the renewal',
-        account: paidAccount({ status: 'active', expires: { timestampUNIX: TERM_END }, payment: { price: 0, frequency: null, provider: 'test' } }),
+        account: paidAccount({ status: 'active', expires: { timestampUNIX: TERM_END }, payment: { unitAmount: 0, frequency: null, provider: 'test' } }),
         details: row({ dateLabel: 'Renews', date: shown(TERM_END), amount: '', cadence: '' }),
       },
       {
@@ -172,12 +184,12 @@ describe('billing-actions', () => {
       },
       {
         what: 'a flat amount reads in the brand currency',
-        account: paidAccount({ status: 'active', discount: { valid: true, code: 'WINBACK10OFF', amount: 10, duration: 'once' } }),
+        account: paidAccount({ status: 'active', discount: { valid: true, code: 'WINBACK10OFF', unitAmount: 1000, duration: 'once' } }),
         discount: { show: true, label: '$10.00 off', when: 'Applied to your next month' },
       },
       {
         what: 'an annual subscription is told about its next YEAR',
-        account: paidAccount({ status: 'active', payment: { frequency: 'annually', price: 100, provider: 'stripe' }, discount: { valid: true, code: 'WINBACK50', percent: 50, duration: 'once' } }),
+        account: paidAccount({ status: 'active', payment: { frequency: 'annually', unitAmount: 10000, currency: 'USD', provider: 'stripe' }, discount: { valid: true, code: 'WINBACK50', percent: 50, duration: 'once' } }),
         discount: { show: true, label: '50% off', when: 'Applied to your next year' },
       },
       {
@@ -203,5 +215,22 @@ describe('billing-actions', () => {
     const states = await billingStates(cases.map(({ account }) => account));
 
     cases.forEach(({ what, discount }, index) => assert.deepStrictEqual(states[index].discount, discount, what));
+  });
+
+  test('a brand in euros shows what the plan costs, and what comes off it, in euros', async () => {
+    const account = paidAccount({
+      payment: { frequency: 'monthly', unitAmount: 1000, currency: 'EUR', provider: 'stripe', resourceId: 'sub_live_premium' },
+      discount: { valid: true, code: 'WINBACK10OFF', unitAmount: 1000, duration: 'once' },
+    });
+    const { state } = await inEuros(account);
+
+    assert.deepStrictEqual([state.details.amount, state.discount.label], ['€10.00', '€10.00 off']);
+  });
+
+  test('a brand in euros shows somebody on a dollar plan their dollars, and offers them no change of plan', async () => {
+    const { state } = await inEuros(paidAccount({ payment: { frequency: 'monthly', unitAmount: 999, currency: 'USD', provider: 'stripe', resourceId: 'sub_live_premium' } }));
+
+    assert.strictEqual(state.details.amount, '$9.99');
+    assert.deepStrictEqual([state.buttons.change, state.buttons.cancel], [false, true]);
   });
 });

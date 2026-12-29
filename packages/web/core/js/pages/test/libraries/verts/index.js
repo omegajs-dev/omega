@@ -9,7 +9,6 @@
  */
 
 // Libraries
-import { replaceChildren } from '@omega.js/client/modules/dom.js';
 import omega from '@omega.js/web/runtime';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 
@@ -47,22 +46,11 @@ function addReloadButton($host) {
 }
 
 /**
- * Tear the slot's unit down and re-mount it: destroy the live unit (its
- * message listeners and timers outlive the DOM otherwise), empty the host,
- * clear the mount latch, then hand the element back to the module.
+ * End the slot's unit and mount it anew, both through the module.
  * @param {Element} $host - the .omega-vert-unit element
  */
 function reloadUnit($host) {
-  const unit = $host.__omegaVertUnit;
-
-  if (unit && typeof unit.destroy === 'function') {
-    unit.destroy();
-  }
-
-  replaceChildren($host);
-  $host.__omegaVertUnit = null;
-  $host.__omegaVertMounted = false;
-
+  omega.verts.unmount($host);
   omega.verts.mount($host);
 
   logger.log('slot re-mounted', $host.getAttribute('data-omega-vert-size') || 'unsized');

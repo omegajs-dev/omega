@@ -15,6 +15,7 @@ const JSON5 = require('json5');
 const { parseFeed, extractArticleContent } = require('./feed-parser.js');
 const env = require('../env.js');
 const { redactTextForLog } = require('../../helpers/log-redaction.js');
+const { shuffle } = require('@omega.js/client/modules/shuffle.js');
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36';
@@ -437,10 +438,6 @@ async function resolveSources({ sources, count, categories, admin, omega, ctx, s
   ctx.log(`resolveSources(): Resolved ${resolved.length}/${count} sources`);
 
   return resolved;
-}
-
-function shuffle(array) {
-  return [...array].sort(() => Math.random() - 0.5);
 }
 
 // ── Firestore tracking ──────────────────────────────────────────────

@@ -8,8 +8,10 @@
  * is refused here rather than half-sold — the checkout hides the crypto button
  * on a plan for the same reason.
  */
+const { toDecimal, moneyText } = require('@omega.js/config/amounts');
 const { instanceEnv } = require('../../../../libraries/env.js');
 const { chargeableAmount } = require('../../../../libraries/payment/discount-codes.js');
+const { brandCurrency } = require('../../../../libraries/payment/money.js');
 const CoinbaseLib = require('../../../../libraries/payment/providers/coinbase.js');
 
 module.exports = {
@@ -36,7 +38,7 @@ module.exports = {
       throw new Error(`Product ${product.id} is archived`);
     }
 
-    const listPrice = product.prices?.once;
+    const listPrice = product.unitAmount?.once;
 
     if (!listPrice) {
       throw new Error(`No one-time price configured for ${product.id}`);
@@ -45,7 +47,8 @@ module.exports = {
     // Coinbase has no coupon object, so a validated coupon has to come off the price
     // here, or the buyer pays in full while the confirmation page quotes the discounted
     // amount. A code that covers the whole price is refused: no $0.00 charge exists.
-    const amount = chargeableAmount(listPrice, discount, { provider: 'coinbase' });
+    const currency = brandCurrency(ctx.omega?.config);
+    const unitAmount = chargeableAmount(listPrice, discount, { provider: 'coinbase', currency });
 
     const brandName = ctx.omega?.config?.brand?.name || product.name || productId;
 
@@ -54,8 +57,8 @@ module.exports = {
       description: product.description || brandName,
       pricing_type: 'fixed_price',
       local_price: {
-        amount: amount.toFixed(2),
-        currency: 'USD',
+        amount: toDecimal(unitAmount, currency),
+        currency: currency,
       },
       // Coinbase Commerce metadata is a flat string map, and it is the ONLY place
       // this purchase's identifiers live — the webhook pipeline reads uid and
@@ -77,7 +80,7 @@ module.exports = {
       throw new Error('Coinbase Commerce charge created but no hosted_url returned');
     }
 
-    ctx.log(`Coinbase charge created: id=${charge.id}, code=${charge.code}, amount=${chargeParams.local_price.amount}`);
+    ctx.log(`Coinbase charge created: id=${charge.id}, code=${charge.code}, amount=${moneyText(unitAmount, currency)}`);
 
     return {
       id: charge.id,

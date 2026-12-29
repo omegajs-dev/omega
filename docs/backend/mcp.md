@@ -22,9 +22,10 @@ Admin sees ALL tools. User sees `user` + `public`. Unauthenticated connections g
 
 Over HTTP the connection's role is its caller's, resolved ONCE per request through `Context.authenticate()`: the admin key, or an account whose doc carries `roles.admin`, is `admin`; any other account's `api.privateKey` is `user`; a token that matches no account is `public`.
 
-- **A caller that cannot be looked up gets a 503, never the tools of a visitor** ([the rule](common-operations.md#when-the-caller-cannot-be-looked-up)). It is a JSON-RPC error (`-32603`) that says to try again. Every other error there is a 500.
+- **A caller that cannot be looked up gets a 503, never the tools of a visitor** ([the rule](common-operations.md#when-the-caller-cannot-be-looked-up)). It is a JSON-RPC error (`-32603`) that says to try again.
+- **An account that is turned off gets a 401 in the same form**, `This account has been disabled. Please contact support.` ([the rule](common-operations.md#an-account-that-is-turned-off)). It is a line of the log and no error report. Every other error there is a 500.
 - The admin key is looked up as an API key too, so an admin connection gets the 503 as well while the database fails.
-- The token exchange below answers `server_error` with a 503 when the account cannot be read. A sign-in that is not good gets `invalid_grant` with a 401.
+- The token exchange below answers `server_error` with a 503 when the account cannot be read. A sign-in that is not good gets `invalid_grant` with a 401, and so does one of an account that is turned off: no key is given or made.
 - Each such server fault reaches the error reports once.
 
 ## Available Tools (33)
@@ -32,7 +33,7 @@ Over HTTP the connection's role is its caller's, resolved ONCE per request throu
 | Tool | Role | Route | Description |
 |------|------|-------|-------------|
 | `firestore_read` | admin | `GET /omega/admin/firestore` | Read a Firestore document by path |
-| `firestore_write` | admin | `POST /omega/admin/firestore` | Write/merge a Firestore document |
+| `firestore_write` | admin | `POST /omega/admin/firestore` | Write/merge a Firestore document. `merge: false` replaces it whole, and `before` with it [loses nothing newer](firestore.md#the-raw-database-routes) |
 | `firestore_delete` | admin | `DELETE /omega/admin/firestore` | Delete a Firestore document, never an account's |
 | `firestore_query` | admin | `POST /omega/admin/firestore/query` | Query a collection with where/orderBy/limit |
 | `send_email` | admin | `POST /omega/admin/emails` | Send transactional email via SendGrid |
@@ -41,7 +42,7 @@ Over HTTP the connection's role is its caller's, resolved ONCE per request throu
 | `get_subscription` | user | `GET /omega/user/subscription` | Get subscription info for a user |
 | `sync_users` | admin | `POST /omega/admin/users/sync` | Sync user data across systems |
 | `list_users` | admin | `GET /omega/admin/users` | List users newest-first with the Auth join (providers, verified, disabled, last sign-in), page by page, or read one by `uid` or `email`, its record without its secrets |
-| `update_user` | admin | `PUT /omega/admin/users` | [Change a user's](common-operations.md#change-an-account) plan, the day it ends or their roles, or turn their sign-in off and on |
+| `update_user` | admin | `PUT /omega/admin/users` | [Change a user's](common-operations.md#change-an-account) plan, the day it ends or their roles, or turn their account off and on |
 | `list_campaigns` | admin | `GET /omega/marketing/campaigns` | List marketing campaigns |
 | `create_campaign` | admin | `POST /omega/marketing/campaigns` | Create a marketing campaign |
 | `get_stats` | admin | `GET /omega/admin/stats` | Get system statistics |
@@ -56,8 +57,8 @@ Over HTTP the connection's role is its caller's, resolved ONCE per request throu
 | `delete_contact` | admin | `DELETE /omega/marketing/contacts` | Remove a marketing contact |
 | `run_cron` | admin | `POST /omega/admin/cron/run` | Trigger one of the framework's cron jobs by ID, such as `daily/reset-usage` |
 | `list_posts` | admin | `GET /omega/admin/posts` | List the blog posts newest-first, page by page, or read one by `path` |
-| `create_post` | admin | `POST /omega/admin/posts` | Create a blog post |
-| `update_post` | admin | `PUT /omega/admin/posts` | Update an existing blog post |
+| `create_post` | admin | `POST /omega/admin/posts` | Create a blog post, its pictures stored beside it. An address a post has already is [refused](admin-post-route.md#one-address-one-post) |
+| `update_post` | admin | `PUT /omega/admin/posts` | [Change a blog post](admin-post-route.md#editing-a-post): each field that is sent, its pictures included. Its address stays |
 | `delete_post` | admin | `DELETE /omega/admin/posts` | Delete a blog post and its pictures, by its file's path |
 | `get_post` | public | `GET /omega/content/posts` | Fetch a post's markdown + frontmatter by URL (pairs with `update_post`) |
 | `create_backup` | admin | `POST /omega/admin/backups` | Create a Firestore backup, in production alone |

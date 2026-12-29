@@ -10,6 +10,7 @@
  * pipeline processes into the plan-changed transition.
  */
 const { instanceEnv } = require('../../../../libraries/env.js');
+const { brandCurrency } = require('../../../../libraries/payment/money.js');
 const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
 
 module.exports = {
@@ -28,7 +29,7 @@ module.exports = {
     const env = instanceEnv(ctx.omega);
     const stripe = StripeLib.init({ env });
 
-    const priceId = await StripeLib.resolvePriceId(product, productType, frequency, { env });
+    const priceId = await StripeLib.resolvePriceId(product, productType, frequency, { currency: brandCurrency(ctx.omega?.config), env });
 
     // The item being replaced — read from the live subscription, never assumed
     const current = await stripe.subscriptions.retrieve(resourceId);

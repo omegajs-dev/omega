@@ -17,6 +17,9 @@ const { bareSpecifiers, packageName } = require('./load-forms.js');
 // Both spellings of every built-in: `require('fs')` and `require('node:fs')`.
 const BUILTINS = new Set([...builtinModules, ...builtinModules.map((name) => `node:${name}`)]);
 
+// What omega's own import names begin with, such as `omega:main`: its bundler resolves them
+const OWN_NAMES = 'omega:';
+
 // Build output, vendored trees and the archive dirs a port leaves behind: none
 // of them is source this project ships, and scanning them reports findings
 // nobody can act on.
@@ -27,12 +30,13 @@ const SKIP_DIRS = ['node_modules', 'dist', '_site', '_legacy', '_backup', '.git'
 const MANIFEST_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
 
 /**
- * Every `.js` file under a dir, build output and archive dirs skipped.
+ * Every file of the given kinds under a dir, build output and archive dirs skipped.
  *
  * @param {string} dir
+ * @param {string[]} [extensions] - The kinds, each with its dot.
  * @returns {string[]} Absolute paths, sorted.
  */
-function collectScriptFiles(dir) {
+function collectScriptFiles(dir, extensions = ['.js']) {
   const files = [];
   const walk = (current) => {
     for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
@@ -43,7 +47,7 @@ function collectScriptFiles(dir) {
         continue;
       }
 
-      if (entry.isFile() && path.extname(entry.name) === '.js') files.push(full);
+      if (entry.isFile() && extensions.includes(path.extname(entry.name))) files.push(full);
     }
   };
 
@@ -102,7 +106,7 @@ function collectBareRequires(root, options = {}) {
     const seen = new Set();
 
     for (const { specifier, index } of bareSpecifiers(source)) {
-      if (BUILTINS.has(specifier)) continue;
+      if (BUILTINS.has(specifier) || specifier.startsWith(OWN_NAMES)) continue;
 
       const name = packageName(specifier);
       if (aliases.includes(name)) continue;
@@ -157,4 +161,4 @@ function nudgeBareRequires({ root, srcDir, frameworkRoot, aliases, door, warn })
   return findings;
 }
 
-module.exports = { collectBareRequires, formatBareRequire, nudgeBareRequires };
+module.exports = { collectScriptFiles, collectBareRequires, formatBareRequire, nudgeBareRequires };

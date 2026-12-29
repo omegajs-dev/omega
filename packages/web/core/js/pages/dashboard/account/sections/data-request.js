@@ -7,6 +7,7 @@ import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import omega from '@omega.js/web/runtime';
 import { event } from '__main_assets__/js/libs/analytics.js';
 import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
+import { saveFile } from '__main_assets__/js/libs/save-file.js';
 
 let formManager = null;
 let downloadFormManager = null;
@@ -83,10 +84,10 @@ function setupDownloadButton() {
     const { uid } = omega.auth.user;
     const response = await omega.request(`/omega/user/data-request/download`, {
       method: 'GET',
-      timeout: 60000,
+      timeout: ANSWER_TIMEOUT,
     });
 
-    if (response.error || !response.data) {
+    if (response.error || !response.url) {
       throw new Error(response.message || 'Failed to download data.');
     }
 
@@ -97,16 +98,7 @@ function setupDownloadButton() {
 
     trackDataRequest('download');
 
-    // Trigger file download
-    const blob = new Blob([JSON.stringify(response.data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const $a = document.createElement('a');
-    $a.href = url;
-    $a.download = `my-data-${new Date().toISOString().split('T')[0]}.json`;
-    document.body.appendChild($a);
-    $a.click();
-    document.body.removeChild($a);
-    URL.revokeObjectURL(url);
+    saveFile(response.url);
   });
 }
 

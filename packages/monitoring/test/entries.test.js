@@ -16,6 +16,7 @@ const node = require('../src/node.js');
 const main = require('../src/main.js');
 const renderer = require('../src/renderer.js');
 const preload = require('../src/preload.js');
+const { CUT_TRACE, sentTrace } = require('./lib/trace.js');
 
 const DSN = 'https://key@o1.ingest.sentry.io/1';
 
@@ -66,6 +67,9 @@ const PRIVATE = {
   cookie: '__session=made-up-session',
   'omega-edge-key': 'made-up-edge-key',
 };
+
+// What the visitor asks for, a person's own words behind the question mark
+const ASKED = '/omega/user?email=ada@brand.test';
 
 // A visitor by each kind of address, and what the host says of both, joined to a colon too, beside
 // what only looks like one
@@ -137,7 +141,7 @@ async function postedOfOneRequest() {
   try {
     host.listen(0, '127.0.0.1');
     await once(host, 'listening');
-    await ask(outside, { visit: `http://127.0.0.1:${host.address().port}/`, headers: { ...PRIVATE, 'x-fixture': 'kept', 'x-forwarded-for': VISITORS[0] } });
+    await ask(outside, { visit: `http://127.0.0.1:${host.address().port}${ASKED}`, headers: { ...PRIVATE, 'x-fixture': 'kept', 'x-forwarded-for': VISITORS[0] } });
     await ended.promise;
     assert.strictEqual(await Sentry.flush(), true, 'all of it went out');
 
@@ -241,7 +245,16 @@ describe('entries', () => {
     assert.strictEqual(packagedInit(t, renderer).release, 'paperloom@1.4.2', 'the renderer reports the same release as its main process');
   });
 
-  // The last four of the file load the real SDK, which the cases above check is never loaded
+  test('a trace of an app\'s main process leaves with each address up to its question mark, and its error report with the whole of it', (t) => {
+    const options = packagedInit(t, main);
+    assert.deepStrictEqual(sentTrace(options), CUT_TRACE);
+
+    // With no word of the host's on it, the SDK sends an error report as it is
+    const { beforeSend = (event) => event } = options;
+    assert.strictEqual(beforeSend({ request: { url: `https://api.brand.test${ASKED}` } }, {}).request.url, `https://api.brand.test${ASKED}`);
+  });
+
+  // The last five of the file load the real SDK, which the cases above check is never loaded
   test('a node report of a request holds none of the headers the host calls private, and every other one', async (t) => {
     silenceConsole(t);
 
@@ -272,5 +285,13 @@ describe('entries', () => {
     const { data } = body.contexts.trace;
     assert.deepStrictEqual([data['http.client_ip'], data['fixture.said']], ['***', SENT]);
     assert.deepStrictEqual(VISITORS.filter((address) => text.includes(address)), []);
+  });
+
+  test('a node trace holds the address of its request up to the question mark, and the error report the whole of it', async (t) => {
+    silenceConsole(t);
+
+    const all = await posted();
+    const read = (kind) => ['/omega/user', 'ada@brand.test'].filter((part) => decodeURIComponent(onlyPost(all, kind).text).includes(part));
+    assert.deepStrictEqual({ trace: read('transaction'), report: read('event') }, { trace: ['/omega/user'], report: ['/omega/user', 'ada@brand.test'] });
   });
 });

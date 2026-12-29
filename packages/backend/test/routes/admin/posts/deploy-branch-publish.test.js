@@ -6,7 +6,7 @@
  * hit a `file:` spec naming a folder on the developer's machine, so the write goes to
  * both branches and the dispatch names the deploy one.
  *
- * All THREE writers are pinned: the post CREATE (a Git Trees commit), the post EDIT and
+ * BOTH ways of writing are pinned: the post CREATE (a Git Trees commit, as an edit's is) and
  * the content route (contents-API writes). The real routes run on a deployed backend, and
  * what GitHub's stand-in was sent is the assertion.
  */
@@ -15,22 +15,21 @@ const { describe, test } = require('@omega.js/backend/test');
 const {
   ONE_WEBSITE,
   POST_SETTINGS,
-  EXISTING_POST,
   answerOf,
   answeredAs,
   githubDouble,
   jsonResponse,
-  postsAt,
   runAgainst,
 } = require('../../../lib/_cms-target-harness.js');
 const { headOf, isBuild, refuse } = require('../../../lib/_github-repo.js');
 const { SNAPSHOT_REF } = require('../../../../dist/vendor/devkit/deploy.js');
 
 const create = (github) => runAgainst('admin/posts/post.js', ONE_WEBSITE, POST_SETTINGS, { github });
-const edit = (github) => runAgainst('admin/posts/put.js', ONE_WEBSITE, { url: 'https://acme.com/blog/a-post', body: 'The new body.' }, { github });
+const writeFile = (github) => runAgainst('admin/repo/content/post.js', ONE_WEBSITE, { path: 'src/_data/x.json', content: '{"a":1}' }, { github });
 
-/** A GitHub that holds the post an edit names. */
-const withPost = () => githubDouble({ contents: postsAt(EXISTING_POST) });
+/** Where that file lies in the repo, and a GitHub that holds an older one there. */
+const FILE = 'targets/web/src/_data/x.json';
+const withFile = () => githubDouble({ contents: { [FILE]: '{}' } });
 
 /** The same GitHub, for a brand nobody has deployed locally yet. */
 const undeployed = (github) => answeredAs(github, headOf(SNAPSHOT_REF), refuse(404, 'Not Found'));
@@ -77,23 +76,22 @@ describe('admin publish: both branches written, the deploy branch dispatched', (
     assert.ok(run.logs.some((line) => line.includes('no deploy branch yet: run omega deploy once from the brand')), run.logs.join('\n'));
   });
 
-  test('the POST write lands on the default branch AND the deploy branch', async () => {
+  test('a file both branches hold is written over on each, by the sha it has there', async () => {
     // The two branches hold different commits, so the file's sha is read from the branch
     // being written, never carried over from the other
     const isOnDeploy = (call) => call.method === 'GET' && call.url.endsWith(`?ref=${SNAPSHOT_REF}`);
-    const run = await edit(answeredAs(withPost(), isOnDeploy, () => jsonResponse(200, { sha: 'sha-on-deploy' })));
-    const content = postsAt(EXISTING_POST)[EXISTING_POST].replace('The body of the post.', 'The new body.');
+    const run = await writeFile(answeredAs(withFile(), isOnDeploy, () => jsonResponse(200, { sha: 'sha-on-deploy' })));
 
     assert.strictEqual(succeeded(run).deployBranch, true, 'the response says the deploy branch has it');
     assert.deepStrictEqual(writesIn(run.calls), [
-      { path: EXISTING_POST, branch: undefined, sha: 'file-sha', content },
-      { path: EXISTING_POST, branch: SNAPSHOT_REF, sha: 'sha-on-deploy', content },
+      { path: FILE, branch: undefined, sha: 'file-sha', content: '{"a":1}' },
+      { path: FILE, branch: SNAPSHOT_REF, sha: 'sha-on-deploy', content: '{"a":1}' },
     ], 'the record first');
   });
 
   test('the CONTENT write lands on the default branch AND the deploy branch', async () => {
-    const run = await runAgainst('admin/repo/content/post.js', ONE_WEBSITE, { path: 'src/_data/x.json', content: '{"a":1}' }, { github: githubDouble() });
-    const written = { path: 'targets/web/src/_data/x.json', sha: undefined, content: '{"a":1}' };
+    const run = await writeFile(githubDouble());
+    const written = { path: FILE, sha: undefined, content: '{"a":1}' };
 
     assert.strictEqual(succeeded(run).deployBranch, true);
     assert.deepStrictEqual(writesIn(run.calls), [{ ...written, branch: undefined }, { ...written, branch: SNAPSHOT_REF }], 'a file neither branch holds yet is created on both');
@@ -107,13 +105,13 @@ describe('admin publish: both branches written, the deploy branch dispatched', (
 
     assert.strictEqual(succeeded(run).deployBranch, true, 'the response says the deploy branch has it');
     assert.strictEqual(blobs.length, 2, 'the post and its picture, each uploaded ONCE for both branches');
-    assert.deepStrictEqual(moved, ['master', SNAPSHOT_REF], 'the record first, then the branch CI builds');
+    assert.deepStrictEqual(moved, ['main', SNAPSHOT_REF], 'the record first, then the branch CI builds');
 
     // The deploy branch's commit is built on ITS head, never on the default
     // branch's: the two hold different history, and a tree off the wrong
     // base would deploy the other branch's files away.
-    assert.deepStrictEqual(trees.map((tree) => tree.base_tree), ['tree-of-head-of-master', `tree-of-head-of-${SNAPSHOT_REF}`]);
-    assert.deepStrictEqual(commits.map((commit) => commit.parents), [['head-of-master'], [`head-of-${SNAPSHOT_REF}`]]);
+    assert.deepStrictEqual(trees.map((tree) => tree.base_tree), ['tree-of-head-of-main', `tree-of-head-of-${SNAPSHOT_REF}`]);
+    assert.deepStrictEqual(commits.map((commit) => commit.parents), [['head-of-main'], [`head-of-${SNAPSHOT_REF}`]]);
     assert.deepStrictEqual(trees[1].tree, trees[0].tree, 'the same blobs ride both trees');
     assert.strictEqual(commits[1].message, commits[0].message, 'and the same commit message');
   });
@@ -123,15 +121,15 @@ describe('admin publish: both branches written, the deploy branch dispatched', (
     const { commits, moved } = commitsIn(run.calls);
 
     assert.strictEqual(succeeded(run).deployBranch, false);
-    assert.deepStrictEqual([commits.length, moved], [1, ['master']], 'the record never depends on the deploy branch');
+    assert.deepStrictEqual([commits.length, moved], [1, ['main']], 'the record never depends on the deploy branch');
     assert.ok(run.logs.some((line) => line.includes('Run `omega deploy` once from the brand')), run.logs.join('\n'));
   });
 
   // Only a 404 means "no deploy branch". A token that cannot READ the ref
-  // answers 401, and swallowing that would land the post on the default
+  // answers 401, and swallowing that would land the file on the default
   // branch alone with a warning naming the wrong fix.
   test('a 401 on the deploy-branch read PROPAGATES, never reads as no branch', async () => {
-    const run = await edit(answeredAs(withPost(), headOf(SNAPSHOT_REF), refuse(401, 'Bad credentials')));
+    const run = await writeFile(answeredAs(withFile(), headOf(SNAPSHOT_REF), refuse(401, 'Bad credentials')));
     const { code, body } = answerOf(run);
 
     assert.strictEqual(code, 500, 'a failure of GitHub\'s, which is no sign-out of the caller');
@@ -140,7 +138,7 @@ describe('admin publish: both branches written, the deploy branch dispatched', (
   });
 
   test('no deploy branch: the write lands on the default branch alone and says so', async () => {
-    const run = await edit(undeployed(withPost()));
+    const run = await writeFile(undeployed(withFile()));
 
     assert.strictEqual(succeeded(run).deployBranch, false, 'the response says the deploy branch missed it');
     assert.deepStrictEqual(writesIn(run.calls).map(({ branch }) => branch), [undefined], 'the record never depends on the deploy branch');

@@ -171,18 +171,13 @@ the masthead cluster on its first_paint switch. Later bands keep the reveal lane
         <h2 class="visually-hidden">Subscription plans</h2>
 
         {% if _show_toggle %}
-          {% if resolved.pricing.savingsPercent > 0 %}
-            {% assign _savings = resolved.pricing.savingsPercent %}
-          {% else %}
-            {% assign _savings = 20 %}
-          {% endif %}
           <div class="d-flex align-items-center justify-content-center mb-5" data-omega-reveal>
             <div class="omega-billing-toggle" role="group" aria-label="Billing toggle" data-omega-segmented>
               <input type="radio" class="btn-check" name="billing" id="monthly" autocomplete="off" data-billing="monthly" {% unless _default_annual %}checked{% endunless %}>
               <label class="btn" for="monthly">Monthly</label>
 
               <input type="radio" class="btn-check" name="billing" id="annually" autocomplete="off" {% if _default_annual %}checked{% endif %} data-billing="annually">
-              <label class="btn" for="annually">Annually <span class="omega-chip omega-chip--accent omega-billing-toggle__save ms-1">Save {{ _savings }}%</span></label>
+              <label class="btn" for="annually">Annually{% if resolved.pricing.savingsPercent > 0 %} <span class="omega-chip omega-chip--accent omega-billing-toggle__save ms-1">Save {{ resolved.pricing.savingsPercent }}%</span>{% endif %}</label>
             </div>
           </div>
         {% endif %}
@@ -225,8 +220,8 @@ the masthead cluster on its first_paint switch. Later bands keep the reveal lane
                   </div>
                 {% else %}
                   <div class="omega-price-card__price">
-                    <span class="omega-price-card__currency">$</span>
-                    <span class="omega-price-card__amount amount" data-monthly="{{ plan.shown.monthly.amount }}" data-annually="{{ plan.shown.annually.amount }}">{{ plan.prices.atRest }}</span>
+                    <span class="omega-price-card__currency">{{ plan.currency | omega_currency_sign }}</span>
+                    <span class="omega-price-card__amount amount" data-monthly="{{ plan.shown.monthly.unitAmount | omega_price: plan.currency }}" data-annually="{{ plan.shown.annually.unitAmount | omega_price: plan.currency }}">{{ plan.unitAmount.atRest | omega_price: plan.currency }}</span>
                     <span class="omega-price-card__per">/{{ plan.per }}</span>
                   </div>
                 {% endif %}
@@ -238,15 +233,15 @@ the masthead cluster on its first_paint switch. Later bands keep the reveal lane
                   {% else %}
                     {% comment %} Each toggle side bills the cadence plan.shown picked for it;
                     the side the page checks at load is the one at rest. {% endcomment %}
-                    {% capture _billed_monthly %}Billed ${{ plan.shown.monthly.billed | omega_commaify }} {{ plan.shown.monthly.cadence }}{% endcapture %}
-                    {% capture _billed_annually %}Billed ${{ plan.shown.annually.billed | omega_commaify }} {{ plan.shown.annually.cadence }}{% endcapture %}
-                    <span class="billing-info" data-monthly="{{ _billed_monthly }}" data-annually="{{ _billed_annually }}">
-                      {% if _default_annual %}{{ _billed_annually }}{% else %}{{ _billed_monthly }}{% endif %}
+                    <span class="billing-info" data-monthly="{{ plan.shown.monthly.billedLine }}" data-annually="{{ plan.shown.annually.billedLine }}">
+                      {% if _default_annual %}{{ plan.shown.annually.billedLine }}{% else %}{{ plan.shown.monthly.billedLine }}{% endif %}
                     </span>
                     {% if resolved.pricing.price_per_unit.enabled %}
                       {% include core/pricing/price-per-unit.html plan=plan %}
                       {% if monthly_price_per_unit %}
-                        · <span class="price-per-unit" data-monthly="${{ monthly_price_per_unit }}" data-annually="${{ annual_price_per_unit }}">${% if _default_annual %}{{ annual_price_per_unit }}{% else %}{{ monthly_price_per_unit }}{% endif %}</span> per {{ resolved.pricing.price_per_unit.label }}
+                        {% assign _monthly_per_unit = monthly_price_per_unit | omega_money: plan.currency %}
+                        {% assign _annual_per_unit = annual_price_per_unit | omega_money: plan.currency %}
+                        · <span class="price-per-unit" data-monthly="{{ _monthly_per_unit }}" data-annually="{{ _annual_per_unit }}">{% if _default_annual %}{{ _annual_per_unit }}{% else %}{{ _monthly_per_unit }}{% endif %}</span> per {{ resolved.pricing.price_per_unit.label }}
                       {% endif %}
                     {% endif %}
                   {% endif %}
@@ -394,8 +389,8 @@ the masthead cluster on its first_paint switch. Later bands keep the reveal lane
             <p class="omega-price-card__tagline">{{ product.tagline }}</p>
 
             <div class="omega-price-card__price">
-              <span class="omega-price-card__currency">$</span>
-              <span class="omega-price-card__amount">{{ product.price | omega_commaify }}</span>
+              <span class="omega-price-card__currency">{{ product.currency | omega_currency_sign }}</span>
+              <span class="omega-price-card__amount">{{ product.unitAmount | omega_price: product.currency }}</span>
               <span class="omega-price-card__per">one-time</span>
             </div>
 

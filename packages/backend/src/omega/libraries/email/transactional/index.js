@@ -17,6 +17,7 @@ const prepare = require('../prepare.js');
 const { mailUtm, tagLinks } = require('../utm.js');
 const { instanceEnv } = require('../../env.js');
 const { isCapturing } = require('../../capture-gate.js');
+const { lookUp } = require('../../look-up.js');
 const { User } = require('../../../helpers/account.js');
 const { redactTextForLog } = require('../../../helpers/log-redaction.js');
 const { recordCaptured } = require('../../../../test/utils/email-capture.js');
@@ -205,7 +206,8 @@ Transactional.prototype.build = async function (settings) {
  * or record it in testing mode instead of delivering it.
  * Calls .build() internally — callers only need to pass raw settings.
  *
- * @param {object} settings - Email settings (to, cc, bcc, subject, template, etc.)
+ * @param {object} settings - Email settings (to, cc, bcc, subject, template, etc.), with `record: false`
+ *   for a mail that leaves no copy of itself in `emails`
  * @returns {{ status: 'sent'|'queued'|'captured', options?: object, response?: object }}
  * @throws {Error} With code 400 for validation errors, code 500 for send failures
  */
@@ -213,7 +215,8 @@ Transactional.prototype.send = async function (settings) {
   const self = this;
   const omega = self.omega;
   const admin = self.admin;
-  const ctx = self.ctx.forUser(soleRecipient(settings.to));
+  const owner = soleRecipient(settings.to);
+  const ctx = self.ctx.forUser(owner);
 
   const to = describeRecipients(settings.to);
 
@@ -226,7 +229,7 @@ Transactional.prototype.send = async function (settings) {
 
   // If scheduled beyond the limit, queue for later
   if (email.sendAt && email.sendAt >= moment().add(SEND_AT_LIMIT, 'hours').unix()) {
-    await saveToEmailQueue(settings, email.sendAt, admin, ctx);
+    await saveToEmailQueue({ settings, owner, sendAt: email.sendAt }, admin, ctx);
 
     return { status: 'queued', options: email, response: null };
   }
@@ -271,7 +274,9 @@ Transactional.prototype.send = async function (settings) {
   const messageId = send[0].headers['x-message-id'];
   ctx.log('Email send succeeded:', messageId, send);
 
-  await saveAuditTrail(email, messageId, admin, ctx);
+  if (settings.record !== false) {
+    await saveAuditTrail({ email, owner, messageId }, admin, ctx);
+  }
 
   if (ctx.analytics) {
     ctx.analytics.event('admin/emails', { status: 'sent' });
@@ -355,57 +360,58 @@ function recipientAccounts(input) {
   return normalizeRecipients(input).map((entry) => entry._uid || entry._userDoc?.auth?.uid || null);
 }
 
-// The account a mail goes to when it goes to one alone, whom its lines then name
+// The account a mail goes to when it goes to one alone: its lines name it, and its record is theirs
 function soleRecipient(input) {
   const accounts = recipientAccounts(input);
 
   return accounts.length === 1 ? accounts[0] : null;
 }
 
+/**
+ * What the queue keeps of `to`, `cc` or `bcc`: of an account its uid alone, since its record holds
+ * its keys, and the mailer looks it up when the mail is due. Anybody else stays as they were given.
+ */
+function queuedRecipients(input) {
+  const kept = (item) => {
+    if (!item?.auth) {
+      return item;
+    }
+
+    return item.auth.uid || _.omit(normalizeRecipients(item)[0], '_userDoc');
+  };
+
+  return Array.isArray(input) ? input.map(kept) : kept(input);
+}
+
+/** Each recipient with their address, in the order given: the first one is whom the mail speaks to. */
 async function resolveRecipients(recipients, admin, ctx) {
-  const uidEntries = recipients.filter(r => r._uid);
-  const nonUidEntries = recipients.filter(r => !r._uid);
+  const resolved = await Promise.all(recipients.map((entry) => (
+    entry._uid ? accountRecipient(entry._uid, admin, ctx) : entry)));
 
-  if (uidEntries.length === 0) {
-    return nonUidEntries;
+  return resolved.filter(Boolean);
+}
+
+/**
+ * The recipient an account is, null for one that is gone or has no address.
+ * @throws {Error} A 503 when the lookup failed, so a mail of the queue is tried again
+ */
+async function accountRecipient(uid, admin, ctx) {
+  const snapshot = await lookUp(() => admin.firestore().doc(`users/${uid}`).get()).catch((e) => {
+    ctx.error(`resolveRecipients(): Failed to fetch user ${uid}`, e.cause);
+    throw e;
+  });
+  const account = snapshot.data();
+
+  if (!account?.auth?.email) {
+    ctx.warn(`resolveRecipients(): User ${uid} ${account ? 'has no email' : 'not found'}, skipping`);
+    return null;
   }
 
-  const snapshots = await Promise.all(
-    uidEntries.map(entry =>
-      admin.firestore().doc(`users/${entry._uid}`).get()
-        .catch(e => {
-          ctx.error(`resolveRecipients(): Failed to fetch user ${entry._uid}`, e);
-          return null;
-        })
-    )
-  );
-
-  const resolved = [];
-
-  for (let i = 0; i < uidEntries.length; i++) {
-    const snap = snapshots[i];
-
-    if (!snap || !snap.exists) {
-      ctx.warn(`resolveRecipients(): User ${uidEntries[i]._uid} not found, skipping`);
-      continue;
-    }
-
-    const data = snap.data();
-    const email = data?.auth?.email;
-
-    if (!email) {
-      ctx.warn(`resolveRecipients(): User ${uidEntries[i]._uid} has no email, skipping`);
-      continue;
-    }
-
-    resolved.push({
-      email,
-      name: mailName(data.personal?.name?.first),
-      _userDoc: data,
-    });
-  }
-
-  return [...nonUidEntries, ...resolved];
+  return {
+    email: account.auth.email,
+    name: mailName(account.personal?.name?.first),
+    _userDoc: account,
+  };
 }
 
 function deduplicateRecipients(to, cc, bcc) {
@@ -441,10 +447,11 @@ function deduplicateRecipients(to, cc, bcc) {
 
 // --- Scheduling + persistence ---
 
-async function saveToEmailQueue(settings, sendAt, admin, ctx) {
+async function saveToEmailQueue({ settings, owner, sendAt }, admin, ctx) {
   const emailId = pushid();
+  const recipients = _.mapValues(_.pick(settings, ['to', 'cc', 'bcc']), queuedRecipients);
 
-  const settingsCloned = _.cloneDeepWith(settings, (value) => {
+  const settingsCloned = _.cloneDeepWith({ ...settings, ...recipients }, (value) => {
     if (typeof value === 'undefined') {
       return null;
     }
@@ -453,14 +460,22 @@ async function saveToEmailQueue(settings, sendAt, admin, ctx) {
   ctx.log(`saveToEmailQueue(): Saving ${emailId}, sendAt=${sendAt}`);
 
   // A write that fails is a send that failed, so it reaches the caller
-  await admin.firestore().doc(`emails-queue/${emailId}`).set({ settings: settingsCloned, sendAt });
+  await admin.firestore().doc(`emails-queue/${emailId}`).set({
+    owner,
+    settings: settingsCloned,
+    sendAt,
+    metadata: { created: ctx.meta.startTime },
+  });
 
   ctx.log(`saveToEmailQueue(): Success ${emailId}`);
 }
 
-/** Keep what was sent. It never rejects: the mail is out all the same. */
-async function saveAuditTrail(email, messageId, admin, ctx) {
-  const emailCloned = _.cloneDeepWith(email, (value) => {
+/**
+ * Keep what was sent, but for the blind copies: the copy of a person's data holds this record.
+ * It never rejects: the mail is out all the same.
+ */
+async function saveAuditTrail({ email, owner, messageId }, admin, ctx) {
+  const emailCloned = _.cloneDeepWith(_.omit(email, 'bcc'), (value) => {
     if (typeof value === 'undefined') {
       return null;
     }
@@ -469,15 +484,17 @@ async function saveAuditTrail(email, messageId, admin, ctx) {
   await admin.firestore().doc(`emails/${messageId}`)
     .set({
       id: messageId,
+      owner,
       request: emailCloned,
       body: { html: '', text: '' },
-      created: ctx.meta.startTime,
+      metadata: { created: ctx.meta.startTime },
     })
     .then(() => ctx.log(`Audit trail saved: ${messageId}`))
     .catch(e => ctx.error(`Audit trail failed: ${messageId}`, e));
 }
 
-// The job of the queued mails names a mail's readers in the same words
+// The job of the queued mails names a mail's readers in the same words, and asks whether it has any
 Transactional.describeRecipients = describeRecipients;
+Transactional.hasRecipients = (input) => normalizeRecipients(input).length > 0;
 
 module.exports = Transactional;

@@ -5,6 +5,7 @@
  * header, so none is read.
  *
  * The Context splits getClient()'s result into request.geolocation and request.client.
+ * edgeKeyOf() is the one test of the brand's edge key, for that reader and for the pipeline.
  */
 const { EDGE_KEY_HEADER, VISITOR_HEADER, edgeKeys } = require('@omega.js/config/edge-key');
 const { isAddress, proxyOf } = require('../helpers/address.js');
@@ -21,14 +22,13 @@ const EDGE_HEADERS = [EDGE_KEY_HEADER, VISITOR_HEADER];
  * @param {string} [options.edgeKey] - The backend's OMEGA_EDGE_KEY line, one key or two.
  * @returns {object} `ip` and `addressFrom`, who named it: 'edge' (the brand's zone), 'google',
  *   'claimed' (Cloudflare's header, on a backend with no key), or null with no address;
- *   `edgeKey`: 'none' (this backend holds no key), 'missing' (the request brought none that
- *   fits) or 'valid'; the place and the client traits.
+ *   `edgeKey`, as edgeKeyOf() answers; the place and the client traits.
  */
 function getClient(headers, req, { edgeKey } = {}) {
   headers = headers || {};
 
   return {
-    ...addressOf(headers, edgeKeys(edgeKey)),
+    ...addressOf(headers, edgeKey),
 
     continent: first(headers['cf-ipcontinent']),
 
@@ -74,26 +74,41 @@ function getClient(headers, req, { edgeKey } = {}) {
 }
 
 /**
+ * How a request stands to the brand's edge key, which only the brand's Cloudflare zone sends.
+ * @param {object} headers - The request's headers, as they came: takeOffEdgeHeaders() takes the key off.
+ * @param {string} [line] - The backend's OMEGA_EDGE_KEY line, one key or two.
+ * @returns {string} 'none' (this backend holds no key), 'missing' (the request brought none that
+ *   fits) or 'valid'.
+ */
+function edgeKeyOf(headers, line) {
+  const keys = edgeKeys(line);
+
+  if (!keys.length) {
+    return 'none';
+  }
+
+  return keys.some((key) => safeCompare(headers[EDGE_KEY_HEADER], key)) ? 'valid' : 'missing';
+}
+
+/**
  * The caller's address: the zone's own header beside the brand's key, else the one Google saw.
  * With no key, one of Cloudflare's addresses gives way to the visitor Cloudflare names.
  * @param {object} headers - The request's headers.
- * @param {string[]} keys - The brand's keys, none for a brand without one.
+ * @param {string} [line] - The backend's OMEGA_EDGE_KEY line.
  * @returns {{ ip: string|null, addressFrom: string|null, edgeKey: string }}
  */
-function addressOf(headers, keys) {
-  const isKnown = keys.some((key) => safeCompare(headers[EDGE_KEY_HEADER], key));
-  const missing = keys.length ? 'missing' : 'none';
-  const edgeKey = isKnown ? 'valid' : missing;
+function addressOf(headers, line) {
+  const edgeKey = edgeKeyOf(headers, line);
   const visitor = trimmed(headers[VISITOR_HEADER]);
 
-  if (isKnown && isAddress(visitor)) {
+  if (edgeKey === 'valid' && isAddress(visitor)) {
     return { ip: visitor, addressFrom: 'edge', edgeKey };
   }
 
   const ip = seenByGoogle(headers['x-forwarded-for']);
   const claimed = trimmed(headers['cf-connecting-ip']);
 
-  if (!keys.length && proxyOf(ip) === 'cloudflare' && isAddress(claimed)) {
+  if (edgeKey === 'none' && proxyOf(ip) === 'cloudflare' && isAddress(claimed)) {
     return { ip: claimed, addressFrom: 'claimed', edgeKey };
   }
 
@@ -146,4 +161,4 @@ function trimmed(value) {
   return value ? value.trim() : null;
 }
 
-module.exports = { getClient, takeOffEdgeHeaders };
+module.exports = { getClient, edgeKeyOf, takeOffEdgeHeaders };

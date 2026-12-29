@@ -356,7 +356,7 @@ describe('User() schema resolver', () => {
   test('all-top-level-keys-present', async () => {
     const user = createUser({});
     const expectedKeys = [
-      'auth', 'subscription', 'roles', 'flags', 'affiliate',
+      'owner', 'auth', 'subscription', 'roles', 'flags', 'affiliate',
       'activity', 'api', 'owns', 'usage', 'personal', 'connections', 'attribution', 'trackingConsent', 'consent', 'metadata',
     ];
 
@@ -368,7 +368,7 @@ describe('User() schema resolver', () => {
   test('no-extra-top-level-keys', async () => {
     const user = createUser({});
     const expectedKeys = [
-      'auth', 'subscription', 'roles', 'flags', 'affiliate',
+      'owner', 'auth', 'subscription', 'roles', 'flags', 'affiliate',
       'activity', 'api', 'owns', 'usage', 'personal', 'connections', 'attribution', 'trackingConsent', 'consent', 'metadata',
     ];
 

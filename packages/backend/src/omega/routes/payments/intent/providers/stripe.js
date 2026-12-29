@@ -3,6 +3,7 @@
  * Creates Stripe Checkout Sessions for subscription and one-time purchases
  */
 const { instanceEnv } = require('../../../../libraries/env.js');
+const { brandCurrency } = require('../../../../libraries/payment/money.js');
 const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
 
 module.exports = {
@@ -26,7 +27,7 @@ module.exports = {
     const productType = product.type;
 
     // Resolve the Stripe price ID at runtime (fetches active prices from Stripe product)
-    const priceId = await StripeLib.resolvePriceId(product, productType, frequency, { env });
+    const priceId = await StripeLib.resolvePriceId(product, productType, frequency, { currency: brandCurrency(ctx.omega?.config), env });
 
     // Resolve or create Stripe customer (keyed by uid in metadata)
     const email = ctx?.user?.auth?.email || null;

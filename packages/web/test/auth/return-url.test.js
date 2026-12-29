@@ -445,7 +445,7 @@ describe('auth-return-url', () => {
       brand: {
         payment: {
           providers: { stripe: { publishableKey: 'pk_test_123' } },
-          products: [{ id: 'credits', name: '100 Credits', type: 'one-time', prices: { once: 9.99 } }],
+          products: [{ id: 'credits', name: '100 Credits', type: 'one-time', unitAmount: { once: 999 } }],
         },
       },
       routes: { ...CART_ROUTES, ...WALLET_ROUTES },

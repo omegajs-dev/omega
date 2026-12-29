@@ -617,15 +617,20 @@ describe('migrate-retired', () => {
     assert.deepStrictEqual(findRetiredKeys({ ...VALID, payment: { products: [{ id: 'basic', features: { support: true } }] } }), []);
   });
 
-  test('a price spelled `amount` names `once`, at its real array path, and CONVERTS', () => {
+  test('a product\'s `prices` names `unitAmount`, at its real array path, and the live spelling is clean', () => {
     const config = { ...VALID, payment: { products: [{ id: 'kit', type: 'one-time', prices: { amount: 9.99 } }] } };
-    const [finding] = findRetiredKeys(config);
 
-    assert.ok(fired(config, 'payment.products[0].prices.amount', 'payment.products[].prices.once'), lines(config).join(' | '));
-    assert.deepStrictEqual(writesOf(finding, 9.99, finding.path, 'payment.products[0].prices.once'), [{ path: 'payment.products[0].prices.once', value: 9.99, from: [finding.path] }], 'the number moves as it is');
+    assert.ok(fired(config, 'payment.products[0].prices', 'payment.products[].unitAmount'), lines(config).join(' | '));
+    assert.deepStrictEqual(findRetiredKeys({ ...VALID, payment: { products: [{ id: 'kit', type: 'one-time', unitAmount: { once: 999 } }] } }), []);
+  });
 
-    // The live spelling is clean
-    assert.deepStrictEqual(findRetiredKeys({ ...VALID, payment: { products: [{ id: 'kit', type: 'one-time', prices: { once: 9.99 } }] } }), []);
+  test('the save offer\'s `amount` names `unitAmount`, shared and in a target\'s entry, and the live spelling is clean', () => {
+    const offering = (winback) => ({ ...VALID, payment: { winback }, targets: { web: { type: 'web', payment: { winback } } } });
+
+    for (const path of ['payment.winback.amount', 'targets.web.payment.winback.amount']) {
+      assert.ok(fired(offering({ amount: 7.5 }), path, 'payment.winback.unitAmount'), lines(offering({ amount: 7.5 })).join(' | '));
+    }
+    assert.deepStrictEqual(findRetiredKeys(offering({ unitAmount: 750 })), []);
   });
 
   test('the company file\'s old discovery roots, `brands`, are retired outright: the machine registry says where each brand sits', () => {
@@ -695,6 +700,31 @@ describe('migrate-retired', () => {
     const parsed = JSON5.parse(fs.readFileSync(path.join(brand, 'config', 'omega.json5'), 'utf8'));
     assert.deepStrictEqual(parsed.brand.contact, { email: 'support@fixture-brand.test' }, `the person is gone: ${converted.text}`);
     assert.strictEqual(converted.code, undefined, converted.text);
+  });
+
+  test('migrate --execute: dataRequest is taken out of the brand\'s file, its target and the company\'s, and nothing is written in its place', async (t) => {
+    const block = "{ queries: [{ collection: 'essays', where: [['owner', '==', '{uid}']] }] }";
+    const brand = stageBrand(`{
+  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
+  company: { id: 'self' },
+  dataRequest: ${block},
+  targets: { web: { type: 'web' }, backend: { type: 'backend', dataRequest: ${block} } },
+}
+`);
+    const files = [path.join(brand, 'config', 'omega.json5'), path.join(brand, 'company', 'config', 'omega.json5')];
+    fs.mkdirSync(path.dirname(files[1]), { recursive: true });
+    fs.writeFileSync(files[1], `{\n  dataRequest: ${block},\n  reviews: { enabled: true },\n}\n`);
+
+    const { text } = await runMigrate(t, brand, { execute: true });
+
+    const [ofBrand, ofCompany] = files.map((file) => JSON5.parse(fs.readFileSync(file, 'utf8')));
+    assert.deepStrictEqual(ofBrand, {
+      brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
+      company: { id: 'self' },
+      targets: { web: { type: 'web' }, backend: { type: 'backend' } },
+    }, text);
+    assert.deepStrictEqual(ofCompany, { reviews: { enabled: true } }, text);
+    assert.ok(text.includes('dataRequest → targets.backend.records: '), `the report names where an exception goes: ${text}`);
   });
 
   test('the top-level adsense section and download map are rows too', () => {

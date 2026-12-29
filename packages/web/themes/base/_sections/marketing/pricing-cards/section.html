@@ -45,15 +45,16 @@ for the same reason — the checkout button only works on /pricing. {% endcommen
                 </div>
               {% else %}
                 {% if args.annual %}
-                  {% assign plan_amount = plan.shown.annually.amount %}
+                  {% assign plan_shown = plan.shown.annually %}
                 {% else %}
-                  {% assign plan_amount = plan.shown.monthly.amount %}
+                  {% assign plan_shown = plan.shown.monthly %}
                 {% endif %}
                 <div class="omega-price-card__price">
-                  <span class="omega-price-card__currency">$</span>
-                  <span class="omega-price-card__amount">{{ plan_amount }}</span>
+                  <span class="omega-price-card__currency">{{ plan.currency | omega_currency_sign }}</span>
+                  <span class="omega-price-card__amount">{{ plan_shown.unitAmount | omega_price: plan.currency }}</span>
                   <span class="omega-price-card__per">/{{ plan.per }}</span>
                 </div>
+                <p class="omega-price-card__billing">{{ plan_shown.billedLine }}</p>
               {% endif %}
 
               {% comment %} The features, through the SAME component /pricing's cards render

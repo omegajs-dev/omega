@@ -383,7 +383,9 @@ class Auth extends AccountHolder {
   async _runSessionProbe() {
     // The Firebase session itself, not `this.user`: the probe refreshes that
     // session's token, and it runs whether or not anything listens to auth
-    if (!await this.sessionUser()) {
+    const asked = await this.sessionUser();
+
+    if (!asked) {
       return 'signed-out';
     }
 
@@ -392,10 +394,12 @@ class Auth extends AccountHolder {
       return 'alive';
     } catch (error) {
       const code = error.code || '';
+      const { currentUser } = this.omega.firebaseAuth;
 
-      // A verdict on the session: sign out, since the onAuthStateChanged
-      // emission is what drives every surface's policy listener.
-      if (SESSION_OVER_CODES.has(code)) {
+      // A verdict on the session: sign out, since the onAuthStateChanged emission is what drives
+      // every surface's policy listener. One that has begun since, somebody else's or the same
+      // person's, is another session, and the verdict says nothing of it
+      if (SESSION_OVER_CODES.has(code) && (!currentUser || currentUser === asked)) {
         logger.warn(`Session is gone (${code}); signing out`);
         // This page's session alone. A desktop app's own is another one, with a verdict of its own
         await this._signOutSession();
@@ -410,15 +414,17 @@ class Auth extends AccountHolder {
     }
   }
 
-  // Sign in with custom token
+  // Sign in with custom token, once a sign-out that runs is over
   async signInWithCustomToken(token) {
     try {
       if (!this.omega.firebaseAuth) {
         throw new Error('Firebase Auth is not initialized');
       }
 
-      const { signInWithCustomToken } = await import('firebase/auth');
-      const userCredential = await signInWithCustomToken(this.omega.firebaseAuth, token);
+      const userCredential = await this._signInSession(async () => {
+        const { signInWithCustomToken } = await import('firebase/auth');
+        return signInWithCustomToken(this.omega.firebaseAuth, token);
+      });
       return userCredential.user;
     } catch (error) {
       console.error('Sign in with custom token error:', error);
@@ -426,15 +432,17 @@ class Auth extends AccountHolder {
     }
   }
 
-  // Sign in with email and password
+  // Sign in with email and password, once a sign-out that runs is over
   async signInWithEmailAndPassword(email, password) {
     try {
       if (!this.omega.firebaseAuth) {
         throw new Error('Firebase Auth is not initialized');
       }
 
-      const { signInWithEmailAndPassword } = await import('firebase/auth');
-      const userCredential = await signInWithEmailAndPassword(this.omega.firebaseAuth, email, password);
+      const userCredential = await this._signInSession(async () => {
+        const { signInWithEmailAndPassword } = await import('firebase/auth');
+        return signInWithEmailAndPassword(this.omega.firebaseAuth, email, password);
+      });
       return userCredential.user;
     } catch (error) {
       console.error('Sign in with email and password error:', error);
@@ -461,9 +469,10 @@ class Auth extends AccountHolder {
 
   // End this page's own session alone: a website has no other, and in an app its holder says
   // when (desktop's main process, the extension's background), or Firebase that it is over.
+  // Answers whom it signed out, null for nobody.
   async _signOutSession() {
     try {
-      await super._signOutSession(this.omega.firebaseAuth, {
+      return await super._signOutSession(this.omega.firebaseAuth, {
         // A page holds no sign-in that waits: the app does
         forget: async () => {},
         signOut: async (firebaseAuth) => {

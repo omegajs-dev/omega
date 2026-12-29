@@ -351,11 +351,6 @@ class EmulatorCommand extends BaseCommand {
     this.log(chalk.cyan('\n  Starting Firebase emulator (keep-alive mode)...\n'));
     this.log(chalk.gray('  Emulator will stay running until you press Ctrl+C\n'));
 
-    // The boot default of the test-mode file the function workers watch. Only a
-    // default: the next `npx omega test` overwrites it with its own mode, however
-    // this emulator was started.
-    writeTestMode(this.main.firebaseProjectPath, captureSyncedEnv({ env: this.env }));
-
     // Show the standard warning if the emulator boots in extended mode.
     if (this.env.TEST_EXTENDED_MODE) {
       this.log(chalk.yellow.bold(`\n  ${EXTENDED_MODE_WARNING[0]}`));
@@ -512,18 +507,16 @@ class EmulatorCommand extends BaseCommand {
    * local credentials, the runtime lane does no real side effect.
    * @param {object} [options]
    * @param {boolean} [options.https] - Front the public hosting port with the shared mkcert TLS proxy
-   * @param {string} [options.environment] - What the stage composes dist/.env for: `development` unless named,
-   *   never the shell's answer, so an exported ENVIRONMENT stages no production credential into a local boot.
+   * @param {string} [options.environment] - What dist/.env is composed for, never the shell's ENVIRONMENT: that could be production's.
    * @param {object} [options.stop] - The hearStop of the run this stack belongs to; the stack's own unless given.
+   * @param {boolean|function(): boolean} [options.publish] - `false` writes no ports file; a function is asked right before the write.
    * @returns {Promise<{ child: ChildProcess, shutdown: () => Promise<number[]>, emulatorPorts: object }>}
    */
-  async startEmulators(options) {
+  async startEmulators({ https = false, environment = 'development', stop, publish = true } = {}) {
     const projectDir = this.main.firebaseProjectPath;
 
     // The emulator watches dist/ natively, so a re-stage IS the hot reload; the
-    // stage watcher belongs to the boot ATTEMPT below. Pinned to `development`
-    // unless named, so the composed dist/.env never follows the shell.
-    const environment = options?.environment || 'development';
+    // stage watcher belongs to the boot ATTEMPT below.
     await this.ensureStaged({ environment });
 
     // Port allocation: firebase.json values (classic defaults) when free,
@@ -536,7 +529,7 @@ class EmulatorCommand extends BaseCommand {
     // speaks TLS through the mkcert proxy and hosting moves to an internal
     // plain-http port. No mkcert means plain http on the public port.
     let httpsCerts = null;
-    if (options?.https) {
+    if (https) {
       const { ensureLocalHttpsCerts, mkcertInstallHint } = require('@omega.js/devkit/local-https');
       const log = (line) => this.log(chalk.gray(`  ${line}`));
       httpsCerts = await ensureLocalHttpsCerts({ certsDir: path.join(this.getTempPath(), 'certs'), log, env: this.env });
@@ -569,8 +562,7 @@ class EmulatorCommand extends BaseCommand {
     };
     await this.reapStaleRecordedProcesses(ownership);
 
-    const stop = options?.stop;
-    return bootPastLostPort((taken) => this.bootEmulatorStack({ projectDir, environment, wanted, httpsCerts, taken, stop }), {
+    return bootPastLostPort((taken) => this.bootEmulatorStack({ projectDir, environment, wanted, httpsCerts, taken, stop, publish }), {
       stopped: () => Boolean(stop?.ask()),
       log: (line) => this.log(chalk.yellow(`  ${line}`)),
       holdersOf: (port) => this.describePortHolders(port),
@@ -580,20 +572,21 @@ class EmulatorCommand extends BaseCommand {
   /**
    * ONE boot attempt: allocate the ports, publish them, start firebase-tools and wait for the ready
    * marker. Each attempt owns its stage watcher, which goes with its emulator child.
-   * @param {object} attempt
+   * @param {object} attempt - Beside the keys below, `stop` and `publish` as startEmulators takes them.
    * @param {string} attempt.projectDir - The firebase project directory.
    * @param {string} attempt.environment - The environment each re-stage composes for.
    * @param {object} attempt.wanted - The wanted name to port map (firebase.json + https).
    * @param {object|null} attempt.httpsCerts - The mkcert pair, when HTTPS is on.
    * @param {Set<number>} attempt.taken - Ports a previous attempt proved something else is holding.
-   * @param {object} [attempt.stop] - The run's hearStop.
    * @returns {Promise<{ child: ChildProcess, shutdown: () => Promise<number[]>, emulatorPorts: object, bumped: string[], exitPromise: Promise<object> }>}
    */
-  async bootEmulatorStack({ projectDir, environment, wanted, httpsCerts, taken, stop }) {
+  async bootEmulatorStack({ projectDir, environment, wanted, httpsCerts, taken, stop, publish }) {
     // The newest attempt owns the shared artifacts. A first attempt's child can
     // close LATE, after the retry published its own map, and both carry the same
     // process.pid, so only this stamp tells them apart.
     const attempt = this.activeAttempt = (this.activeAttempt || 0) + 1;
+    // The file the newest attempt hands firebase, null until it has its ports
+    this.resolvedConfig = null;
     const stageWatch = this.startStageWatch({ environment });
 
     const { ports: emulatorPorts, bumped } = await resolvePorts({
@@ -634,8 +627,8 @@ class EmulatorCommand extends BaseCommand {
     // What firebase-tools reads its ports from: a copy of firebase.json NEXT TO it (same dir, so
     // relative paths keep resolving) that names every one, so it picks none of them by itself.
     // A second hosting site has no name there: firebase-tools serves it on hosting's port + 5, or past that.
-    // A run on test ports has a file of its own, as it has a ports file. It stays when the stack has ended.
-    const resolvedConfig = path.join(projectDir, onTestPorts(this.env) ? 'firebase.resolved-test.json' : 'firebase.resolved.json');
+    // Each stack on test ports has its own, by its hub's port: two can start in one moment. It stays when the stack has ended.
+    const resolvedConfig = this.resolvedConfig = path.join(projectDir, onTestPorts(this.env) ? `firebase.resolved-test-${emulatorPorts.hub}.json` : 'firebase.resolved.json');
     writeJson(resolvedConfig, setEmulatorPorts(loadJSON(path.join(projectDir, 'firebase.json')), emulatorPorts));
 
     if (onTestPorts(this.env)) {
@@ -653,7 +646,11 @@ class EmulatorCommand extends BaseCommand {
     // and the ports file for sibling processes of this brand (`omega test`
     // against a running emulator, `omega dev`, the e2e harness).
     Object.assign(this.env, portsToEnv(emulatorPorts));
-    writePortsFile(projectDir, emulatorPorts, {}, { env: this.env });
+    const published = (typeof publish === 'function' ? publish() : publish) && writePortsFile(projectDir, emulatorPorts, {}, { env: this.env });
+
+    // The mode this stack starts in, in the file its functions watch: one that an earlier stack on this hub
+    // port left never counts. A later `omega test` that joins writes its own mode there.
+    writeTestMode(projectDir, captureSyncedEnv({ env: this.env }), { env: this.env });
 
     // Wipe stale firebase-tools debug logs + any leftover @omega.js/backend logs from older versions.
     this.sweepStaleLogs();
@@ -743,12 +740,12 @@ class EmulatorCommand extends BaseCommand {
         httpsProxy.close();
         httpsProxy.closeAllConnections?.();
       }
-      // Only the attempt still in charge retracts the port map and the resolved
-      // config: a retried boot has replaced both by the time a late first attempt
-      // closes. The config gets firebase.json's text back, so nobody reads the ports of a
-      // stack that is gone, and is never removed, which would write the target's folder.
-      if (this.activeAttempt === attempt) {
-        clearPortsFile(projectDir, { env: this.env });
+      // A late first attempt closes after its retry has replaced the port map, and the resolved
+      // config too when both have the one hub port: then neither is this attempt's to retract. The
+      // config gets firebase.json's text back, so nobody reads the ports of a stack that is
+      // gone, and is never removed, which would write the target's folder.
+      if (published && this.activeAttempt === attempt) clearPortsFile(projectDir, { env: this.env });
+      if (this.activeAttempt === attempt || this.resolvedConfig !== resolvedConfig) {
         try { fs.copyFileSync(path.join(projectDir, 'firebase.json'), resolvedConfig); } catch (error) { this.logWarning(`Could not write ${path.basename(resolvedConfig)} back (${error.message})`); }
       }
       removeTemp();

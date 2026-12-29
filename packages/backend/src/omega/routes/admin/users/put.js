@@ -1,10 +1,10 @@
 /**
- * PUT /admin/users - Change an account: its sign-in, its plan, the plan's end or its roles
+ * PUT /admin/users - Turn an account off or on, or change its plan, the plan's end or its roles
  *
  * Admin-only. Each field sent does its own thing and nothing else, and every check comes before
- * any write. `disabled` turns the sign-in off or on at Firebase Auth, where no client can read
- * it: GET /admin/users says it. `plan`, `expires` and `roles` change the record. It answers the
- * account as that route reads it. Its params: the schema, schemas/admin/users/put.js.
+ * any write. All of them change the record. `disabled` is `auth.disabled` there, by which the
+ * backend refuses the account's key and token, and then the sign-in at Firebase Auth. It answers
+ * the account as GET /admin/users reads it. Its params: the schema, schemas/admin/users/put.js.
  */
 import { stamp } from '@omega.js/client/modules/stamp.js';
 import { isPlainObject } from '@omega.js/config/merge';
@@ -16,7 +16,7 @@ import { readAccount, ROLES } from './utils.js';
 
 const { FREE_PLAN, givenPlan } = accounts;
 
-// What can be changed: the first at Firebase Auth, the rest in the record
+// What can be changed: the first needs a sign-in, the rest a record
 const RECORD_FIELDS = ['plan', 'expires', 'roles'];
 const FIELDS = ['disabled', ...RECORD_FIELDS];
 
@@ -183,6 +183,12 @@ async function setDisabled({ ctx, omega, uid, disabled }) {
 function changesOf(sent, account, plans) {
   const writes = {};
   const changes = [];
+
+  // An anonymous visitor has no record to mark: only the sign-in is switched
+  if ('disabled' in sent && account.record) {
+    writes['auth.disabled'] = sent.disabled;
+    changes.push(`auth.disabled ${account.record.auth?.disabled === true} to ${sent.disabled}`);
+  }
 
   if ('plan' in sent) {
     const { product, status } = givenPlan(plans.find(({ id }) => id === sent.plan));

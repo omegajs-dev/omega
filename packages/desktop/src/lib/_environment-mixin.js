@@ -4,7 +4,7 @@
 // `omega.getApiUrl()`, ... on the instance.
 
 const { getEnvironment, isDevelopment, isProduction, isTesting, getVersion } = require('../utils/mode-helpers.js');
-const { getFunctionsUrl, getApiUrl, getWebsiteUrl } = require('../utils/url-helpers.js');
+const { getApiUrl, getWebsiteUrl } = require('../utils/url-helpers.js');
 
 module.exports = {
   // The environment surface: @omega.js/config's ONE implementation, reading the
@@ -33,10 +33,6 @@ module.exports = {
   // The backend URL helpers (utils/url-helpers.js): local in development and
   // testing, the brand's hosts in production. `environment` overrides the
   // running one, and `options.env` is the env object to read.
-  getFunctionsUrl(environment, options) {
-    return getFunctionsUrl(this, environment, options);
-  },
-
   getApiUrl(environment, options) {
     return getApiUrl(this, environment, options);
   },

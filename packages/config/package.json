@@ -6,6 +6,7 @@
   "main": "./src/index.js",
   "exports": {
     ".": "./src/index.js",
+    "./amounts": "./src/amounts.js",
     "./analytics-providers": "./src/analytics-providers.js",
     "./schema": "./src/schema.js",
     "./merge": "./src/merge.js",
@@ -31,6 +32,7 @@
     "./held-file": "./src/held-file.js",
     "./image-store": "./src/image-store.js",
     "./ipv6": "./src/ipv6.js",
+    "./records": "./src/records.js",
     "./site-global": "./src/site-global.js",
     "./switches": "./src/switches.js",
     "./payment-cadences": "./src/payment-cadences.js",
@@ -54,6 +56,6 @@
   "author": "ITW Creative Works",
   "license": "Elastic-2.0",
   "devDependencies": {
-    "workkit-core": "^0.128.0"
+    "workkit-core": "^0.129.0"
   }
 }

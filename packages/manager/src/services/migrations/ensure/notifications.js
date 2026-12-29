@@ -9,6 +9,7 @@ const { createMetadataFix } = require('../lib/ensure-metadata.js');
 const { validateDocument } = require('../lib/schema-validator.js');
 const { createSanitizeFix } = require('../lib/sanitize-strings.js');
 const { createAttributionFoldFix } = require('../lib/attribution-touch.js');
+const { createFlatOwnerFix } = require('../lib/flat-owner.js');
 
 /**
  * Default context structure from @omega.js/client's getContext()
@@ -105,12 +106,7 @@ module.exports = async function ensureNotifications(context) {
       },
 
       // Fix: owner.uid (object) → owner (string)
-      (data) => {
-        if (typeof data.owner !== 'object' || data.owner?.uid === undefined) {
-          return null;
-        }
-        return { owner: data.owner.uid };
-      },
+      createFlatOwnerFix(),
 
       // Fix: Move created/updated → metadata.created/metadata.updated
       // Falls back to the document's server createTime/updateTime if missing

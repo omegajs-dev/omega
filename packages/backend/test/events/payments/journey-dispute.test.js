@@ -12,6 +12,7 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
+const { readCaptured } = require('../../../dist/test/utils/email-capture.js');
 
 const PERSONA = 'journey-payments-dispute';
 
@@ -25,7 +26,7 @@ describe('Payment journey: chargeback alert → refund + forced cancel via the t
 
   test('setup-paid-subscription', step(async (t) => {
     const { http, accounts, firestore, config, payments } = await emulator();
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount);
 
     if (!paidProduct) {
       return t.skip('No paid product configured in this brand');
@@ -56,7 +57,7 @@ describe('Payment journey: chargeback alert → refund + forced cancel via the t
     assert.strictEqual(userDoc.subscription.product.id, paidProduct.id, `The subscriber starts on ${paidProduct.id}`);
 
     state.subscriptionId = userDoc.subscription.payment.resourceId;
-    state.price = userDoc.subscription.payment.price;
+    state.unitAmount = userDoc.subscription.payment.unitAmount;
   }));
 
   test('an-alert-that-matches-nothing-is-recorded-as-no-match', step(async (t) => {
@@ -71,13 +72,14 @@ describe('Payment journey: chargeback alert → refund + forced cancel via the t
       id: alertId,
       card: `411111111111${CARD}`,
       cardBrand: 'visa',
-      amount: Number(state.price) + 123.45,
+      amount: (state.unitAmount + 12345) / 100,
       transactionDate: new Date().toISOString().split('T')[0],
       processor: 'test',
       customerEmail: state.email,
     });
 
     assertSuccess(response, 'The alert door should accept it');
+    assert.strictEqual((await firestore.get(`payments-disputes/${alertId}`)).owner, null, 'It is nobody\'s from the first write on');
 
     await t.waitFor(async () => {
       const doc = await firestore.get(`payments-disputes/${alertId}`);
@@ -87,6 +89,7 @@ describe('Payment journey: chargeback alert → refund + forced cancel via the t
     const dispute = await firestore.get(`payments-disputes/${alertId}`);
 
     assert.strictEqual(dispute.status, 'no-match', 'An amount nobody paid must not match a subscriber');
+    assert.strictEqual(dispute.owner, null, 'So it stays nobody\'s');
     assert.strictEqual(dispute.actions.refund, 'skipped', 'Nothing is refunded on a miss');
     assert.strictEqual(dispute.actions.cancel, 'skipped', 'And nothing is cancelled on a miss');
 
@@ -104,7 +107,8 @@ describe('Payment journey: chargeback alert → refund + forced cancel via the t
       id: state.alertId,
       card: `411111111111${CARD}`,
       cardBrand: 'visa',
-      amount: state.price,
+      // An alert names its amount in dollars and cents
+      amount: state.unitAmount / 100,
       transactionDate: new Date().toISOString().split('T')[0],
       processor: 'test',
       alertType: 'alert.created',
@@ -122,11 +126,27 @@ describe('Payment journey: chargeback alert → refund + forced cancel via the t
     const dispute = await firestore.get(`payments-disputes/${state.alertId}`);
 
     assert.strictEqual(dispute.status, 'resolved', `The dispute should resolve, got ${dispute.status}: ${dispute.error || 'no error'}`);
-    assert.strictEqual(dispute.match.uid, state.uid, 'It matched the right subscriber');
+    assert.strictEqual(dispute.owner, state.uid, 'It matched the right subscriber');
+    assert.strictEqual('uid' in dispute.match, false, 'Who is named there alone');
     assert.strictEqual(dispute.match.subscriptionId, state.subscriptionId, 'And their live subscription');
+    assert.deepStrictEqual([dispute.alert.unitAmount, dispute.alert.currency], [state.unitAmount, 'USD'], 'Its record holds the amount as the subscription does');
+    assert.deepStrictEqual([dispute.match.amountRefunded, dispute.match.currency], [state.unitAmount, 'USD'], 'And what went back the same way');
     assert.strictEqual(dispute.actions.refund, 'success', 'The disputed charge is refunded');
     assert.strictEqual(dispute.actions.cancel, 'success', 'And the subscription is cancelled');
     assert.deepStrictEqual(dispute.errors, [], 'With nothing left over');
+  }));
+
+  test('the-mail-to-the-brand-names-the-matched-subscriber', step(async (t) => {
+    const { omega } = await emulator();
+
+    // The trigger mails after it saved the match
+    const mail = await t.waitFor(() => {
+      const found = readCaptured(omega).find(({ subject }) => subject.includes(state.alertId));
+      assert.ok(found, 'the brand hears of the dispute');
+      return found;
+    }, { timeout: 20000, interval: 500 });
+
+    assert.ok(mail.summary.includes(state.uid), mail.summary);
   }));
 
   test('the-cancel-goes-through-the-webhook-pipeline', step(async (t) => {

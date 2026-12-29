@@ -85,6 +85,7 @@ function lane(connections, docs) {
   resetSteps();
 
   return connectionsLane({
+    people: [USER_UID],
     providers: { [PROVIDER_ID]: PROVIDER_SOURCE },
     docs,
     config: { brand: { name: 'Test Brand' }, connections },

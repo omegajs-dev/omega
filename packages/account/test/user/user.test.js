@@ -201,7 +201,7 @@ describe('user', () => {
       },
       {
         auth: { uid: 12345, temporary: 'true' },
-        subscription: { payment: { price: '4.99' }, trial: { claimed: 1 } },
+        subscription: { payment: { unitAmount: '499' }, trial: { claimed: 1 } },
         usage: { requests: { monthly: '5', last: { timestampUNIX: 1788397430 } } },
       },
     ];

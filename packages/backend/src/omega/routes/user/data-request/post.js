@@ -49,6 +49,7 @@ export default async ({ ctx, omega, user, data }) => {
     status: 'pending',
     reason: reason,
     downloads: 0,
+    file: null,
     owner: uid,
     metadata: {
       ...ctx.metadata({ tag: 'user/data-request' }),

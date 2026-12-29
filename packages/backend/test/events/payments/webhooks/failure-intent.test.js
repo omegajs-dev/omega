@@ -9,10 +9,35 @@
  */
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { subscriptionItems } = require('../../../../dist/omega/libraries/payment/providers/test.js');
+const { runTrigger, subscriptionPayload } = require('../../../lib/_webhook-harness.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
 
 const ORDER_ID = '9119-9119-9119';
+
+/**
+ * The intent a failed run leaves behind.
+ * @param {string|null} uid - Whom the event names, null for nobody
+ * @param {object} [seed] - The documents there before it
+ * @returns {Promise<object>} Its `status` and its `owner`
+ */
+async function intentAfterFailure(uid, seed) {
+  const event = { orderId: ORDER_ID, resourceId: '_test-sub-fails' };
+  const { metadata, ...payload } = subscriptionPayload({ uid, ...event });
+  const { store } = await runTrigger({
+    ...event,
+    uid,
+    eventId: '_test-evt-fails',
+    // An event that names nobody carries no uid at all, and ends for want of one
+    payload: { ...payload, metadata: uid ? metadata : { orderId: ORDER_ID } },
+    authUids: ['ada'],
+    seed,
+    failPath: `payments-orders/${ORDER_ID}`,
+  });
+  const { status, owner } = store.get(`payments-intents/${ORDER_ID}`);
+
+  return { status, owner };
+}
 
 describe('Webhook failure closes out its payments-intent', () => {
   const state = {};
@@ -27,6 +52,7 @@ describe('Webhook failure closes out its payments-intent', () => {
 
     await firestore.set(`payments-intents/${ORDER_ID}`, {
       id: ORDER_ID,
+      owner: null,
       status: 'pending',
       provider: 'test',
       metadata: {
@@ -76,4 +102,12 @@ describe('Webhook failure closes out its payments-intent', () => {
     assert.strictEqual(intentDoc.status, 'failed', 'The intent should be marked failed, not left pending');
     assert.ok(intentDoc.error, 'The intent should carry the failure reason');
   }));
+
+  test('an-intent-keeps-its-owner-and-one-the-failure-makes-says-whom-the-run-knows', async () => {
+    const standing = { [`payments-intents/${ORDER_ID}`]: { id: ORDER_ID, owner: 'ada', status: 'pending' } };
+
+    assert.deepStrictEqual(await intentAfterFailure(null, standing), { status: 'failed', owner: 'ada' }, 'an event that names nobody takes no owner away');
+    assert.deepStrictEqual(await intentAfterFailure('ada'), { status: 'failed', owner: 'ada' }, 'a made one is the person\'s the event was of');
+    assert.deepStrictEqual(await intentAfterFailure(null), { status: 'failed', owner: null }, 'and nobody\'s when nobody was found');
+  });
 });

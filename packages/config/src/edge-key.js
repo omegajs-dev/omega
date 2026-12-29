@@ -11,10 +11,16 @@
 const { isDefaultPagesHost } = require('./api-address.js');
 const { resolvedBrandHost } = require('./brand-host.js');
 const { SERVICE_SWITCHES, all, hasTarget, realProject } = require('./env-when.js');
+const { backendProjectType } = require('./schema.js');
+const { targetsOfType } = require('./targets.js');
 
 const EDGE_KEY = 'OMEGA_EDGE_KEY';
 const EDGE_KEY_HEADER = 'omega-edge-key';
 const VISITOR_HEADER = 'omega-visitor-ip';
+
+// The first words of the backend's answer to a request that brought no key that fits. The
+// manager tells that answer from any other 403 by them.
+const WRONG_ADDRESS = 'Not at this address';
 
 // A backend of its own, behind a zone that omega sets up
 const OWN_BACKEND = all(hasTarget('backend'), SERVICE_SWITCHES.edge, realProject());
@@ -42,8 +48,20 @@ function canHaveEdgeKey(config) {
 }
 
 /**
- * Whether the brand gets a key whatever its zone holds: one that can have it, on an apex
- * domain. On a subdomain the edge service looks at the API's DNS record first.
+ * Whether a deployed backend that holds the key turns away who brings none, so that a deploy can
+ * close the API: Cloud Functions do, and a server of the brand's own turns nobody away.
+ * @param {object} config - The brand's config, or its backend's resolved view.
+ * @returns {boolean}
+ */
+function enforcesEdgeKey(config) {
+  // A key of the target's own entry beats the shared one beside `targets`, as in the loader
+  return canHaveEdgeKey(config)
+    && targetsOfType(config, 'backend').some((backend) => backendProjectType({ ...config, ...backend }) !== 'custom');
+}
+
+/**
+ * Whether the brand is expected to hold a key: one that can have it, on an apex domain, whose
+ * API omega puts behind Cloudflare. A subdomain's API is seldom behind it, so it owes none.
  * @param {object} config - The brand's config, or its backend's resolved view.
  * @returns {boolean}
  */
@@ -57,4 +75,4 @@ function wantsEdgeKey(config) {
   return getApexDomain(host) === host;
 }
 
-module.exports = { EDGE_KEY, EDGE_KEY_HEADER, VISITOR_HEADER, edgeKeys, canHaveEdgeKey, wantsEdgeKey };
+module.exports = { EDGE_KEY, EDGE_KEY_HEADER, VISITOR_HEADER, WRONG_ADDRESS, edgeKeys, canHaveEdgeKey, enforcesEdgeKey, wantsEdgeKey };

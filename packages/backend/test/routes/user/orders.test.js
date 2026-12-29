@@ -36,7 +36,7 @@ function order(id, { owner = OWNER, type = 'one-time', ago = DAY, status = 'comp
     unified: {
       product: { id: 'credits-100', name: '100 Credits' },
       status: status,
-      payment: { provider: 'stripe', orderId: id, resourceId: `_test-cs-${id}`, price: 9.99, currency: 'USD' },
+      payment: { provider: 'stripe', orderId: id, resourceId: `_test-cs-${id}`, unitAmount: 999, currency: 'USD' },
     },
     // The material the summary must leave behind
     raw: { object: 'checkout.session', customer_details: { email: 'buyer@test.dev' } },
@@ -126,12 +126,12 @@ describe('GET /user/orders: a caller reads their own purchase history', () => {
     const entry = body.orders[0];
 
     assert.strictEqual(entry.productName, '100 Credits', 'What was bought');
-    assert.strictEqual(entry.amount, 9.99, 'For how much');
+    assert.strictEqual(entry.unitAmount, 999, 'For how much');
     assert.strictEqual(entry.currency, 'USD', 'In what currency');
     assert.strictEqual(entry.status, 'completed', 'And what state it is in');
     assert.ok(entry.date.timestampUNIX > 0, 'And when: the list is ordered by it');
     assert.deepStrictEqual(Object.keys(entry).sort(), [
-      'amount', 'currency', 'date', 'frequency', 'id', 'productId', 'productName', 'provider', 'refundable', 'refunded', 'status', 'type',
+      'currency', 'date', 'frequency', 'id', 'productId', 'productName', 'provider', 'refundable', 'refunded', 'status', 'type', 'unitAmount',
     ], 'And no more: the owner and the provider\'s own id are for an admin, at GET /payments/orders');
 
     // The order doc carries the provider's whole raw resource, the request's

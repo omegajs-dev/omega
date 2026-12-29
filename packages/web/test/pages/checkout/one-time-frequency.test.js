@@ -15,7 +15,7 @@ const { describe, test } = require('@omega.js/web/test');
 const { bootCheckout, SUBSCRIPTION } = require('../../lib/checkout-boot.js');
 
 // The playground's real one-time product.
-const ONE_TIME = { id: 'launch-kit', name: 'Starter Library', type: 'one-time', prices: { once: 49.99 } };
+const ONE_TIME = { id: 'launch-kit', name: 'Starter Library', type: 'one-time', unitAmount: { once: 4999 } };
 
 describe('checkout-one-time-frequency', () => {
   test('a one-time checkout asks the intent route for `once`', async (t) => {
@@ -64,14 +64,13 @@ describe('checkout-one-time-frequency', () => {
       assert.strictEqual((await pay()).frequency, 'annually', `a subscription sent "${param || 'nothing'}" bills on the longest term it sells`);
     }
 
-    assert.deepStrictEqual(Object.keys(SUBSCRIPTION.prices), ['monthly', 'annually'], 'the fallback above means annually only while the harness product sells it');
+    assert.deepStrictEqual(Object.keys(SUBSCRIPTION.unitAmount), ['monthly', 'annually'], 'the fallback above means annually only while the harness product sells it');
   });
 
   test('the funnel reports what a one-time buy actually costs', async (t) => {
-    // `getBasePrice()` read `prices.amount || prices.monthly.amount` and never
-    // `prices.once`, so the playground's $49.99 product sent begin_checkout and
-    // add_payment_info a value of 0: two funnel steps priced at nothing under a
-    // purchase that reports $49.99.
+    // A funnel that never reads `unitAmount.once` sends begin_checkout and
+    // add_payment_info a value of 0: two steps priced at nothing under a purchase
+    // that reports 49.99. The networks want decimals, so 4999 is told as 49.99.
     const { until, pay } = await bootCheckout(t, {
       search: '?product=launch-kit',
       product: ONE_TIME,
@@ -88,6 +87,15 @@ describe('checkout-one-time-frequency', () => {
       assert.strictEqual(params.items[0].item_category, 'one-time', `${name} classifies the item by what it is`);
       assert.strictEqual(params.items[0].item_variant, 'once', `${name} names no cadence`);
     }
+  });
+
+  test('the funnel counts a checkout in the currency the brand sells in', async (t) => {
+    const { until, pay } = await bootCheckout(t, { search: '?product=launch-kit', product: ONE_TIME, currency: 'EUR' });
+
+    await pay();
+    const { funnel } = await until((seen) => assert.ok(seen.funnel.begin_checkout, 'begin_checkout fired'));
+
+    assert.deepStrictEqual([funnel.begin_checkout.currency, funnel.add_payment_info.currency], ['EUR', 'EUR']);
   });
 
   test('a subscription\'s funnel value still follows its cadence', async (t) => {

@@ -1,13 +1,14 @@
 /**
- * Test: the promo line + totals that `new-subscription` and `purchase-completed`
- * pre-compute in `_computed` for the order email. Three shapes reach them: a
- * percent code, a flat-amount code, and a valid discount carrying NEITHER (an
- * order written before the amount field existed). The third must render no promo
- * line and must not throw: a handler's throw is only logged, so a TypeError here
- * costs the customer their confirmation email. The totals go through
- * applyToAmount() for every shape, so `totalToday` is what was actually charged.
+ * Test: the promo line and the totals a receipt shows, for a subscription and for a
+ * thing bought once. Three shapes of a discount reach them: a percent code, a flat
+ * one, and a valid discount carrying NEITHER, which an old order may hold. The third
+ * must render no promo line and must not throw: a handler's throw is only logged, so
+ * a TypeError here costs the customer their confirmation email. The total is what was
+ * actually charged, for every shape.
+ *
  * The REAL transition modules run on a real instance, and each email through the real
- * mailer, up to the capture a testing run has for SendGrid.
+ * mailer, up to the capture a testing run has for SendGrid. Each is read as the
+ * customer reads it.
  */
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const newSubscription = loadHandler(require.resolve('../../../dist/omega/events/firestore/payments-webhooks/transitions/subscription/new-subscription.js'));
@@ -16,119 +17,115 @@ const discountCodes = require('../../../dist/omega/libraries/payment/discount-co
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const { ownMailer } = require('../../lib/_own-omega.js');
+const { textOf } = require('../../lib/_mail-links.js');
 
-const PRICE = 49.99;
+const PAID = { unitAmount: 4999, currency: 'USD' };
 const UID = '_test-transition-promo';
 
-// What an order written before the amount field existed looks like coming back
-// out of Firestore: valid, named, and carrying no shape either reader can use
-const LEGACY_SHAPELESS_DISCOUNT = { valid: true, code: 'LEGACYCODE', duration: 'once' };
+// What an old order may hold: valid, named, and carrying no shape either reader can use
+const SHAPELESS_DISCOUNT = { valid: true, code: 'LEGACYCODE', duration: 'once' };
 
 const USER_DOC = { auth: { uid: UID, email: `${UID}@example.com` } };
 
-/** Run a transition over `context`; answers the `_computed` its email carried and every error line. */
-async function runTransition(transition, context) {
-  const { ctx, calls, sent, statuses } = ownMailer();
+/** Run a transition over the `order` of a purchase, `after`; answers the words of its mail and every error line. */
+async function runTransition(transition, { order, after }) {
+  const { ctx, calls, mails } = ownMailer();
 
-  await transition({ before: {}, uid: UID, userDoc: USER_DOC, ctx, ...context });
-  await statuses();
+  await transition({ before: {}, uid: UID, userDoc: USER_DOC, ctx, after, order: { ...order, unified: after } });
+
+  const [{ content: [{ value: html }] }] = await mails();
 
   return {
-    computed: sent[0]?.data?.content?._computed,
+    text: textOf(html),
     errors: calls.filter(({ level }) => level === 'error').map(({ line }) => line),
   };
 }
 
-function runSubscription(discount, { isTrial = false } = {}) {
+function runSubscription(discount, { isTrial = false, paid = PAID } = {}) {
   return runTransition(newSubscription, {
     after: {
       product: { id: 'premium', name: 'Premium' },
-      payment: { frequency: 'monthly' },
+      payment: { ...paid, frequency: 'monthly' },
       trial: { claimed: isTrial },
     },
-    order: {
-      id: 'ORD-PROMO-SUB',
-      type: 'subscription',
-      discount: discount,
-      unified: { product: { id: 'premium', name: 'Premium' }, payment: { price: PRICE, frequency: 'monthly' } },
-    },
+    order: { id: 'ORD-PROMO-SUB', type: 'subscription', discount },
   });
 }
 
-function runOneTime(discount) {
+function runOneTime(discount, { paid = PAID } = {}) {
   return runTransition(purchaseCompleted, {
-    after: { product: { id: 'credits-100', name: '100 Credits' }, payment: { price: PRICE, resourceId: 'ch_test_promo' } },
-    order: {
-      id: 'ORD-PROMO-ONE',
-      type: 'one-time',
-      discount: discount,
-      unified: { product: { id: 'credits-100', name: '100 Credits' }, payment: { price: PRICE } },
-    },
+    after: { product: { id: 'credits-100', name: '100 Credits' }, payment: { ...paid, resourceId: 'ch_test_promo' } },
+    order: { id: 'ORD-PROMO-ONE', type: 'one-time', discount },
   });
+}
+
+/** The mail holds each of these words. */
+function assertSays(text, ...words) {
+  assert.deepStrictEqual(words.filter((some) => !text.includes(some)), [], `missing in: ${text}`);
 }
 
 describe('Order-confirmation transitions: promo line + totals per discount shape', () => {
   test('a-percent-code-renders-a-percent-line', async () => {
-    const { computed } = await runSubscription(discountCodes.validate('WELCOME15'));
+    const { text } = await runSubscription(discountCodes.validate('WELCOME15'));
 
-    assert.ok(computed, 'The transition should have composed the email');
-    assert.strictEqual(computed.promoCode, 'WELCOME15', 'The line names the code');
-    assert.strictEqual(computed.promoPercent, 15, 'A percent code quotes its percent');
-    assert.strictEqual(computed.promoSavings, '7.50', 'It saved 15% of the price');
-    assert.strictEqual(computed.totalToday, '42.49', 'The total is what was actually charged');
-    assert.strictEqual(computed.firstChargeAmount, '42.49', 'The first charge matches');
-    assert.strictEqual('promoAmount' in computed, false, 'A percent code quotes no dollar amount');
+    assertSays(text, 'WELCOME15 – 15% off', '−$7.50', 'Total paid today $42.49');
   });
 
   test('an-amount-code-renders-a-money-line-and-the-discounted-total', async () => {
-    const { computed } = await runSubscription(discountCodes.validate('WELCOME10OFF'));
+    const { text } = await runSubscription(discountCodes.validate('WELCOME10OFF'));
 
-    assert.strictEqual(computed.promoCode, 'WELCOME10OFF', 'The line names the code');
-    assert.strictEqual(computed.promoAmount, '10.00', 'A flat-dollar code quotes its dollars');
-    assert.strictEqual(computed.promoSavings, '10.00', 'It saved the full $10');
-    assert.strictEqual(computed.totalToday, '39.99', 'The receipt must not quote the list price');
-    assert.strictEqual('promoPercent' in computed, false, 'An amount code quotes no percentage');
+    assertSays(text, 'WELCOME10OFF – $10.00 off', '−$10.00', 'Total paid today $39.99');
+    assert.doesNotMatch(text, /% off|undefined/, 'a flat code quotes no percentage');
   });
 
   test('a-discount-with-neither-shape-renders-no-promo-line-and-does-not-throw', async () => {
-    // An order written before the amount field existed. A throw here is only
-    // logged, so it would cost the email.
-    const { computed, errors } = await runSubscription(LEGACY_SHAPELESS_DISCOUNT);
+    const { text, errors } = await runSubscription(SHAPELESS_DISCOUNT);
 
-    assert.ok(computed, 'The email should still be composed');
-    assert.strictEqual('promoCode' in computed, false, 'A shapeless discount renders no promo line');
-    assert.strictEqual('promoPercent' in computed, false, 'Nothing to quote as a percentage');
-    assert.strictEqual('promoAmount' in computed, false, 'Nothing to quote as an amount');
-    assert.strictEqual(computed.totalToday, '49.99', 'With no usable discount the full price stands');
+    assertSays(text, 'Total paid today $49.99');
+    assert.ok(!text.includes('LEGACYCODE'), `a shapeless discount renders no promo line, in: ${text}`);
     assert.deepStrictEqual(errors, [], 'The transition, its email rendered whole, should log no error');
   });
 
   test('a-trial-still-charges-nothing-today', async () => {
-    const { computed } = await runSubscription(discountCodes.validate('WELCOME10OFF'), { isTrial: true });
+    const { text } = await runSubscription(discountCodes.validate('WELCOME10OFF'), { isTrial: true });
 
-    assert.strictEqual(computed.totalToday, '0.00', 'A trial charges nothing today');
-    assert.strictEqual(computed.firstChargeAmount, '39.99', 'The first real charge is still the discounted one');
+    assertSays(text, 'Total paid today $0.00', 'you will be charged $39.99');
+  });
+
+  test('half-a-cent-goes-up-as-on-the-page-and-at-the-payment-service', async () => {
+    const halfOff = { valid: true, code: 'HALFOFF', percent: 50, duration: 'once' };
+
+    for (const run of [runSubscription, runOneTime]) {
+      const { text } = await run(halfOff, { paid: { unitAmount: 1999, currency: 'USD' } });
+
+      assertSays(text, 'HALFOFF – 50% off', 'Total paid today $10.00');
+    }
   });
 
   test('the-one-time-transition-behaves-the-same-for-every-shape', async () => {
     const percent = await runOneTime(discountCodes.validate('FLASH20'));
-    assert.strictEqual(percent.computed.promoPercent, 20, 'A percent code quotes its percent');
-    assert.strictEqual(percent.computed.totalToday, '39.99', '20% off 49.99 is 39.99');
+    assertSays(percent.text, 'FLASH20 – 20% off', 'Total paid today $39.99');
 
     const amount = await runOneTime(discountCodes.validate('WELCOME10OFF'));
-    assert.strictEqual(amount.computed.promoAmount, '10.00', 'A flat-dollar code quotes its dollars');
-    assert.strictEqual(amount.computed.totalToday, '39.99', '$10 off 49.99 is 39.99');
+    assertSays(amount.text, 'WELCOME10OFF – $10.00 off', 'Total paid today $39.99');
 
-    const shapeless = await runOneTime(LEGACY_SHAPELESS_DISCOUNT);
-    assert.strictEqual('promoCode' in shapeless.computed, false, 'A shapeless discount renders no promo line');
-    assert.strictEqual(shapeless.computed.totalToday, '49.99', 'The full price stands');
+    const shapeless = await runOneTime(SHAPELESS_DISCOUNT);
+    assert.ok(!shapeless.text.includes('LEGACYCODE'), `a shapeless discount renders no promo line, in: ${shapeless.text}`);
+    assertSays(shapeless.text, 'Total paid today $49.99');
     assert.deepStrictEqual(shapeless.errors, [], 'The transition, its email rendered whole, should log no error');
   });
 
-  test('no-discount-at-all-is-unchanged', async () => {
-    const { computed } = await runSubscription(null);
+  test('a-thing-bought-in-euros-has-its-saving-and-its-total-in-euros', async () => {
+    const { text } = await runOneTime(discountCodes.validate('WELCOME10OFF'), { paid: { unitAmount: 4999, currency: 'EUR' } });
 
-    assert.strictEqual('promoCode' in computed, false, 'No code, no promo line');
-    assert.strictEqual(computed.totalToday, '49.99', 'The customer pays the list price');
+    assertSays(text, 'WELCOME10OFF – €10.00 off', '−€10.00', 'Total paid today €39.99');
+    assert.ok(!text.includes('$'), `and no dollar, in: ${text}`);
+  });
+
+  test('no-discount-at-all-is-unchanged', async () => {
+    const { text } = await runSubscription(null);
+
+    assertSays(text, 'Total paid today $49.99');
+    assert.ok(!text.includes(' off'), `no code, no promo line, in: ${text}`);
   });
 });

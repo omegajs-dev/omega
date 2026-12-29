@@ -4,6 +4,9 @@
  * Sends transactional order emails directly via the shared email library (no HTTP round-trip)
  */
 const moment = require('moment');
+const { afterDiscount } = require('@omega.js/config/amounts');
+const { promoShape } = require('../../../../libraries/payment/discount-codes.js');
+const { moneyOf } = require('../../../../libraries/payment/money.js');
 
 /**
  * Send an order email. Its caller waits for it: a function that ended may send nothing more.
@@ -32,7 +35,7 @@ async function sendOrderEmail({ template, subject, categories, data, userDoc, ct
     : userDoc;
 
   const content = data?.content || {};
-  ctx.log(`sendOrderEmail(): template=${template}, price=${content.unified?.payment?.price}, frequency=${content.unified?.payment?.frequency}, totalToday=${content._computed?.totalToday}, firstCharge=${content._computed?.firstChargeAmount}, trial=${content.unified?.trial?.claimed}, productId=${content.unified?.product?.id}`);
+  ctx.log(`sendOrderEmail(): template=${template}, price=${moneyOf(content.unified?.payment) || 'none'}, frequency=${content.unified?.payment?.frequency}, totalToday=${content._computed?.totalToday}, firstCharge=${content._computed?.firstChargeAmount}, trial=${content.unified?.trial?.claimed}, productId=${content.unified?.product?.id}`);
 
   const result = await email.send({
     sender,
@@ -41,6 +44,8 @@ async function sendOrderEmail({ template, subject, categories, data, userDoc, ct
     template,
     categories,
     copy: internalOnly ? false : copy !== false,
+    // The brand has one of its own in its mailbox, and a copy here would name the person for good
+    ...(internalOnly && { record: false }),
     data,
   });
 
@@ -66,7 +71,34 @@ function formatDate(timestamp) {
   return moment(timestamp).utc().format('MMM D, YYYY');
 }
 
+/**
+ * What a confirmation says of the money, as the texts its template prints: the first charge,
+ * and the promo line of the order's code, which quotes the code's own terms and what it took
+ * off. An old order's code can carry no shape: it gets no line, since a throw here is only
+ * logged and would cost the customer their mail.
+ *
+ * @param {object} payment - The order's unified payment: the list price and its currency
+ * @param {object|null} discount - The order's discount
+ * @returns {{ firstCharge: string, promo: object }} `promo` spreads into the mail's `_computed`
+ */
+function receiptOf(payment, discount) {
+  const listPrice = payment?.unitAmount || 0;
+  const charged = afterDiscount(listPrice, discount);
+  const shape = promoShape(discount);
+  const text = (unitAmount) => moneyOf({ unitAmount, currency: payment?.currency });
+
+  return {
+    firstCharge: text(charged),
+    promo: shape ? {
+      promoCode: discount.code,
+      ...(shape === 'percent' ? { promoPercent: discount.percent } : { promoAmount: text(discount.unitAmount) }),
+      promoSavings: text(listPrice - charged),
+    } : {},
+  };
+}
+
 module.exports = {
   sendOrderEmail,
   formatDate,
+  receiptOf,
 };

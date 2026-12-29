@@ -5,6 +5,9 @@
 import { requireAdmin } from '../../../helpers/guards.js';
 import { keyNames } from '../../../helpers/log-redaction.js';
 
+// What is saved may be a person's whole record
+export const privateBody = true;
+
 export default async ({ ctx, omega, user, data }) => {
   requireAdmin(user);
 

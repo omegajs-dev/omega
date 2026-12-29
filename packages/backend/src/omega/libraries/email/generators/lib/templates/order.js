@@ -1,7 +1,9 @@
 /**
  * Order email template: ALL order event types in one file. The type comes from
  * data.content.event (e.g. 'confirmation', 'payment-failed', 'cancelled').
+ * A stored payment is written as money here; what `_computed` holds is text already.
  */
+const { currencyOf, moneyOf } = require('../../../../payment/money.js');
 const { skeleton, logo, cardWrapper, signoff, footer, escape } = require('./base.js');
 const { resolveTheme, safeUrl } = require('./shared-campaign.js');
 
@@ -142,33 +144,31 @@ function _summary(event, order, data, theme) {
     // differ only in the line under it. The order id is the header's.
     const sublabel = isSubscription ? `Billed ${escape(payment.frequency || '')}` : 'One-time purchase';
     const label = `<strong>${escape(brandName)} ${escape(product.name)}</strong><br/><span style="color: #888; font-size: 13px;">${sublabel}</span>`;
-    const price = payment.price != null ? `<strong>$${payment.price}</strong>` : '';
-    rows.push(_row(label, price));
+    rows.push(_row(label, _strongMoney(payment)));
   }
 
   if (unified.trial?.claimed) {
     rows.push(_row(
       '<span style="color: #16a34a;">Free trial discount</span>',
-      `<span style="color: #16a34a;">&minus;$${payment.price || 0}</span>`,
+      `<span style="color: #16a34a;">&minus;${moneyOf(payment) || _nothing(payment)}</span>`,
     ));
   }
 
   if (computed.promoCode) {
     // A code is percent-based or amount-based (the two shapes a provider coupon
-    // comes in) — quote whichever it is, the amount in the same money format the
-    // rows around it use
+    // comes in): quote whichever it is
     const promoOff = computed.promoPercent != null
       ? `${computed.promoPercent}% off`
-      : `$${computed.promoAmount} off`;
+      : `${computed.promoAmount} off`;
 
     rows.push(_row(
       `<span style="color: #16a34a;">${escape(computed.promoCode)} &ndash; ${promoOff}</span>`,
-      `<span style="color: #16a34a;">&minus;$${computed.promoSavings || '0.00'}</span>`,
+      `<span style="color: #16a34a;">&minus;${computed.promoSavings || _nothing(payment)}</span>`,
     ));
   }
 
   if (computed.totalToday != null) {
-    rows.push(`<tr><td style="padding: 8px 0 4px 0; border-top: 1px solid #e5e7eb;"><strong>Total paid today</strong></td><td style="padding: 8px 0 4px 0; border-top: 1px solid #e5e7eb; text-align: right; white-space: nowrap;"><strong style="font-size: 18px;">$${computed.totalToday}</strong></td></tr>`);
+    rows.push(`<tr><td style="padding: 8px 0 4px 0; border-top: 1px solid #e5e7eb;"><strong>Total paid today</strong></td><td style="padding: 8px 0 4px 0; border-top: 1px solid #e5e7eb; text-align: right; white-space: nowrap;"><strong style="font-size: 18px;">${computed.totalToday}</strong></td></tr>`);
   }
 
   if (!rows.length) {
@@ -227,7 +227,10 @@ function _explanation(event, order, data, brand) {
   const brandUrl = brand?.url || '#';
   const productName = order.unified?.product?.name || '';
   const promoNote = computed.promoCode ? ' Discount code applies to first payment only.' : '';
-  const chargeAmount = computed.firstChargeAmount || payment.price || '0.00';
+  const price = moneyOf(payment);
+  const chargeAmount = computed.firstChargeAmount || price || _nothing(payment);
+  // The list price stands on the order, so what was paid with a code is the total's
+  const paidAmount = computed.totalToday || price || _nothing(payment);
 
   let html = '';
 
@@ -235,13 +238,13 @@ function _explanation(event, order, data, brand) {
     case 'confirmation':
       if (order.type === 'subscription') {
         if (isTrial) {
-          html = `<p style="color: #718096;">Your free trial is active until <strong>${escape(computed.trialExpires || '')}</strong>. You may cancel at any time before then and you will not be charged. After your trial ends, your paid subscription will automatically begin and you will be charged <strong>$${chargeAmount}/${escape(payment.frequency || '')}</strong>.${promoNote}</p>
+          html = `<p style="color: #718096;">Your free trial is active until <strong>${escape(computed.trialExpires || '')}</strong>. You may cancel at any time before then and you will not be charged. After your trial ends, your paid subscription will automatically begin and you will be charged <strong>${chargeAmount}/${escape(payment.frequency || '')}</strong>.${promoNote}</p>
           <p style="color: #718096;">If you cancel your subscription during the free trial period, you will be immediately downgraded to a basic account and <strong>lose access to all premium features</strong>. You can <a href="${brandUrl}/dashboard/account#billing">cancel your subscription</a> at any time on our website.</p>`;
         } else {
-          html = `<p style="color: #718096;">Your subscription to <strong>${escape(brandName)} ${escape(productName)}</strong> is now active. You'll be billed <strong>$${payment.price}/${escape(payment.frequency || '')}</strong> going forward.${promoNote} You can manage or cancel your subscription anytime from your <a href="${brandUrl}/dashboard/account#billing">account</a>.</p>`;
+          html = `<p style="color: #718096;">Your subscription to <strong>${escape(brandName)} ${escape(productName)}</strong> is now active. You'll be billed <strong>${price}/${escape(payment.frequency || '')}</strong> going forward.${promoNote} You can manage or cancel your subscription anytime from your <a href="${brandUrl}/dashboard/account#billing">account</a>.</p>`;
         }
       } else {
-        html = `<p style="color: #718096;">Your payment of <strong>$${payment.price || computed.totalToday || '0.00'}</strong> has been processed successfully. You can view your order details and access your purchase from your <a href="${brandUrl}/dashboard/account">account</a>.</p>`;
+        html = `<p style="color: #718096;">Your payment of <strong>${paidAmount}</strong> has been processed successfully. You can view your order details and access your purchase from your <a href="${brandUrl}/dashboard/account">account</a>.</p>`;
       }
       break;
 
@@ -254,7 +257,7 @@ function _explanation(event, order, data, brand) {
         html = `<p style="color: #718096;">Your payment method was declined. Your access has been suspended, but your subscription is <strong>not cancelled</strong> &mdash; charges will continue to accrue.</p>
         <p style="color: #718096;">Please update your payment method to restore access.</p>`;
       } else {
-        html = `<p style="color: #718096;">Your payment of <strong>$${payment.price || computed.totalToday || '0.00'}</strong> for <strong>${escape(productName)}</strong> was declined, so the purchase did not go through and you have not been charged.</p>
+        html = `<p style="color: #718096;">Your payment of <strong>${paidAmount}</strong> for <strong>${escape(productName)}</strong> was declined, so the purchase did not go through and you have not been charged.</p>
         <p style="color: #718096;">Nothing is owed. If you still want it, you can buy it again from our <a href="${brandUrl}/pricing">pricing page</a>.</p>`;
       }
       break;
@@ -282,17 +285,18 @@ function _explanation(event, order, data, brand) {
     case 'plan-changed': {
       const prev = order.unified?.previous;
       const prevName = prev?.product?.name || '';
-      html = `<p style="color: #718096;">Your plan has been changed${prevName ? ` from <strong>${escape(brandName)} ${escape(prevName)}</strong>` : ''} to <strong>${escape(brandName)} ${escape(productName)}</strong> at <strong>$${payment.price}/${escape(payment.frequency || '')}</strong>. The change is effective immediately.</p>`;
+      html = `<p style="color: #718096;">Your plan has been changed${prevName ? ` from <strong>${escape(brandName)} ${escape(prevName)}</strong>` : ''} to <strong>${escape(brandName)} ${escape(productName)}</strong> at <strong>${price}/${escape(payment.frequency || '')}</strong>. The change is effective immediately.</p>`;
       break;
     }
 
     case 'trial-ending':
-      html = `<p style="color: #718096;">Your free trial ends on <strong>${escape(computed.trialExpires || '')}</strong>. After that, you will be charged <strong>$${chargeAmount}/${escape(payment.frequency || '')}</strong> automatically.</p>
+      html = `<p style="color: #718096;">Your free trial ends on <strong>${escape(computed.trialExpires || '')}</strong>. After that, you will be charged <strong>${chargeAmount}/${escape(payment.frequency || '')}</strong> automatically.</p>
       <p style="color: #718096;">If you don't want to be charged, <a href="${brandUrl}/dashboard/account#billing">cancel your subscription</a> before your trial ends. After your trial, no full refund will be issued.</p>`;
       break;
 
     case 'refunded':
-      html = `<p style="color: #718096;">A refund of <strong>$${escape(computed.refundAmount || computed.totalToday || '0.00')}</strong> has been processed and will appear on your statement within 5&ndash;10 business days.</p>`;
+      // A payment service can name no amount, and then neither does the mail
+      html = `<p style="color: #718096;">${computed.refundAmount ? `A refund of <strong>${escape(computed.refundAmount)}</strong>` : 'Your refund'} has been processed and will appear on your statement within 5&ndash;10 business days.</p>`;
       break;
 
     case 'abandoned-cart': {
@@ -362,11 +366,14 @@ function _helpText(brand) {
 // ============================================================
 
 function _refundSummary(order, theme) {
-  const computed = order._computed || {};
-  const amount = computed.refundAmount || computed.totalToday || '0.00';
+  const amount = order._computed?.refundAmount;
+
+  if (!amount) {
+    return '';
+  }
 
   const rows = [
-    `<tr><td style="padding: 4px 0;"><strong>Refund amount</strong></td><td style="padding: 4px 0; text-align: right; white-space: nowrap;"><strong style="font-size: 18px; color: #16a34a;">$${amount}</strong></td></tr>`,
+    `<tr><td style="padding: 4px 0;"><strong>Refund amount</strong></td><td style="padding: 4px 0; text-align: right; white-space: nowrap;"><strong style="font-size: 18px; color: #16a34a;">${amount}</strong></td></tr>`,
   ];
 
   return _sectionLabel('REFUND SUMMARY') + _tableCard(rows, theme);
@@ -384,15 +391,15 @@ function _planChangedSummary(order, data, theme) {
     const prevFreq = payment.frequency ? `/${escape(payment.frequency)}` : '';
     rows.push(_row(
       `<span style="text-decoration: line-through; color: #888;">${escape(brandName)} ${escape(prev.product.name)}</span>`,
-      prev.price != null
-        ? `<span style="text-decoration: line-through; color: #888;">$${prev.price}${prevFreq}</span>`
+      prev.unitAmount != null
+        ? `<span style="text-decoration: line-through; color: #888;">${moneyOf(prev)}${prevFreq}</span>`
         : '',
     ));
   }
 
   rows.push(_row(
     `<strong>${escape(brandName)} ${escape(productName)}</strong>`,
-    payment.price != null ? `<strong>$${payment.price}/${escape(payment.frequency || '')}</strong>` : '',
+    payment.unitAmount != null ? `<strong>${moneyOf(payment)}/${escape(payment.frequency || '')}</strong>` : '',
   ));
 
   return _sectionLabel('SUMMARY') + _tableCard(rows, theme);
@@ -408,7 +415,7 @@ function _abandonedCartSummary(order, data, theme) {
   if (product.name) {
     rows.push(_row(
       `<strong>${escape(brandName)} ${escape(product.name)}</strong>`,
-      payment.price != null ? `<strong>$${payment.price}</strong>` : '',
+      _strongMoney(payment),
     ));
   }
 
@@ -418,6 +425,18 @@ function _abandonedCartSummary(order, data, theme) {
 // ============================================================
 // Primitives
 // ============================================================
+
+// A payment's price in bold, nothing for one that names none
+function _strongMoney(payment) {
+  const price = moneyOf(payment);
+
+  return price ? `<strong>${price}</strong>` : '';
+}
+
+// Zero in a payment's currency
+function _nothing(payment) {
+  return moneyOf({ unitAmount: 0, currency: currencyOf(payment) });
+}
 
 function _sectionLabel(text) {
   return `

@@ -4,7 +4,8 @@
  * the brand's `.env`. Every other rule of that list stays, and the key is told nowhere.
  *
  * Each run is the real service with this step alone, over the recording stand-in for
- * Cloudflare, with a server on this machine as the live backend.
+ * Cloudflare, with a server on this machine as the live backend. A case about an order of
+ * manage and deploy walks the cloud service's steps too (test/lib/edge-walk.js).
  */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -16,6 +17,7 @@ const { OPERATIONS } = require('../../../src/config.js');
 const { ended, wordsAfter, operationsOf, assertRefusedAlone } = require('../../lib/changes.js');
 const { makeBrandRoot } = require('../../lib/config-fixture.js');
 const { DOMAIN, ZONE, brandConfig, fakeApi, requestRules, runService, apiError, forbidden } = require('../../lib/edge-fixture.js');
+const { DIRECT, ruleOf, apiRecord, nobodyThere, turnedAway, backendWith, olderBackend, edgeWalk } = require('../../lib/edge-walk.js');
 const { liveSite } = require('../../lib/live-site.js');
 
 // Tests must never see a real key from the shell environment
@@ -25,35 +27,20 @@ const STEP = 'rules-request-headers';
 const ADMIN_KEY = 'made-up-admin-key';
 const API = `api.${DOMAIN}`;
 const SUB = `app.${DOMAIN}`;
-const HEALTH = `https://${API}/omega/health`;
-// The same route at the address Google gives the brand's function
-const DIRECT = 'https://us-central1-fixture-live.cloudfunctions.net/omega_api/omega/health';
 const WAITS = 'The live backend is older than this rule: run npx omega deploy --target=backend, then npx omega manage';
+const KEEPS = 'The live backend does not hold the first key of OMEGA_EDGE_KEY, so the rule keeps the one it has. For a new key, put it before the old one (OMEGA_EDGE_KEY="<new>,<old>"), deploy, then run npx omega manage. If another computer changed the key, copy its line';
 
-// What a live backend answers an admin who asks how it is: one that knows of the key, and one older than it
-const KNOWS = { status: 200, body: { status: 'healthy', edgeKey: 'none' } };
-const OLDER = { status: 200, body: { status: 'healthy' } };
+// What a live backend answers an admin who asks how it is: one that takes no key yet, one that holds the key the
+// request brought, one that turns the request away, and one older than the key
+const KNOWS = backendWith('')();
+const VALID = backendWith('its-key')('its-key');
+const TURNED_AWAY = turnedAway(API);
+const OLDER = olderBackend();
+// Cloudflare's own refusal
+const BLOCKED = { status: 403, body: 'error code: 1020' };
 
-// A host with no DNS record yet, whose lookup would leave this machine: what `fetch` throws for one
+// A host with no DNS record yet
 const NO_ADDRESS = 'no address';
-const nobodyThere = async (url) => {
-  const cause = Object.assign(new Error(`getaddrinfo ENOTFOUND ${new URL(url).host}`), { code: 'ENOTFOUND' });
-  throw new TypeError('fetch failed', { cause });
-};
-
-/** The rule of one API host with this key, as the step writes it. */
-const ruleOf = (host, key) => ({
-  description: `omega: key of ${host}`,
-  expression: `(http.host eq "${host}")`,
-  action: 'rewrite',
-  action_parameters: {
-    headers: {
-      'omega-edge-key': { operation: 'set', value: key },
-      'omega-visitor-ip': { operation: 'set', expression: 'to_string(ip.src)' },
-    },
-  },
-  enabled: true,
-});
 
 /** A rule as the zone holds it, which gave it an id. */
 const standing = (id, rule) => ({ ...rule, id });
@@ -76,16 +63,17 @@ const written = ({ description, expression, action, action_parameters, enabled }
 /**
  * The step for one brand with a backend on a live project.
  * @param {import('node:test').TestContext} t - The case the live backend answers for
- * @param {object} [options] - `domain`, the brand's own; `zone`, its request rules (`requestRules`); `records`, its
- *   DNS records; `key`, the edge key its `.env` holds; `live`, what its live backend answers, as `liveSite` takes
- *   it, and `direct`, at the function's own address, where nobody answers by default; `refuse`, as `fakeApi`
- *   takes it; and `dryRun`
+ * @param {object} [options] - `domain`, the brand's own; `projectType`, its backend's, unset for Cloud Functions;
+ *   `zone`, its request rules (`requestRules`); `records`, its
+ *   DNS records, by default its API's behind Cloudflare; `key`, the edge key its `.env` holds; `live`, what its live
+ *   backend answers, as `liveSite` takes it, and `direct`, at the function's own address, where nobody answers by
+ *   default; `refuse`, as `fakeApi` takes it; and `dryRun`
  * @returns {Promise<object>} `run`, which starts it once with the `.env` as it stands then; `api`, the calls to
  *   Cloudflare; `asked`, the requests to the backend; `key`, what the `.env` holds; `envFile`, its text; and `root`
  */
-async function stepWorld(t, { domain = DOMAIN, zone = requestRules(null), records = [], key, live = KNOWS, direct, refuse, dryRun = false } = {}) {
+async function stepWorld(t, { domain = DOMAIN, projectType, zone = requestRules(null), records = [apiRecord(domain, true)], key, live = KNOWS, direct, refuse, dryRun = false } = {}) {
   const config = brandConfig(`https://${domain}`);
-  config.targets.backend = { type: 'backend' };
+  config.targets.backend = { type: 'backend', ...(projectType && { projectType }) };
   config.cloud = { provider: 'firebase', config: { projectId: 'fixture-live' } };
 
   const root = makeBrandRoot(`{ brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://${domain}' } }\n`);
@@ -93,7 +81,8 @@ async function stepWorld(t, { domain = DOMAIN, zone = requestRules(null), record
   fs.writeFileSync(file, `OMEGA_ADMIN_KEY="${ADMIN_KEY}"\n${key ? `OMEGA_EDGE_KEY="${key}"\n` : ''}`);
   const envFile = () => fs.readFileSync(file, 'utf8');
 
-  const api = fakeApi({ zones: [ZONE], refuse, responses: { ...zone.responses, 'GET /zones/zone-1/dns_records': records } });
+  // The zone has a certificate for every name
+  const api = fakeApi({ zones: [ZONE], refuse, responses: { ...zone.responses, 'GET /zones/zone-1/dns_records': records, 'GET /zones/zone-1/acm/total_tls': { enabled: true } } });
   const fetch = live === NO_ADDRESS ? nobodyThere : await liveSite(t, { [`https://api.${domain}/omega/health`]: live, ...(direct && { [DIRECT]: direct }) });
   const operations = OPERATIONS.edge.filter(({ name }) => name === STEP);
 
@@ -161,27 +150,72 @@ describe('edge-request-headers', () => {
     });
   }
 
-  /** What a backend that holds these keys answers an admin: whether the request brought one of them. */
-  const holding = (...keys) => ({ headers }) => ({ status: 200, body: { status: 'healthy', edgeKey: keys.includes(headers['omega-edge-key']) ? 'valid' : 'missing' } });
+  /** The function's own address of a live backend that was deployed with this line of keys. */
+  const deployedWith = (line) => ({ headers }) => backendWith(line)(headers['omega-edge-key'], API);
 
-  for (const { which, direct, tells, calls } of [
-    { which: 'a live backend that holds the old one alone', direct: holding('the-old-key'), tells: 1, calls: [HEALTH, DIRECT] },
-    { which: 'a live backend that holds both', direct: holding('the-new-key', 'the-old-key'), tells: 0, calls: [HEALTH, DIRECT] },
-    { which: 'a live backend that answers only at the brand\'s address', direct: 404, tells: 1, calls: [HEALTH, DIRECT, HEALTH] },
+  // Behind a rule that sends a key of nobody, no visitor of a backend with a key is served
+  for (const { which, live = TURNED_AWAY, line, tells } of [
+    { which: 'turns everybody away and does not hold it', line: 'the-old-key', tells: 1 },
+    { which: 'holds no key', live: KNOWS, line: '', tells: 1 },
+    { which: 'turns everybody away and holds it', line: 'the-new-key,the-old-key', tells: 0 },
   ]) {
-    test(`after a new first value the step tells of the deploy ${which} ${tells ? 'still needs' : 'has had'}`, async (t) => {
+    test(`a live backend that ${which} gets the first value of .env in the rule, and the step tells of ${tells ? 'the deploy it needs' : 'no deploy'}`, async (t) => {
       const lines = captureConsole(t);
-      const zone = requestRules([standing('ours-1', ruleOf(API, 'the-old-key'))]);
-      const { asked, run } = await stepWorld(t, { zone, key: 'the-new-key,the-old-key', live: holding('the-old-key'), direct });
+      const zone = requestRules([standing('ours-1', ruleOf(API, 'a-lost-key'))]);
+      const { run } = await stepWorld(t, { zone, key: 'the-new-key,the-old-key', live, direct: deployedWith(line) });
 
       await run();
 
       assert.strictEqual(keyIn(zone.rules()[0]), 'the-new-key');
-      assert.strictEqual(lines.filter((line) => line.includes('npx omega deploy --target=backend')).length, tells, lines.join('\n'));
-      assert.deepStrictEqual(asked.map(({ url }) => url), calls);
-      assert.strictEqual(asked[1].headers['omega-edge-key'], 'the-new-key', 'it is asked about the new one');
+      assert.strictEqual(lines.filter((said) => said.includes('npx omega deploy --target=backend')).length, tells, lines.join('\n'));
     });
   }
+
+  for (const [which, key, sent] of [
+    ['a new key alone in .env, which no deploy took along', 'the-new-key', 'the-old-key'],
+    ['another computer, whose .env has the key from before a change', 'the-old-key', 'the-new-key'],
+  ]) {
+    test(`${which}: a whole walk leaves the rule the key the live backend holds, warns once, and the API stays open`, async (t) => {
+      const lines = captureConsole(t);
+      const brand = await edgeWalk(t, { key, proxied: true, sent, live: backendWith(sent) });
+
+      const warned = await brand.walk();
+
+      assert.deepStrictEqual(warned, [{ operation: STEP, reason: KEEPS }]);
+      assert.strictEqual(lines.filter((line) => line.includes(KEEPS)).length, 1, lines.join('\n'));
+      assert.deepStrictEqual([brand.api.mutations(), brand.key()], [[], key]);
+      assert.strictEqual(await brand.visitor(), 200);
+    });
+  }
+
+  for (const [answer, direct] of [['a 503', 503], ['a 404', 404]]) {
+    test(`with ${answer} at the function's own address nobody says whether the live backend holds a new key, so an open API keeps its rule, with one warning`, async (t) => {
+      const brand = await edgeWalk(t, { key: 'the-new-key,the-old-key', proxied: true, sent: 'the-old-key', live: backendWith('the-old-key'), direct });
+
+      const warned = await brand.walk(['edge']);
+
+      assert.deepStrictEqual(operationsOf(warned), [STEP]);
+      assert.ok(warned[0].reason, 'it says why');
+      assert.deepStrictEqual(brand.api.mutations(), []);
+      assert.strictEqual(await brand.visitor(), 200);
+    });
+  }
+
+  test('a key changed by the book, the new one before the old one, then a deploy, then a manage, ends in the rule, and no step closes the API', async (t) => {
+    const brand = await edgeWalk(t, { key: 'the-old-key', proxied: true, sent: 'the-old-key', live: backendWith('the-old-key') });
+
+    brand.setKey('the-new-key,the-old-key');
+    brand.deploy();
+    assert.strictEqual(await brand.visitor(), 200, 'after the deploy');
+
+    assert.deepStrictEqual(await brand.walk(), []);
+    assert.strictEqual(brand.sent(), 'the-new-key');
+    assert.strictEqual(await brand.visitor(), 200, 'after the manage');
+
+    brand.setKey('the-new-key');
+    brand.deploy();
+    assert.strictEqual(await brand.visitor(), 200, 'after the old one went');
+  });
 
   test('an .env with no key takes the one our rule holds, and nothing is written at Cloudflare', async (t) => {
     const zone = requestRules([OFFICE, standing('ours-1', ruleOf(API, 'the-key'))]);
@@ -217,30 +251,94 @@ describe('edge-request-headers', () => {
     });
   }
 
-  test('a live backend that answers 503 tells nothing: no rule and no key, and a line names the answer', async (t) => {
-    const lines = captureConsole(t, ['log', 'warn', 'error']);
-    const { api, asked, key, run } = await stepWorld(t, { live: 503 });
+  for (const [answer, live] of [['503', 503], ['403 of somebody else\'s', BLOCKED]]) {
+    test(`a live backend that answers a ${answer} tells nothing: no rule and no key, and a line names the answer`, async (t) => {
+      const lines = captureConsole(t, ['log', 'warn', 'error']);
+      const { api, asked, key, run } = await stepWorld(t, { live });
 
-    await run();
+      await run();
 
-    assert.ok(asked.length > 0, 'it was asked');
-    assert.deepStrictEqual([api.mutations(), key()], [[], undefined]);
-    assert.ok(lines.some((line) => line.includes('503')), lines.join('\n'));
+      assert.ok(asked.length > 0, 'it was asked');
+      assert.deepStrictEqual([api.mutations(), key()], [[], undefined]);
+      assert.ok(lines.some((line) => line.includes(answer.slice(0, 3))), lines.join('\n'));
+    });
+  }
+
+  for (const [which, rules] of [['is gone', [OFFICE]], ['holds another key', [OFFICE, standing('ours-1', ruleOf(API, 'another-key'))]]]) {
+    test(`a live backend that turns everybody away gets its rule back when the zone's ${which}`, async (t) => {
+      const zone = requestRules(rules);
+      const { key, run } = await stepWorld(t, { zone, key: 'the-key', live: TURNED_AWAY, direct: deployedWith('the-key') });
+
+      const result = await run();
+
+      assert.strictEqual(result.status, 'success', result.error);
+      assert.deepStrictEqual(zone.rules().map(written), [OFFICE, ruleOf(API, 'the-key')].map(written));
+      assert.strictEqual(key(), 'the-key');
+    });
+  }
+
+  for (const [which, domain, records] of [
+    ['has no DNS record', DOMAIN, []],
+    ['has a record that is DNS alone', DOMAIN, [apiRecord(DOMAIN, false)]],
+    ['is on a subdomain a certificate reaches, with a record that is DNS alone', SUB, [apiRecord(SUB, false)]],
+  ]) {
+    test(`a brand whose API ${which} gets no rule and no key, and one line says why`, async (t) => {
+      const lines = captureConsole(t);
+      const { api, key, run } = await stepWorld(t, { domain, records });
+
+      const result = await run();
+
+      assert.strictEqual(result.status, 'success', result.error);
+      assert.deepStrictEqual([api.mutations(), key()], [[], undefined]);
+      assert.strictEqual(lines.filter((line) => line.includes(`api.${domain}`)).length, 1, lines.join('\n'));
+    });
+
+    test(`a brand whose API ${which}, with a key in .env, is warned that its next deploy closes the API, and nothing is written`, async (t) => {
+      const { api, envFile, run } = await stepWorld(t, { domain, records, key: 'the-key' });
+      const before = envFile();
+
+      const result = await run();
+
+      assert.deepStrictEqual(result.warned, [{
+        operation: STEP,
+        reason: `OMEGA_EDGE_KEY is in .env, and the DNS record of api.${domain} is not behind Cloudflare: the next deploy would close the API to everybody. Run npx omega manage --service=cloud first`,
+      }], result.error);
+      assert.deepStrictEqual([api.mutations(), envFile()], [[], before]);
+    });
+  }
+
+  // It turns nobody away, so no deploy of it closes the API
+  for (const [which, world, warned, words] of [
+    ['a record that is DNS alone', { records: [apiRecord(DOMAIN, false)] }, undefined, `No edge key: the DNS record of ${API} is not behind Cloudflare`],
+    ['a live backend older than the rule', { live: OLDER }, [{ operation: STEP, reason: WAITS }], WAITS],
+  ]) {
+    test(`a server of the brand's own, with a key in .env and ${which}, hears of no API that closes, and nothing is written`, async (t) => {
+      const lines = captureConsole(t);
+      const { api, envFile, run } = await stepWorld(t, { ...world, projectType: 'custom', key: 'the-key' });
+      const before = envFile();
+
+      const result = await run();
+
+      assert.deepStrictEqual(result.warned, warned, result.error);
+      assert.strictEqual(lines.filter((line) => line.includes(words)).length, 1, lines.join('\n'));
+      assert.deepStrictEqual([api.mutations(), envFile()], [[], before]);
+    });
+  }
+
+  test('with a key in .env and a zone that is still pending, the one warning says that the nameservers are not at Cloudflare yet', async (t) => {
+    const brand = await edgeWalk(t, { key: 'the-key', proxied: true, sent: 'the-key', zone: { status: 'pending' }, live: backendWith('') });
+
+    const warned = await brand.walk();
+
+    assert.deepStrictEqual(operationsOf(warned), [STEP]);
+    assert.match(warned[0].reason, /nameservers/);
   });
 
-  test('a brand on a subdomain has its rule in the parent\'s zone when its API is behind Cloudflare, and none when it is not', async (t) => {
-    const lines = captureConsole(t);
-    const record = { id: 'r1', type: 'CNAME', name: `api.${SUB}`, content: 'fixture-live.web.app' };
+  test('a brand on a subdomain has its rule in the parent\'s zone, beside the parent\'s own', async (t) => {
     const parents = standing('parent-1', ruleOf(API, 'the-parents-key'));
 
-    const bare = await stepWorld(t, { domain: SUB, zone: requestRules([parents]), records: [{ ...record, proxied: false }] });
-    const left = await bare.run();
-    assert.strictEqual(left.status, 'success', left.error);
-    assert.deepStrictEqual([bare.api.mutations(), bare.key()], [[], undefined], 'a record that is DNS alone');
-    assert.strictEqual(lines.splice(0).filter((line) => line.includes(record.name)).length, 1, 'one line says why');
-
     const zone = requestRules([parents]);
-    const behind = await stepWorld(t, { domain: SUB, zone, records: [{ ...record, proxied: true }] });
+    const behind = await stepWorld(t, { domain: SUB, zone });
     await behind.run();
     const [kept, ours] = zone.rules();
     assert.deepStrictEqual(kept, parents);
@@ -257,7 +355,7 @@ describe('edge-request-headers', () => {
     const subs = standing('sub-1', ruleOf(`api.${SUB}`, 'the-subs-key'));
     const brands = {
       parent: { key: 'the-parents-key' },
-      subdomain: { domain: SUB, key: 'the-subs-key', records: [{ id: 'r1', type: 'CNAME', name: `api.${SUB}`, content: 'fixture-live.web.app', proxied: true }] },
+      subdomain: { domain: SUB, key: 'the-subs-key' },
     };
 
     for (const order of [[parents, subs], [subs, parents]]) {
@@ -342,6 +440,7 @@ describe('the key is told nowhere but in the rule and in .env', () => {
     'that takes it from the rule': { zone: ours },
     'that Cloudflare refuses, quoting it': { refuse: quoting },
     'that waits for a newer backend': { zone: ours, key: 'made-up-new-key', live: OLDER },
+    'that keeps the rule of an open API': { zone: ours, key: 'made-up-new-key', live: VALID, direct: TURNED_AWAY },
     'that only plans': { zone: ours, key: 'made-up-new-key', dryRun: true },
   };
 

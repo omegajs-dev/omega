@@ -9,7 +9,9 @@
 const { v4: uuidv4 } = require('uuid');
 const { instanceEnv } = require('../omega/libraries/env.js');
 const { readIdToken } = require('../omega/libraries/auth-user.js');
+const { mergeExisting } = require('../omega/libraries/existing-doc.js');
 const { lookUp } = require('../omega/libraries/look-up.js');
+const { disabledAccountError } = require('../omega/libraries/user-doc.js');
 const { isAdminKey, sendJson } = require('./utils.js');
 
 /**
@@ -117,7 +119,8 @@ function handleAuthorize(req, res, options, baseUrl) {
  * 1. Code is the admin key → return it as access_token (existing behavior)
  * 2. Code is a Firebase ID token → verify, look up user, return api.privateKey
  *
- * A bad code is a 401. A code that could not be looked up is a 503, never a bad one.
+ * A bad code is a 401, and so is one of an account that is turned off. A code that could not
+ * be looked up is a 503, never a bad one.
  */
 async function handleToken(req, res, options) {
   if (req.method !== 'POST') {
@@ -197,8 +200,17 @@ async function exchangeSignIn(omega, token) {
   const ref = admin.firestore().doc(`users/${claims.uid}`);
   const userDoc = await ref.get();
 
+  const gone = { refused: 'User not found.' };
+
   if (!userDoc.exists) {
-    return { refused: 'User not found.' };
+    return gone;
+  }
+
+  // The sign-in token of an account that is turned off is good until it runs out
+  const disabled = disabledAccountError(userDoc.data());
+
+  if (disabled) {
+    return { refused: disabled.message };
   }
 
   let apiKey = userDoc.data().api?.privateKey;
@@ -207,7 +219,10 @@ async function exchangeSignIn(omega, token) {
   if (!apiKey) {
     apiKey = `pk_${uuidv4().replace(/-/g, '')}`;
 
-    await ref.set({ api: { privateKey: apiKey } }, { merge: true });
+    // Deleted since it was read: a key that is stored nowhere opens nothing
+    if (!await mergeExisting(ref, { api: { privateKey: apiKey } })) {
+      return gone;
+    }
   }
 
   return { apiKey };

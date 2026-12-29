@@ -1,7 +1,8 @@
 /**
- * Monitoring service (Sentry provider): one error-monitoring project per enabled
- * target, its DSN landed in targets.<name>.monitoring.providers.sentry.dsn, the
- * key every framework's runtime reads. A DSN is public by design.
+ * Monitoring service (Sentry provider): one team per brand and in it one project per
+ * target, a custom one too, both named as Google Analytics names them. A project's DSN
+ * lands in targets.<name>.monitoring.providers.sentry.dsn, the key every framework's
+ * runtime reads. A DSN is public by design.
  *
  * SENTRY_AUTH_TOKEN must be a PERSONAL auth token: Sentry's "organization
  * tokens" are CI-scoped and cannot create teams or projects. Its scopes are the

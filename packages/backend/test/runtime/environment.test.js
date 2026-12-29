@@ -5,8 +5,8 @@
  *   - getEnvironment() reads ONE input, `OMEGA_ENVIRONMENT`, which the boot sets once. It
  *     answers 'development' | 'testing' | 'production', and a missing input throws by name.
  *   - isDevelopment()/isProduction()/isTesting() DERIVE from it and never read raw signals.
- *   - getApiUrl/getFunctionsUrl/getWebsiteUrl resolve LOCAL in dev OR testing, prod
- *     otherwise. The parent helpers ALWAYS return the live URL (no localhost).
+ *   - getApiUrl/getWebsiteUrl resolve LOCAL in dev OR testing, prod otherwise. The
+ *     parent helpers ALWAYS return the live URL (no localhost).
  *   - The ctx forwards each method to its omega (identical results).
  *   - Each instance answers from the env it was booted on, never from another's.
  */
@@ -83,18 +83,16 @@ describe('Environment detection + URL helpers', () => {
 
   test('two instances booted in one process on different envs each answer their own environment and URLs, and the process keeps its own', async () => {
     const before = { ...process.env };
-    const development = await omegaWith({ OMEGA_ENVIRONMENT: 'development', OMEGA_HTTPS_PORT: undefined, OMEGA_HOSTING_PORT: '5022', OMEGA_FUNCTIONS_PORT: '5021', OMEGA_WEBSITE_PORT: '4020' });
+    const development = await omegaWith({ OMEGA_ENVIRONMENT: 'development', OMEGA_HTTPS_PORT: undefined, OMEGA_HOSTING_PORT: '5022', OMEGA_WEBSITE_PORT: '4020' });
     const production = await omegaWith({ OMEGA_ENVIRONMENT: 'production' });
 
     // Read once both have booted, so a boot that wrote the process would show
     assert.strictEqual(development.getEnvironment(), 'development');
     assert.strictEqual(development.getApiUrl(), 'http://localhost:5022');
-    assert.match(development.getFunctionsUrl(), /^http:\/\/localhost:5021\//);
     assert.strictEqual(development.getWebsiteUrl(), 'http://localhost:4020');
 
     assert.strictEqual(production.getEnvironment(), 'production');
     assert.match(production.getApiUrl(), /^https:\/\/api\./);
-    assert.match(production.getFunctionsUrl(), /cloudfunctions\.net$/);
     assert.strictEqual(production.getWebsiteUrl().includes('localhost'), false);
 
     assert.deepStrictEqual(changedEnvNames(before), [], 'no boot on an env of its own writes the process\'s');
@@ -177,15 +175,6 @@ describe('Environment detection + URL helpers', () => {
     // Under the test harness we're in 'testing', but an explicit arg forces the mapping.
     assert.strictEqual(omega.getApiUrl('development'), `http://localhost:${localPort('hosting')}`, "arg 'development' → localhost");
     assert.match(omega.getApiUrl('production'), /^https:\/\/api\./, "arg 'production' → prod");
-  });
-
-  test('getFunctionsUrl: localhost in development AND testing, cloudfunctions otherwise', async () => {
-    const functions = new RegExp(`^http://localhost:${localPort('functions')}/`);
-    const functionsUrl = async (environment) => (await omegaWith({ OMEGA_ENVIRONMENT: environment })).getFunctionsUrl();
-
-    assert.match(await functionsUrl('development'), functions, `dev → localhost:${localPort('functions')}`);
-    assert.match(await functionsUrl('testing'), functions, `testing → localhost:${localPort('functions')}`);
-    assert.match(await functionsUrl('production'), /cloudfunctions\.net$/, 'prod → cloudfunctions.net');
   });
 
   test('getWebsiteUrl: localhost:4000 in development AND testing, brand.url otherwise', async () => {

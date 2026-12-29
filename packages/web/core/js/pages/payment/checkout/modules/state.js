@@ -2,9 +2,9 @@
 // Minimal mutable state -- everything else is derived by buildBindingsState()
 
 import { calculatePrices } from './pricing.js';
-import { productPrice } from '__main_assets__/js/libs/payment-config.js';
+import { brandMoney, productAmount } from '__main_assets__/js/libs/payment-config.js';
 import omega from '@omega.js/web/runtime';
-import { SUBSCRIPTION_CADENCES, daysFor, soldCadences } from '@omega.js/client/modules/payment-cadences.js';
+import { SUBSCRIPTION_CADENCES, annualSavingsPercent, daysFor, pricePerMonth, soldCadences } from '@omega.js/client/modules/payment-cadences.js';
 
 // Every billing frequency a subscription sells, in the order the checkout lists them
 export const FREQUENCIES = SUBSCRIPTION_CADENCES;
@@ -30,9 +30,9 @@ export const state = {
   // User selections
   frequency: 'annually',
   discountCode: null,
-  // A code takes off a PERCENT of the price or a flat AMOUNT of money — the
-  // server returns one shape or the other, so exactly one of these is ever
-  // non-zero
+  // A code takes off a PERCENT of the price or a flat AMOUNT of money, a whole
+  // number in the smallest unit of the brand's currency. The server returns one
+  // shape or the other, so exactly one of these is ever non-zero
   discountPercent: 0,
   discountAmount: 0,
   // How far the code reaches: 'once' (the first payment only, what every
@@ -128,7 +128,7 @@ export function offeredPaymentMethods(product, fullyDiscounted) {
 
 // A cadence's price, or null when the product does not sell it
 function availablePrice(product, available, frequency) {
-  return available.includes(frequency) ? productPrice(product, frequency) : null;
+  return available.includes(frequency) ? productAmount(product, frequency) : null;
 }
 
 /**
@@ -146,7 +146,7 @@ export function resolveFrequency(product, frequencyParam) {
     return ONE_TIME_FREQUENCY;
   }
 
-  const available = soldCadences(product.prices);
+  const available = soldCadences(product.unitAmount);
 
   if (frequencyParam && FREQUENCIES.includes(frequencyParam) && available.includes(frequencyParam)) {
     return frequencyParam;
@@ -167,7 +167,7 @@ export function buildBindingsState() {
   const cycle = state.frequency;
 
   // Determine which frequencies are available for this product
-  const availableFrequencies = soldCadences(product?.prices);
+  const availableFrequencies = soldCadences(product?.unitAmount);
 
   // Only a cadence the product sells is read; one it does not sell binds null
   const monthlyPrice = availablePrice(product, availableFrequencies, 'monthly');
@@ -175,11 +175,7 @@ export function buildBindingsState() {
   const weeklyPrice = availablePrice(product, availableFrequencies, 'weekly');
   const dailyPrice = availablePrice(product, availableFrequencies, 'daily');
 
-  // Savings calculation (compare monthly annualized vs annual price)
-  const monthlyTotal = monthlyPrice === null ? 0 : monthlyPrice * 12;
-  const savingsPercent = monthlyTotal > 0 && annualPrice !== null
-    ? Math.round(((monthlyTotal - annualPrice) / monthlyTotal) * 100)
-    : 0;
+  const savingsPercent = annualSavingsPercent(product?.unitAmount);
 
   // Frequency display text map
   const frequencyLabels = { daily: 'daily', weekly: 'weekly', monthly: 'monthly', annually: 'annually' };
@@ -205,7 +201,7 @@ export function buildBindingsState() {
   // (`@hide checkout.error.show`), the discount field included.
   const noMethodsLeft = fullyDiscounted && !Object.values(paymentMethods).some(Boolean);
   const blockedMessage = noMethodsLeft
-    ? `Discount code ${state.discountCode} covers the full price, and no payment method here can take a $0.00 charge. Remove the code to continue.`
+    ? `Discount code ${state.discountCode} covers the full price, and no payment method here can take a ${brandMoney(0)} charge. Remove the code to continue.`
     : '';
 
   return {
@@ -215,7 +211,7 @@ export function buildBindingsState() {
         description: product?.description || '',
         isSubscription,
       },
-      // Which frequency options to show (driven by product.prices)
+      // Which frequency options to show (driven by product.unitAmount)
       frequencies: {
         daily: availableFrequencies.includes('daily'),
         weekly: availableFrequencies.includes('weekly'),
@@ -223,18 +219,18 @@ export function buildBindingsState() {
         annually: availableFrequencies.includes('annually'),
       },
       pricing: {
-        dailyPrice: dailyPrice === null ? null : formatCurrency(dailyPrice),
-        weeklyPrice: weeklyPrice === null ? null : formatCurrency(weeklyPrice),
-        monthlyPrice: monthlyPrice === null ? null : formatCurrency(monthlyPrice),
-        annualMonthlyRate: annualPrice === null ? null : formatCurrency(annualPrice / 12),
+        dailyPrice: tilePrice(dailyPrice),
+        weeklyPrice: tilePrice(weeklyPrice),
+        monthlyPrice: tilePrice(monthlyPrice),
+        annualMonthlyRate: tilePrice(annualPrice === null ? null : pricePerMonth(annualPrice, 'annually')),
         savingsBadge: savingsPercent > 0 ? `Save ${savingsPercent}%` : '',
         showSavingsBadge: savingsPercent > 0,
         // calculatePrices() prices the checkout's own cadence, or `once` for a
         // one-time buy, so its subtotal is the list price either way
         frequencyPaymentText: isSubscription
-          ? `${formatCurrency(prices.subtotal)} ${frequencyLabels[cycle] || cycle}`
-          : `${formatCurrency(prices.subtotal)} one-time`,
-        subtotal: formatCurrency(prices.subtotal),
+          ? `${brandMoney(prices.subtotal)} ${frequencyLabels[cycle] || cycle}`
+          : `${brandMoney(prices.subtotal)} one-time`,
+        subtotal: brandMoney(prices.subtotal),
       },
       discount: {
         hasDiscount: hasDiscount,
@@ -242,7 +238,7 @@ export function buildBindingsState() {
         // a flat code names ITSELF, because "Discount ($10.00) −$10.00" says
         // the same number twice.
         label: state.discountPercent > 0 ? `${state.discountPercent}%` : (state.discountCode || ''),
-        amount: prices.discountAmount.toFixed(2),
+        amount: brandMoney(prices.discountAmount),
         loading: state.discountUI.loading,
         // A code the server accepted, that this brand can then charge nobody
         // with, is not a success the buyer can act on — it reads as the
@@ -262,8 +258,8 @@ export function buildBindingsState() {
     // paint publishes `checkout` alone: every spot below keeps its skeleton until
     // trial eligibility has answered, so it is written exactly once.
     order: {
-      total: formatCurrency(prices.total),
-      totalDueText: `${formatCurrency(prices.total)} due today`,
+      total: brandMoney(prices.total),
+      totalDueText: `${brandMoney(prices.total)} due today`,
       showTerms: isSubscription,
       termsText: buildTermsText(product, cycle, hasFreeTrial, prices, hasDiscount),
       trial: {
@@ -273,18 +269,15 @@ export function buildBindingsState() {
         // trial the product doesn't sell fails `hasFreeTrial` and the sentence
         // never renders, so there is no number left to invent.
         message: hasFreeTrial ? `Start your ${product.trial.days}-day free trial today!` : '',
-        discountAmount: prices.trialDiscountAmount.toFixed(2),
+        discountAmount: brandMoney(prices.trialDiscountAmount),
       },
     },
   };
 }
 
-// Format a number as currency, or return placeholder. Exported because it is
-// the page's ONE money format: the discount module's success message speaks it
-// too ("$10.00 off"), rather than growing a second one.
-export function formatCurrency(amount) {
-  if (amount == null || isNaN(amount)) return '$--';
-  return `$${Number(amount).toFixed(2)}`;
+// What a cadence's tile reads, short as on the price card, null for one that is not sold
+function tilePrice(price) {
+  return price === null ? null : brandMoney(price, { isShort: true });
 }
 
 // Build subscription terms text
@@ -314,14 +307,15 @@ function buildTermsText(product, cycle, hasFreeTrial, prices, hasDiscount) {
   if (hasFreeTrial) {
     // The charge that lands when the trial ends is the FIRST invoice, the one a
     // first-payment code is attached to (the backend's intent/providers/stripe.js).
-    // So this line prices it DISCOUNTED and names the renewal price separately.
-    const firstCharge = prices.subtotal - prices.discountAmount;
+    // So this line prices it DISCOUNTED, which is what the trial takes off today,
+    // and names the renewal price separately.
+    const firstCharge = prices.trialDiscountAmount;
     const renewalNote = firstCharge !== prices.recurring
-      ? ` It renews at ${formatCurrency(prices.recurring)} after that.`
+      ? ` It renews at ${brandMoney(prices.recurring)} after that.`
       : '';
 
-    return `You won't be charged for your free trial. On ${formatted}, your ${periodText} subscription will start and you'll be charged ${formatCurrency(firstCharge)} plus applicable tax.${renewalNote} Cancel anytime before then.${discountNote}`;
+    return `You won't be charged for your free trial. On ${formatted}, your ${periodText} subscription will start and you'll be charged ${brandMoney(firstCharge)} plus applicable tax.${renewalNote} Cancel anytime before then.${discountNote}`;
   }
 
-  return `Your ${periodText} subscription will start today and renew on ${formatted} for ${formatCurrency(prices.recurring)} plus applicable tax. Cancel anytime.${discountNote}`;
+  return `Your ${periodText} subscription will start today and renew on ${formatted} for ${brandMoney(prices.recurring)} plus applicable tax. Cancel anytime.${discountNote}`;
 }

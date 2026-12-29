@@ -421,11 +421,11 @@ const QUOTED = 'editor@news.test';
  * @param {number} [options.quantity] - How many articles each entry asks for
  * @param {object[]} [options.entries] - What each `blog.content` entry has of its own, all on that feed
  * @param {object} [options.blog] - The rest of the brand's `blog` section
- * @param {string} [options.refused] - The path whose server refuses each call, quoting QUOTED
+ * @param {string} [options.refused] - The path whose server refuses each call, quoting QUOTED; `options.taken` the words of a 409 to the first post
  * @param {object} [options.env] - The run's own environment
  * @returns {Promise<object>} `written`, the ids of the stories used, `posts`, how many were sent, `marked` and `logs`
  */
-async function extendedRun(t, { stories, quantity = 1, entries = [{}], blog = { providers: { ghostii: {} } }, refused, env }) {
+async function extendedRun(t, { stories, quantity = 1, entries = [{}], blog = { providers: { ghostii: {} } }, refused, taken, env }) {
   const own = await ownFirestore();
   const omega = ownOmega({
     admin: own.admin,
@@ -469,6 +469,7 @@ async function extendedRun(t, { stories, quantity = 1, entries = [{}], blog = { 
       // As the route answers a published post, so a post that did go out marks its source
       case '/omega/admin/posts':
         posts += 1;
+        if (taken && posts === 1) return new Response(taken, { status: 409 });
         return Response.json({ url: 'a-title', path: 'targets/web/src/_posts/2026/blog/2026-01-14-a-title.md' });
       default:
         throw new Error(`Nothing stands in for ${url}`);
@@ -520,6 +521,22 @@ describe('The daily blog job on an extended testing run', () => {
     const { written } = await extendedRun(t, { stories: [HARBOUR], blog: { providers: { ghostii: false } } });
 
     assert.deepStrictEqual(written, []);
+  });
+});
+
+describe('The daily blog job on a live backend', () => {
+  test('goes on with the next article after one whose address is taken, tells of it, and marks the source of the published one alone', async (t) => {
+    const taken = 'A post has the address /blog/a-title already: targets/web/src/_posts/2025/blog/2025-06-01-a-title.md. Choose another address, or change that post.';
+    const { posts, marked, logs } = await extendedRun(t, {
+      stories: [HARBOUR, RAINFALL],
+      quantity: 2,
+      taken,
+      env: { OMEGA_ENVIRONMENT: 'production', TEST_EXTENDED_MODE: undefined },
+    });
+
+    assert.strictEqual(posts, 2, logs.join('\n'));
+    assert.strictEqual(marked.length, 1, marked.join(', '));
+    assert.ok(logs.some((line) => line.includes('A post has the address /blog/a-title already')), logs.join('\n'));
   });
 });
 

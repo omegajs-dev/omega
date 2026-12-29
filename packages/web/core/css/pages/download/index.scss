@@ -1,7 +1,8 @@
-// Download Page Styles — the onboarding modal's step illustrations and the
-// slideshow machinery. Token-painted (--omega-*), so the walkthrough wears the
-// same design language as the page around it and reads correctly in dark mode;
-// the modal CHROME is classy vocabulary (themes/classy/css/marketing/_downloads).
+// Download Page Styles: the onboarding modal's step illustrations and the slideshow's
+// look. Token-painted (--omega-*), so the walkthrough wears the same design language as
+// the page around it and reads correctly in dark mode; the modal CHROME is classy
+// vocabulary (themes/classy/css/marketing/_downloads).
+@use '../steps-slideshow';
 
 // Folder icon custom styling (gradient background and tab)
 .folder-icon {
@@ -69,28 +70,14 @@
 
 // Click indicator animation
 .click-indicator {
-  pointer-events: none;
-
   .pointer-icon {
-    width: 48px;
-    height: 48px;
     animation: mouse-move 3s ease-in-out infinite;
-
-    svg {
-      width: 100%;
-      height: 100%;
-    }
   }
 
   .click-pulse {
-    width: 30px;
-    height: 30px;
-    top: -2px;
-    left: -2px;
     border: 2px solid var(--omega-accent);
     border-radius: 50%;
     animation: click-pulse 3s ease-in-out infinite;
-    opacity: 0;
   }
 }
 
@@ -255,6 +242,14 @@
   }
 }
 
+// On a phone the app, the arrow and the folder are wider than the card: the whole
+// picture is drawn smaller, the way the pointer travels with it.
+@media (max-width: 575.98px) {
+  .instruction-step-container > :has(.drag-indicator) {
+    zoom: 0.7;
+  }
+}
+
 // The drag rests at its untransformed origin (the app icon, before the drag),
 // and the pulse ring keeps its authored opacity: 0.
 @media (prefers-reduced-motion: reduce) {
@@ -359,66 +354,21 @@
   }
 }
 
-// Instruction step container — the illustration stage
+// Instruction step container: the illustration stage
 .instruction-step-container {
-  min-height: 200px;
   background: var(--omega-surface-2);
   border: 1px solid var(--omega-line);
   border-radius: var(--omega-radius-l);
 }
 
-// Steps slideshow — uses a grid stack so all slides overlap in the same cell,
-// making the container always the height of the tallest slide (no jitter).
-.steps-slideshow {
-  position: relative;
-
-  .steps-slideshow-slides {
-    display: grid;
-
-    > .step-slide {
-      grid-area: 1 / 1;
-      text-align: center;
-      visibility: hidden;
-      opacity: 0;
-      transition: opacity 0.35s ease-out;
-      display: flex;
-      flex-direction: column;
-
-      &.active {
-        visibility: visible;
-        opacity: 1;
-      }
-
-      .step-number-badge,
-      .step-title {
-        align-self: center;
-      }
-
-      // The last child (visual content area) grows to fill remaining space
-      // and centers its content vertically
-      > :last-child {
-        flex: 1;
-        display: flex;
-        flex-direction: column;
-        justify-content: center;
-      }
-    }
-  }
-}
-
-// Step number badge — a quiet accent pill, not a heavy disc
+// Step number badge: a quiet accent pill, not a heavy disc
 .step-number-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 2.25rem;
   height: 2.25rem;
-  border-radius: 50%;
   background: var(--omega-accent-subtle);
   color: var(--omega-accent);
   font-size: 1rem;
   font-weight: 650;
-  margin-bottom: 0.75rem;
 }
 
 // Step title
@@ -427,54 +377,21 @@
   font-size: 1.125rem;
   font-weight: 550;
   letter-spacing: -0.01em;
-  margin-bottom: 1rem;
-}
-
-// Navigation bar
-.steps-slideshow-nav {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 1.25rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--omega-line);
 }
 
 // Progress dots
-.steps-dots {
-  display: flex;
-  gap: 8px;
-  align-items: center;
+.steps-dots .step-dot {
+  width: 8px;
+  height: 8px;
+  background: var(--omega-line-strong);
+  transition: background var(--omega-speed) var(--omega-ease), transform var(--omega-speed) var(--omega-ease);
 
-  .step-dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--omega-line-strong);
-    border: none;
-    padding: 0;
-    cursor: pointer;
-    transition: background var(--omega-speed) var(--omega-ease), transform var(--omega-speed) var(--omega-ease);
-
-    &.active {
-      background: var(--omega-accent);
-      transform: scale(1.4);
-    }
-
-    &:hover:not(.active) {
-      background: var(--omega-ink-faint);
-    }
+  &.active {
+    background: var(--omega-accent);
+    transform: scale(1.4);
   }
-}
 
-// Slide fade-in animation
-@keyframes step-fade-in {
-  from {
-    opacity: 0;
-    transform: translateX(20px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
+  &:hover:not(.active) {
+    background: var(--omega-ink-faint);
   }
 }

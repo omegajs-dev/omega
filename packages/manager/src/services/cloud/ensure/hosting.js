@@ -11,8 +11,10 @@
  * serves the certificate (docs/manager/edge.md).
  */
 const chalk = require('chalk').default;
+const { accessTitle, noteMissing } = require('@omega.js/config');
 const { pollWithSpinner } = require('@omega.js/devkit/flows');
 const { change } = require('../../../lib/change.js');
+const { warnPermissions } = require('../../../lib/key-permissions.js');
 const { isRefused } = require('../../../lib/refused.js');
 const { canPrompt, canWait, finishWith } = require('../../../lib/run-gates.js');
 const { DNS_LIMIT_MS } = require('../../../lib/write-when-ready.js');
@@ -60,16 +62,27 @@ module.exports = async function ensureHosting(context) {
 
   // === Custom domains (one pass each) ===
   const results = [];
+  const reasons = [];
   for (const apiDomain of apiDomains) {
-    results.push(await ensureApiDomain(context, zone, apiDomain, { siteStands }));
+    // Can the proxy terminate TLS for this name? (No Cloudflare client → moot;
+    // the DNS helpers only print manual instructions.)
+    const tls = zone
+      ? await zoneTlsCoverage(cloudflareApi, zone, apiDomain.fullDomain)
+      : { covered: true, via: null };
+    const unseen = tls.refused && await tellUnseen(context, zone, apiDomain.fullDomain, tls.refused);
+    if (unseen) reasons.push(unseen.reason);
+
+    results.push(await ensureApiDomain(context, zone, apiDomain, { siteStands, tls }));
   }
 
   // A dry run made none, so there is no site to name
   if (!siteStands) return;
 
   const pending = results.filter((r) => r.status === 'pending');
+  if (pending.length > 0) reasons.push(`${pending.length} API domain(s) not verified yet; ${finishWith('cloud')}`);
+
   return {
-    ...(pending.length > 0 ? { status: 'warned', reason: `${pending.length} API domain(s) not verified yet; ${finishWith('cloud')}` } : {}),
+    ...(reasons.length > 0 ? { status: 'warned', reason: reasons.join('; ') } : {}),
     state: { hosting: { siteId: projectId, domains: results } },
   };
 };
@@ -106,9 +119,11 @@ function universalSslCovers(fullDomain, zoneName) {
  * SSL answers statically; deeper names (api.playground.zone) ask the zone
  * what coverage it ACTUALLY has — plans differ per brand: Total TLS mints a
  * certificate for every proxied hostname, and Advanced certificate packs can
- * carry deeper wildcards. A lookup the zone refuses is an answer, not covered.
+ * carry deeper wildcards. A lookup the zone refuses is an answer, not covered; one
+ * the token may not make is none.
  *
- * @returns {Promise<{ covered: boolean, via: string|null }>}
+ * @returns {Promise<{ covered: boolean|null, via: string|null, refused?: object }>} `covered` is
+ *   null when the token may not look, with the client's `refused`: the permission it lacks
  * @throws {Error} Any other failed lookup: taken for not covered, it would take a record off the proxy
  */
 async function zoneTlsCoverage(cloudflareApi, zone, fullDomain) {
@@ -122,7 +137,8 @@ async function zoneTlsCoverage(cloudflareApi, zone, fullDomain) {
       return { covered: true, via: 'Total TLS' };
     }
   } catch (error) {
-    // A free zone has no ACM entitlement, and is refused
+    // A free zone has no ACM entitlement, and is refused. A token that may not look is told
+    // from it by the next question, which needs the same permission and no entitlement
     if (!isRefused(error.status)) throw error;
   }
 
@@ -135,6 +151,7 @@ async function zoneTlsCoverage(cloudflareApi, zone, fullDomain) {
       return { covered: true, via: `the ${pack.type} certificate pack` };
     }
   } catch (error) {
+    if (error.refused) return { covered: null, via: null, refused: error.refused };
     if (!isRefused(error.status)) throw error;
   }
 
@@ -142,18 +159,31 @@ async function zoneTlsCoverage(cloudflareApi, zone, fullDomain) {
 }
 
 /**
- * One reconciliation pass over a single API domain. With no site yet, on a dry run, the
- * domain is not there either and is not asked about.
+ * Tell of the permission without which the zone's certificates stay unseen, for a proxied record
+ * alone: nobody can say whether it works, so it is left as it is. Any other stays DNS-only,
+ * which works on every plan and with every token.
+ *
+ * @returns {Promise<{ reason: string }|undefined>} What the step warns of
  */
-async function ensureApiDomain(context, zone, apiDomain, { siteStands }) {
-  const { firebaseApi: api, cloudflareApi, projectId, apexDomain, options = {} } = context;
-  const { fullDomain, recordName } = apiDomain;
+async function tellUnseen(context, zone, fullDomain, { key, permission }) {
+  const { cloudflareApi, options = {} } = context;
+  const { env } = options;
 
-  // Can the proxy terminate TLS for this name? (No Cloudflare client → moot;
-  // the DNS helpers only print manual instructions.)
-  const tls = zone
-    ? await zoneTlsCoverage(cloudflareApi, zone, fullDomain)
-    : { covered: true, via: null };
+  const record = await findDnsRecord(cloudflareApi, zone.id, fullDomain, 'CNAME');
+  if (!record?.proxied) return undefined;
+
+  return warnPermissions(accessTitle(key, env), [noteMissing(key, permission, { env })]);
+}
+
+/**
+ * One reconciliation pass over a single API domain, with what zoneTlsCoverage says of its name.
+ * With no site yet, on a dry run, the domain is not there either and is not asked about.
+ */
+async function ensureApiDomain(context, zone, apiDomain, { siteStands, tls }) {
+  const { firebaseApi: api, projectId, options = {} } = context;
+  const { fullDomain, recordName } = apiDomain;
+  // Only a clear "no certificate" takes a record off the proxy
+  const tlsCovered = tls.covered !== false;
 
   let status = siteStands
     ? await api.checkDomainStatus(projectId, projectId, fullDomain)
@@ -162,12 +192,14 @@ async function ensureApiDomain(context, zone, apiDomain, { siteStands }) {
   // Fully verified — just make sure the CNAME has the right proxy state
   if (status.verified) {
     console.log(`      ${chalk.green('✓')} Domain verified: ${chalk.cyan(fullDomain)}`);
-    if (!tls.covered) {
+    if (tls.covered === null) {
+      console.log(`      ${chalk.dim(`omega may not see whether a certificate covers ${fullDomain} at the proxy: CNAME stays as it is`)}`);
+    } else if (!tls.covered) {
       console.log(`      ${chalk.dim(`No certificate covers ${fullDomain} at the proxy (Universal SSL stops at *.${zone.name}; no Total TLS or deeper cert pack on this zone): CNAME stays DNS-only, Firebase serves the certificate`)}`);
     } else if (tls.via && tls.via !== 'universal') {
       console.log(`      ${chalk.dim(`${fullDomain} is deeper than *.${zone.name} but ${tls.via} covers it, proxying`)}`);
     }
-    await ensureCname(context, zone, recordName, { proxied: tls.covered, tlsCovered: tls.covered });
+    await ensureCname(context, zone, recordName, { proxied: tls.covered, tlsCovered });
     return { domain: fullDomain, status: 'verified' };
   }
 
@@ -183,7 +215,7 @@ async function ensureApiDomain(context, zone, apiDomain, { siteStands }) {
     });
     if (!made) {
       // The records Firebase asks for are its answer to the claim, so a dry run plans the alias alone
-      if (options.dryRun) await ensureCname(context, zone, recordName, { proxied: false, tlsCovered: tls.covered });
+      if (options.dryRun) await ensureCname(context, zone, recordName, { proxied: false, tlsCovered });
       return { domain: fullDomain, status: 'missing' };
     }
 
@@ -199,7 +231,7 @@ async function ensureApiDomain(context, zone, apiDomain, { siteStands }) {
   // Write the DNS records Firebase requires (TXT ownership + ACME challenge;
   // A/AAAA skipped — the CNAME to {projectId}.web.app replaces them)
   await ensureFirebaseDnsRecords(context, zone, status.requiredDnsUpdates);
-  await ensureCname(context, zone, recordName, { proxied: false, tlsCovered: tls.covered });
+  await ensureCname(context, zone, recordName, { proxied: false, tlsCovered });
 
   // Wait for Firebase to verify: for the DNS of an active zone, since nobody sees a record of
   // any other, or for the person who has to type the records where omega has no zone to write them in
@@ -207,7 +239,7 @@ async function ensureApiDomain(context, zone, apiDomain, { siteStands }) {
     const verified = await waitForVerification(context, zone, fullDomain, status);
     if (verified) {
       console.log(`      ${chalk.green('✓')} Domain verified: ${chalk.cyan(fullDomain)}`);
-      await ensureCname(context, zone, recordName, { proxied: tls.covered, tlsCovered: tls.covered });
+      await ensureCname(context, zone, recordName, { proxied: tls.covered, tlsCovered });
       return { domain: fullDomain, status: 'verified' };
     }
   }
@@ -328,9 +360,10 @@ async function ensureFirebaseDnsRecords(context, zone, requiredDnsUpdates) {
 
 /**
  * Ensure the CNAME to {projectId}.web.app exists with the desired proxy state
- * (unproxied while verification is pending, proxied once verified).
+ * (unproxied while verification is pending, proxied once verified). `proxied: null`
+ * keeps the state a record has, and makes a new one DNS-only.
  */
-async function ensureCname(context, zone, recordName, { proxied, tlsCovered = true }) {
+async function ensureCname(context, zone, recordName, { proxied: wanted, tlsCovered = true }) {
   const { cloudflareApi, projectId, apexDomain } = context;
   const cnameTarget = `${projectId}.web.app`;
   const fullRecordName = `${recordName}.${apexDomain}`;
@@ -341,6 +374,7 @@ async function ensureCname(context, zone, recordName, { proxied, tlsCovered = tr
   }
 
   const existing = await findDnsRecord(cloudflareApi, zone.id, fullRecordName, 'CNAME');
+  const proxied = wanted ?? Boolean(existing?.proxied);
 
   // Never un-proxy a working record (verify-cycle flapping), EXCEPT when
   // the zone's TLS coverage can't reach the name, where proxied can never
@@ -370,3 +404,4 @@ async function ensureCname(context, zone, recordName, { proxied, tlsCovered = tr
 
 module.exports.universalSslCovers = universalSslCovers;
 module.exports.certHostMatches = certHostMatches;
+module.exports.zoneTlsCoverage = zoneTlsCoverage;

@@ -26,6 +26,16 @@ describe('Discount code validation', () => {
     assert.strictEqual(response.data.duration, 'once', 'Should return duration');
   });
 
+  test('returns-what-a-flat-code-takes-off', async () => {
+    const { http } = await emulator();
+    const response = await http.as('none').get('omega/payments/discount', {
+      code: 'WELCOME10OFF',
+    });
+
+    assertSuccess(response, 'Should succeed for a flat code');
+    assert.deepStrictEqual(response.data, { valid: true, code: 'WELCOME10OFF', unitAmount: 1000, duration: 'once' });
+  });
+
   test('returns-valid-case-insensitive', async () => {
     const { http } = await emulator();
     const response = await http.as('none').get('omega/payments/discount', {

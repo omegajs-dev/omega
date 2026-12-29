@@ -43,7 +43,7 @@ function existingOrder({ provider, resourceId }) {
     unified: {
       product: { id: 'premium', name: 'Premium' },
       status: 'completed',
-      payment: { provider: provider, orderId: ORDER_ID, resourceId: resourceId, price: 9.99 },
+      payment: { provider: provider, orderId: ORDER_ID, resourceId: resourceId, unitAmount: 999, currency: 'USD' },
     },
     metadata: {
       created: stamp(1785196800),
@@ -178,7 +178,8 @@ function runChargebeeRefund({ creditNote, calls = [] }) {
         started_at: nowUNIX,
         current_term_end: nowUNIX + 86400,
         meta_data: JSON.stringify({ uid: UID, orderId: ORDER_ID }),
-        subscription_items: [{ item_price_id: 'premium-monthly' }],
+        subscription_items: [{ item_price_id: 'premium-monthly', unit_price: 499 }],
+        currency_code: 'USD',
       },
     },
     [`/credit_notes/${CHARGEBEE_CREDIT_NOTE_ID}`]: { credit_note: creditNote },
@@ -263,7 +264,7 @@ describe('A refund record that belongs to another order is refused, never writte
 
     assert.ok(!store.get(`payments-webhooks/${EVENT_ID}`)?.refusal, 'a refund that names this sale is this sale\'s refund');
     assert.strictEqual(order.unified.status, 'refunded', 'the purchase reads as refunded');
-    assert.strictEqual(order.unified.payment.refund.amount, '42.00', 'with PayPal\'s own amount');
+    assert.strictEqual(order.unified.payment.refund.unitAmount, 4200, 'with PayPal\'s own amount');
   });
 
   test('paypal: a v2 refund linking up to another capture is refused', async () => {
@@ -279,7 +280,7 @@ describe('A refund record that belongs to another order is refused, never writte
     const { store } = await runPayPalCaptureRefund({ refund: paypalV2Refund(PAYPAL_CAPTURE_ID) });
 
     assert.ok(!store.get(`payments-webhooks/${EVENT_ID}`)?.refusal, 'the refund links back to the capture the event named');
-    assert.strictEqual(store.get(`payments-orders/${ORDER_ID}`).unified.payment.refund.amount, '42.00', 'so its amount is recorded');
+    assert.strictEqual(store.get(`payments-orders/${ORDER_ID}`).unified.payment.refund.unitAmount, 4200, 'so its amount is recorded');
   });
 
   test('chargebee: a credit note issued against another subscription is refused', async () => {

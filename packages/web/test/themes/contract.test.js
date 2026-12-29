@@ -3,19 +3,32 @@
  * default page set through buildSite(). A bare consumer (a few collection
  * docs, no pages) gets the full working site. Pins: page count, key URLs,
  * literal /404.html, taxonomy + collection generators, markdown legal
- * layouts, manifest-injected assets, zero unresolved Liquid, and the
- * base-fallback contract for partial themes (neobrutalism, newsflash).
+ * layouts, manifest-injected assets, zero unresolved Liquid, no page wider
+ * than a phone, and the base-fallback contract for partial themes
+ * (neobrutalism, newsflash).
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, before } = require('@omega.js/web/test');
+const { describe, test, before, casePage } = require('@omega.js/web/test');
 const { buildTheme, themeOutDir, FIXTURE_VERSION } = require('../lib/contract-build.js');
 const { readBuildJsFile } = require('../lib/build.js');
+const { asLoaded, assetRoutes } = require('../lib/built-page.js');
 
 const { WEB, CORE_DIR, THEMES_DIR } = require('../lib/web-target.js');
 
 const THEMES = ['classy', 'neobrutalism', 'newsflash'];
+// The phones a page must fit, in CSS pixels: a small one, and the two most people hold.
+const PHONES = [320, 360, 390];
+// How far a page has come as its visitor looks at it (`asLoaded`).
+const MOMENTS = {
+  'at its first paint': { hasSheet: false, isIn: false },
+  'before its parts have come in': { isIn: false },
+  'once it has loaded': {},
+};
+// No default page has a hero with its demo at the side, so the gallery's own stands in for a brand's.
+const SIDE_HERO = '/test/sections/marketing/hero/frames/side-placement';
+const HOST = 'https://contract.test';
 const builds = {};
 
 /**
@@ -26,6 +39,75 @@ const builds = {};
  */
 function page(theme, rel) {
   return fs.readFileSync(path.join(themeOutDir(theme), rel), 'utf8');
+}
+
+/**
+ * The addresses of a theme's build that a live site has: every page but the ones under `/test/`.
+ * @param {string} theme
+ * @returns {string[]}
+ */
+function liveAddresses(theme) {
+  return fs.globSync('**/*.html', { cwd: themeOutDir(theme) })
+    .map((file) => file.split(path.sep).join('/'))
+    .filter((file) => !file.startsWith('test/'))
+    .map((file) => `/${file.replace(/(^|\/)index\.html$|\.html$/, '')}`)
+    .sort();
+}
+
+/**
+ * A theme's build in a browser of the case's own, each page with its styles and no script.
+ * @param {string} theme
+ * @param {string[]} addresses - the pages it answers
+ * @param {object} [moment] - how far each has come, all the way unless told
+ * @returns {Promise<object>} what `casePage` hands back, on none of them yet
+ */
+function openBuild(theme, addresses, moment) {
+  const fileOf = (address) => (address === '/' ? 'index.html' : `${address.slice(1)}.html`);
+  const pages = addresses.map((address) => [address, () => ({ body: asLoaded(page(theme, fileOf(address)), 'light', moment) })]);
+
+  return casePage({ url: `${HOST}/start`, routes: { ...assetRoutes(themeOutDir(theme)), ...Object.fromEntries(pages) } });
+}
+
+/** Runs in the page: how wide it is, and the element that reaches that far, with its first words. */
+async function reach() {
+  await document.fonts.ready;
+  const { scrollWidth } = document.documentElement;
+  // A menu that waits off the screen, or a table in a box that scrolls by itself, reaches further and widens nothing
+  const [{ $element }] = [...document.body.querySelectorAll('*')]
+    .map(($each) => ({ $element: $each, right: $each.getBoundingClientRect().right }))
+    .filter(({ right }) => right < scrollWidth + 1)
+    .sort((one, other) => other.right - one.right);
+
+  return {
+    width: scrollWidth,
+    by: `${[$element.localName, ...$element.classList].join('.')} "${$element.textContent.trim().replace(/\s+/g, ' ').slice(0, 40)}"`,
+  };
+}
+
+/**
+ * Open each page at each phone's width, and check that none is wider.
+ * @param {string} theme
+ * @param {string[]} addresses
+ * @param {object} moment - how far each has come (`asLoaded`)
+ * @returns {Promise<void>}
+ */
+async function assertNoneSlides(theme, addresses, moment) {
+  const { page: tab } = await openBuild(theme, addresses, moment);
+  const slides = [];
+  for (const address of addresses) {
+    await tab.goto(`${HOST}${address}`);
+    // A brand writes its own words there, and they may be many
+    await tab.evaluate(() => document.querySelectorAll('.omega-rowlist__meta').forEach(($text) => {
+      $text.append(' A whole sentence of a brand, far longer than any phone is wide, at the end of its row.');
+    }));
+    for (const phone of PHONES) {
+      await tab.setViewport({ width: phone, height: 800 });
+      const { width, by } = await tab.evaluate(reach);
+      if (width > phone) slides.push(`${address} at ${phone}: ${width} wide, by ${by}`);
+    }
+  }
+
+  assert.ok(slides.length === 0, `${theme}, pages wider than the phone:\n  ${slides.join('\n  ')}`);
 }
 
 describe('contract', () => {
@@ -242,6 +324,28 @@ describe('contract', () => {
     // for the wrong reason (a build that emitted no auth markup at all).
     assert.ok(page('classy', 'signin.html').includes('omega-password-toggle'), 'signin carries the password-eye trigger');
     assert.ok(page('classy', 'dashboard/account.html').includes('omega-signout'), 'the account menu carries the sign-out trigger');
+  });
+
+  for (const theme of THEMES) {
+    for (const [when, moment] of Object.entries(MOMENTS)) {
+      test(`no default page scrolls sideways on a phone, ${when}, nor a hero with its demo at the side: ${theme}`, async () => {
+        await assertNoneSlides(theme, [...liveAddresses(theme), SIDE_HERO], moment);
+      });
+    }
+  }
+
+  test('a short text of a row stands on the line of its name on a phone', async () => {
+    for (const theme of THEMES) {
+      const { page: tab } = await openBuild(theme, ['/blog/categories']);
+      await tab.setViewport({ width: 390, height: 800 });
+      await tab.goto(`${HOST}/blog/categories`);
+      const rows = await tab.evaluate(() => [...document.querySelectorAll('.omega-rowlist__item')].map(($row) => {
+        const [name, count] = [$row.firstElementChild, $row.querySelector('.omega-rowlist__meta')].map(($text) => $text.getBoundingClientRect());
+        return { name: $row.firstElementChild.textContent, sameLine: count.top < name.bottom && count.left >= name.right };
+      }));
+
+      assert.deepStrictEqual(rows, [{ name: 'Guides', sameLine: true }, { name: 'News', sameLine: true }], `${theme}: each category with its count beside it`);
+    }
   });
 
   test('redirect module: careers renders the redirect chrome', () => {

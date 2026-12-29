@@ -273,11 +273,14 @@
         tagline: "best for daily writers",
         popular: true,
         trial: { days: 1 }, // one-day trial so the playground converts fast
-        prices: { monthly: 9.99, annually: 99.99 },
         features: { requests: 10000, exports: 500, uploads: 2000, templates: 40, seats: 3, targets: true, support: true },
         stripe: { productId: "prod_UscSf6XFplJRS1" },
         paypal: { productId: "PROD-3SG37836K78792621" },
         chargebee: { itemId: null, legacyPlanIds: [] },
+        unitAmount: {
+          monthly: 999,
+          annually: 9999,
+        },
       },
       {
         // Second paid tier — proves the card grid with more than one priced
@@ -287,23 +290,28 @@
         type: "subscription",
         tagline: "best for teams publishing together",
         trial: { days: 14 },
-        prices: { monthly: 24.99, annually: 249.99 },
         features: { requests: -1, exports: -1, uploads: -1, templates: 120, seats: 10, targets: true, support: true, review: true },
         stripe: { productId: "prod_UzOGM0st0zRSbc" },
         paypal: { productId: "PROD-1VY66504XX977983J" },
         chargebee: { itemId: null, legacyPlanIds: [] },
+        unitAmount: {
+          monthly: 2499,
+          annually: 24999,
+        },
       },
       {
         id: "launch-kit",
         name: "Starter Library",
         type: "one-time",
         tagline: "templates to begin beautifully",
-        prices: { once: 49.99 },
         features: { templates: 12 },
         stripe: { productId: "prod_UscSbPkRMWy3Yr" },
         chargebee: { itemId: null },
         paypal: {
           productId: "PROD-6PE73746WK711780N",
+        },
+        unitAmount: {
+          once: 4999,
         },
       },
       {
@@ -315,7 +323,6 @@
         name: "Proof Press",
         type: "subscription",
         tagline: "test prints, pulled immediately",
-        prices: { monthly: 5.00 },
         features: { requests: 31 },
         chargebee: { itemId: null, legacyPlanIds: [] },
         paypal: {
@@ -323,6 +330,9 @@
         },
         stripe: {
           productId: "prod_V5odp6Jww1qPyg",
+        },
+        unitAmount: {
+          monthly: 500,
         },
       },
       {
@@ -343,7 +353,7 @@
       // cancel flow goes straight to the questionnaire.
       enabled: true,
       // Whole percentage off the next cycle the save offer pitches. Defaults to
-      // 50. Mutually exclusive with payment.winback.amount.
+      // 50. Mutually exclusive with payment.winback.unitAmount.
       percent: 50,
       // How long the accepted offer lasts: 'once' (the next cycle only, the
       // default) or 'forever' (a permanent price cut).

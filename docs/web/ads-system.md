@@ -71,6 +71,17 @@ advertising: {
 - Desktop/extension: no AdSense (policy/no-web-context). The client base class ships the same fallback-lane logic as its `omega.verts` module, binding `data-omega-vert` elements straight to the house/company inventory. Web section uses the same module under the hood (one implementation, three surfaces).
 - `ads.txt`: web build emits it from `providers.adsense.client` when present (closes the parity-gap item) — the same presence that renders the units, because the file is the declaration that this domain sells inventory through that account.
 
+### Google's ads wait for a yes
+
+- **Google's ad script loads on a website only while the visitor allows marketing**, by the same record as every other marketing script ([analytics.md § Consent](../shared/analytics.md#consent)). `render()` of `omega.verts` is the one way to that script, so the section, the blog's own slots and a brand's own call are all covered.
+- **With a no, or no answer yet**, no request goes to Google. The slot shows what it shows when Google has no ad to give: the brand's or its company's own ad with `advertising.fallback: 'inhouse'`, else omega's promotion. No slot is ever empty.
+- **A yes given later fills the slots of that page with no reload**: those in view at once, each other one when it comes near. Until then a slot keeps its own ad. A slot taken out of the page meanwhile gets nothing.
+- After a later no an ad that is there stays until the next page, and a slot that is drawn then shows an own ad.
+- With `client.consent.enabled: false` in a place that needs a yes nobody can say one, so no Google ad loads there.
+- `omega.verts.unmount($el)` ends one slot and leaves it empty, so `mount($el)` works on it again.
+- An app and an extension show the brand's or its company's own ads alone, so nobody is asked there.
+- Which ads Google shows to visitors from Europe behind omega's banner: [manager/advertising.md](../manager/advertising.md#ads-for-visitors-from-europe).
+
 ### Automatic placements (#44 items 24/25, 2026-07-31)
 
 - The AUTOMATIC placements — blog post in-article unit, blog index in-feed unit, mid-article insertion (`[slug].js`, every 4th paragraph), and the dashboard rail slot — are build-time gated on `site.advertising`: no advertising config, zero vert markup. Hand-authored `{% section "verts/unit" %}` calls stay ungated — an author who writes the tag asked for it.

@@ -1,11 +1,12 @@
 /**
  * The question to the brand's live backend whether it holds the edge key and got it with this
  * very request: the `rules-request-headers` step asks it before it writes the zone's rule, and
- * the testing service checks the pair by it. The health route says it to an admin alone.
+ * the testing service checks the pair by it. The health route says it to an admin alone, and a
+ * backend that turns the request away for want of the key says it to everybody.
  */
 const { apiAddress } = require('@omega.js/config');
 const { functionApiAddress } = require('@omega.js/config/api-address');
-const { EDGE_KEY_HEADER } = require('@omega.js/config/edge-key');
+const { EDGE_KEY_HEADER, WRONG_ADDRESS } = require('@omega.js/config/edge-key');
 const { isPlainObject } = require('@omega.js/config/merge');
 const { isThroughCloudflare } = require('../../../lib/verify-live.js');
 
@@ -33,6 +34,17 @@ function problemOf(error) {
 }
 
 /**
+ * Whether the live backend turned a request away because it brought no key that fits. Any
+ * other 403, such as one of Cloudflare's, opens with other words.
+ *
+ * @param {Response} response - Its body is read when it is a 403
+ * @returns {Promise<boolean>}
+ */
+async function isWrongAddress(response) {
+  return response.status === 403 && (await response.text()).startsWith(WRONG_ADDRESS);
+}
+
+/**
  * Ask one address about the edge key, once.
  *
  * @param {string} api - The API's address
@@ -48,6 +60,10 @@ async function ask(api, { env = process.env, fetch = globalThis.fetch }, headers
       redirect: 'manual',
       signal: AbortSignal.timeout(TIMEOUT_SECONDS * 1000),
     });
+
+    if (await isWrongAddress(response)) {
+      return { answered: true, edgeKey: 'missing', throughCloudflare: isThroughCloudflare(response) };
+    }
 
     if (response.status !== 200) {
       return { answered: false, problem: response.status === 404 ? null : `HTTP ${response.status}` };
@@ -76,20 +92,31 @@ function readLiveKey({ brandConfig, options = {} }) {
 }
 
 /**
- * Whether the live backend says it does not hold a key. It is asked at the function's own
- * address, with the key on the request, since Cloudflare takes a while to send a changed one;
- * a backend that answers only at the brand's address is asked there.
+ * Ask the live backend about one key, with that key on the request. It is asked at the
+ * function's own address: at the brand's, Cloudflare puts the key it sends now in its place.
  *
  * @param {object} context - As readLiveKey takes it
  * @param {string} key - The key
- * @returns {Promise<boolean>} False too when nobody says
+ * @returns {Promise<object>} As readLiveKey answers: 'valid' from a backend that holds the key
  */
-async function lacksKey(context, key) {
-  const direct = functionApiAddress(context.brandConfig.cloud?.config?.projectId);
-  const own = direct ? await ask(direct, context.options || {}, { [EDGE_KEY_HEADER]: key }) : {};
-  const { edgeKey } = own.edgeKey ? own : await readLiveKey(context);
-
-  return edgeKey === 'none' || edgeKey === 'missing';
+function askAboutKey({ brandConfig, options = {} }, key) {
+  return ask(functionApiAddress(brandConfig.cloud?.config?.projectId), options, { [EDGE_KEY_HEADER]: key });
 }
 
-module.exports = { API_HEALTH_PATH, FETCH_HEADERS, readLiveKey, lacksKey };
+/**
+ * Whether no backend is live yet: Google has none at the function's own address, and nothing
+ * answers at the brand's.
+ *
+ * @param {object} context - As readLiveKey takes it
+ * @returns {Promise<boolean>} False too while nobody can say
+ */
+async function isNothingLive(context) {
+  const { brandConfig, options = {} } = context;
+  const own = await ask(functionApiAddress(brandConfig.cloud?.config?.projectId), options);
+  if (own.answered || own.problem) return false;
+
+  const { answered } = await readLiveKey(context);
+  return !answered;
+}
+
+module.exports = { API_HEALTH_PATH, FETCH_HEADERS, isWrongAddress, readLiveKey, askAboutKey, isNothingLive };

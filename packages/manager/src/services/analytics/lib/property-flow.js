@@ -13,6 +13,7 @@
 const chalk = require('chalk').default;
 const { change } = require('../../../lib/change.js');
 const { resolveConfigValue } = require('../../../lib/config-flow.js');
+const { brandTitle } = require('../../../lib/target-titles.js');
 
 const CREATE_ACCOUNT_URL = 'https://analytics.google.com/analytics/web/#/provision/create';
 
@@ -78,7 +79,8 @@ async function resolveGoogleProperty(context, api) {
 }
 
 /**
- * Make the brand's GA4 property.
+ * Make the brand's GA4 property, which reports in what the brand sells in unless its own
+ * setting names another currency.
  *
  * @param {Object} context - Service context
  * @param {Object} api - GoogleAnalyticsAPI client
@@ -86,9 +88,10 @@ async function resolveGoogleProperty(context, api) {
  * @returns {Promise<{ answer: string }|null>} - Its id, or null when Google refused it
  */
 function createProperty(context, api, accountId) {
-  const { brand, analytics } = context.brandConfig;
-  const { timeZone, currency: currencyCode } = analytics?.providers?.google || {};
-  const displayName = `${brand.name} (${brand.url.replace(/^https?:\/\//, '').replace(/\/$/, '')})`;
+  const { brand, analytics, payment } = context.brandConfig;
+  const { timeZone, currency } = analytics?.providers?.google || {};
+  const currencyCode = currency ?? payment?.currency;
+  const displayName = brandTitle(brand);
 
   return change(context, {
     what: `create the GA4 property "${displayName}" in the account ${accountId}`,

@@ -6,42 +6,45 @@
  * The real sweep on a real instance over a project of the case's own on the emulator.
  * Each mail is read as the real mailer built it, up to the capture.
  */
-const cheerio = require('cheerio');
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const sweep = loadHandler(require.resolve('../../../../dist/omega/events/cron/frequent/abandoned-carts.js'));
 const { COLLECTION, REMINDER_DELAYS } = require('@omega.js/client/modules/abandoned-cart.js');
 const { ownFirestore } = require('../../../lib/_own-firestore.js');
 const { ownMailer } = require('../../../lib/_own-omega.js');
-const { linkOf } = require('../../../lib/_mail-links.js');
+const { linkOf, textOf: wordsOf } = require('../../../lib/_mail-links.js');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 
 const UID = '_test-abandoned-cart-mail-uid';
 
-// Premium is sold by the month and by the year, never by the week
-const CONFIG = {
+/** A brand that sells in <currency>: Premium by the month and by the year, never by the week */
+const configIn = (currency) => ({
   payment: {
+    currency,
     products: [
       { id: 'basic', name: 'Basic', type: 'subscription' },
-      { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 4.99, annually: 49.99 } },
+      { id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { monthly: 499, annually: 199000 } },
     ],
   },
-};
+});
 
 const RECEIPT = {
   event: 'confirmation',
   id: 'ORD-12345',
   type: 'subscription',
-  unified: { product: { id: 'premium', name: 'Premium' }, payment: { price: 4.99, frequency: 'monthly' } },
-  _computed: { totalToday: '4.99' },
+  unified: { product: { id: 'premium', name: 'Premium' }, payment: { unitAmount: 499, currency: 'USD', frequency: 'monthly' } },
 };
+
+/** sweepIn() of a brand that sells in dollars. */
+const sweepOver = (...carts) => sweepIn('USD', ...carts);
 
 /**
  * Run the sweep over due carts, each of a shopper of its own.
+ * @param {string} currency - What the brand sells in
  * @param {...object} carts - The fields of each, over a monthly Premium cart that got no reminder yet
  * @returns {Promise<{ omega: object, ctx: object, mails: object[] }>} `mails` is the one each cart got, in their order
  */
-async function sweepOver(...carts) {
+async function sweepIn(currency, ...carts) {
   const nowUNIX = Math.floor(Date.now() / 1000);
   const shoppers = carts.map((fields, index) => ({ uid: `${UID}-${index}`, email: `shopper-${index}@test.dev`, fields }));
 
@@ -62,7 +65,7 @@ async function sweepOver(...carts) {
     ])),
     authUids: shoppers.map(({ uid }) => uid),
   });
-  const { omega, ctx, logs, mails } = ownMailer({ config: CONFIG, admin });
+  const { omega, ctx, logs, mails } = ownMailer({ config: configIn(currency), admin });
 
   await sweep({ omega, ctx, context: {} });
 
@@ -81,7 +84,7 @@ const allReminders = async () => (await sweepOver(...REMINDER_DELAYS.map((delay,
 const htmlOf = (mail) => mail.content[0].value;
 
 /** The words on it. */
-const textOf = (mail) => cheerio.load(htmlOf(mail))('body').text().replace(/\s+/g, ' ');
+const textOf = (mail) => wordsOf(htmlOf(mail));
 
 describe('An abandoned-cart reminder', () => {
   test('names the brand, the product and its price for the term picked, and its button opens that checkout', async () => {
@@ -90,13 +93,22 @@ describe('An abandoned-cart reminder', () => {
 
     assert.ok(text.includes(`${omega.config.brand.name} Premium`), `the brand and the product, in: ${text}`);
     assert.ok(text.includes('$4.99'), `the monthly price, in: ${text}`);
-    assert.ok(!text.includes('49.99'), `never the yearly one, in: ${text}`);
+    assert.ok(!text.includes('1,990'), `never the yearly one, in: ${text}`);
 
     const { address, values } = linkOf(htmlOf(mail), 'Complete checkout');
 
     assert.strictEqual(new URL(address).pathname, '/payment/checkout');
     assert.deepStrictEqual(values, { product: 'premium', frequency: 'monthly' });
   });
+
+  for (const [currency, price] of [['USD', '$1,990.00'], ['EUR', '€1,990.00']]) {
+    test(`writes a big price out as ${price}, in what the brand sells in`, async () => {
+      const { mails: [mail] } = await sweepIn(currency, { frequency: 'annually' });
+      const text = textOf(mail);
+
+      assert.ok(text.includes(price), `in: ${text}`);
+    });
+  }
 
   test('says in the fifth that it is the last, and reads as a friendly reminder from the second on', async () => {
     const [first, second, , , fifth] = (await allReminders()).map(textOf);

@@ -3,12 +3,12 @@
  *
  * A product resolves by its config productId, else by the { brandId, productId }
  * metadata every product we create carries, else it is created, and its id is
- * written back into omega.json5. Prices match by interval + amount; a stale one is
- * archived, since Stripe can't delete a price.
+ * written back into omega.json5. Prices match by interval, amount and currency; a stale
+ * one is archived, since Stripe can't delete a price.
  */
 const { isDeepStrictEqual } = require('node:util');
 const chalk = require('chalk').default;
-const { intervalFor } = require('@omega.js/config');
+const { intervalFor, moneyText } = require('@omega.js/config');
 const { change } = require('../../../lib/change.js');
 const { ensureProducts, notOnSale, productDisplayName, productImage } = require('../lib/payment-utils.js');
 
@@ -63,7 +63,8 @@ function getProductUpdates(stripeProduct, desired) {
 
 /**
  * Put config's amount on sale for each interval of a product, or for its one price. A price on
- * sale at another amount goes first, inside the same change: refused, the new one is not made.
+ * sale at another amount, or in another currency, goes first, inside the same change: refused,
+ * the new one is not made.
  *
  * @param {Object} context - Handler context
  * @param {Object} product - Product entry from payment.products
@@ -71,35 +72,38 @@ function getProductUpdates(stripeProduct, desired) {
  */
 async function ensurePrices(context, product, stripeId) {
   const { brandConfig, stripeApi: api } = context;
+  const { currency } = brandConfig.payment;
   const activePrices = (stripeId ? await api.listPricesForProduct(stripeId) : []).filter((price) => price.active);
-  const intervals = { subscription: Object.keys(product.prices), 'one-time': ['once'] }[product.type] || [];
+  const intervals = { subscription: Object.keys(product.unitAmount), 'one-time': ['once'] }[product.type] || [];
 
   for (const interval of intervals) {
-    const amount = product.prices[interval];
-    if (!amount) {
+    const unitAmount = product.unitAmount[interval];
+    if (!unitAmount) {
       continue;
     }
 
+    const amount = moneyText(unitAmount, currency);
     const billed = interval === 'once' ? undefined : intervalFor(interval);
     const onSale = activePrices.filter((price) => price.recurring?.interval === billed);
-    const match = onSale.find((price) => price.unit_amount === Math.round(amount * 100));
+    // Stripe writes a currency in small letters
+    const match = onSale.find((price) => price.unit_amount === unitAmount && price.currency === currency.toLowerCase());
     if (match) {
-      console.log(`        ${chalk.green('✓')} ${interval}: $${amount} ${chalk.dim(match.id)}`);
+      console.log(`        ${chalk.green('✓')} ${interval}: ${amount} ${chalk.dim(match.id)}`);
       continue;
     }
 
     const name = productDisplayName(brandConfig, product);
-    const now = onSale.map((price) => `$${price.unit_amount / 100}`).join(' and ');
+    const now = onSale.map((price) => moneyText(price.unit_amount, price.currency)).join(' and ');
     await change(context, {
-      what: `${now ? `replace the price ${now} by` : 'create the price'} $${amount} (${interval}) of "${name}"`,
+      what: `${now ? `replace the price ${now} by` : 'create the price'} ${amount} (${interval}) of "${name}"`,
       help: notOnSale(`"${name}" (${interval})`),
       write: async () => {
         for (const old of onSale) {
           await api.archivePrice(old.id);
         }
         return interval === 'once'
-          ? api.createOneTimePrice(stripeId, amount)
-          : api.createRecurringPrice(stripeId, amount, interval);
+          ? api.createOneTimePrice(stripeId, unitAmount, currency)
+          : api.createRecurringPrice(stripeId, unitAmount, interval, currency);
       },
     });
   }

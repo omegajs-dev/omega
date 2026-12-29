@@ -1,10 +1,10 @@
 /**
  * Admin Post Editor Page JavaScript
  *
- * One editor, two modes. Create (default): the full frontmatter form, then
- * POST /admin/posts. Edit (?post=<url>): title and body only, then PUT
- * /admin/posts, which keeps the frontmatter. Saving dispatches a site build
- * unless the deploy switch is off. A local backend saves on this computer alone.
+ * One form, two modes. Create (default): POST /admin/posts. Edit (?post=<url>): the
+ * same fields but the address, filled from the post, then PUT /admin/posts. Saving
+ * dispatches a site build unless the deploy switch is off. A local backend saves on
+ * this computer alone.
  *
  * Every CMS call names THIS website's target, since one backend serves every
  * website a brand runs.
@@ -25,6 +25,12 @@ const PARTS = ['editor-form-card', 'editor-loading', 'editor-load-error', 'edito
 let formManager = null;
 let editUrl = null;
 let slugTouched = false;
+
+// The lists of the post an edit began with, by the field that shows each
+let loadedLists = {};
+
+// The id each address of a new post is sent with, so a save pressed again is the same post
+const sentIds = new Map();
 
 const beginLoad = newestOnly();
 
@@ -53,6 +59,7 @@ function startEditor() {
     enterEditMode();
   } else {
     initSlugFollow();
+    formManager.$form.addEventListener('reset', () => sentIds.clear());
   }
 }
 
@@ -87,6 +94,16 @@ function initSlugFollow() {
   formManager.$form.addEventListener('reset', () => { slugTouched = false; });
 }
 
+// The id of the new post at an address: the unix second it was first sent in, or the next one
+// that no other address has, since a post's pictures lie in a folder of that name
+function idFor(address) {
+  if (!sentIds.has(address)) {
+    sentIds.set(address, Math.max(Math.floor(Date.now() / 1000), ...[...sentIds.values()].map((id) => id + 1)));
+  }
+
+  return sentIds.get(address);
+}
+
 // ============================================
 // Edit mode
 // ============================================
@@ -94,19 +111,18 @@ function initSlugFollow() {
 function enterEditMode() {
   const $note = document.getElementById('editor-mode-note');
   const $submitText = document.getElementById('editor-submit-text');
+  const $slug = document.getElementById('editor-slug');
 
-  if ($note) $note.textContent = 'Editing a live post. Title and body are editable, frontmatter is preserved';
+  if ($note) $note.textContent = 'Editing a live post. Its address stays as it is.';
   if ($submitText) $submitText.textContent = 'Save changes';
 
-  // Create-only fields don't apply on edit — hide them and drop their
-  // required flags so HTML5 validation doesn't block the submit
-  document.querySelectorAll('.create-only').forEach(($wrapper) => {
-    $wrapper.classList.add('d-none');
-    $wrapper.querySelectorAll('input, textarea').forEach(($field) => {
-      $field.required = false;
-      $field.disabled = true;
-    });
-  });
+  // A field nobody has to fill in must not stop the save either
+  document.getElementById('editor-slug-group').classList.add('d-none');
+  $slug.required = false;
+  $slug.disabled = true;
+  document.getElementById('editor-header-image').required = false;
+  document.getElementById('editor-header-image-hint').textContent = 'Leave it empty to keep the picture';
+  document.getElementById('editor-author').placeholder = 'Empty: the brand';
 
   // FormManager empties the form when another admin signs in, who gets the post loaded for them
   formManager.$form.addEventListener('reset', () => loadPost());
@@ -142,12 +158,9 @@ async function loadPost() {
       return;
     }
 
-    const $title = document.getElementById('editor-title');
-    const $body = document.getElementById('editor-body');
-    if ($title) $title.value = post?.title || '';
-    if ($body) $body.value = post?.body || '';
+    fillForm(post);
 
-    // Show the preserved frontmatter for transparency
+    // Show the whole frontmatter for transparency
     const $details = document.getElementById('editor-frontmatter-details');
     const $frontmatter = document.getElementById('editor-frontmatter');
     if ($details && $frontmatter && post?.frontmatter) {
@@ -169,6 +182,36 @@ async function loadPost() {
   }
 }
 
+// Fill the form from the post. The header picture's field stays empty: one typed there is a new one
+function fillForm(post) {
+  loadedLists = {
+    'post.categories': [].concat(post?.categories || []),
+    'post.tags': [].concat(post?.tags || []),
+  };
+
+  const values = {
+    'editor-title': post?.title,
+    'editor-author': post?.author,
+    'editor-description': post?.description,
+    'editor-categories': showList('post.categories'),
+    'editor-tags': showList('post.tags'),
+    'editor-body': post?.body,
+  };
+
+  for (const [id, value] of Object.entries(values)) {
+    document.getElementById(id).value = value || '';
+  }
+
+  // A post that came with no description may stay without one
+  const $description = document.getElementById('editor-description');
+  $description.required = $description.value.trim() !== '';
+}
+
+// A list of the post as its field shows it
+function showList(field) {
+  return (loadedLists[field] || []).join(', ');
+}
+
 // ============================================
 // Submit
 // ============================================
@@ -181,29 +224,36 @@ function initForm() {
 
   formManager.on('submit', async ({ data }) => {
     const post = data?.post || {};
-    const deploy = post.deploy === true;
+    const author = (post.author || '').trim();
+    const description = (post.description || '').trim();
+    const headerImageURL = (post.headerImageURL || '').trim();
 
-    const payload = editUrl
-      ? {
-          url: editUrl,
-          title: (post.title || '').trim(),
-          body: post.body || '',
-          deploy: deploy,
-        }
-      : {
-          title: (post.title || '').trim(),
-          url: slugify(post.url || post.title || ''),
-          description: (post.description || '').trim(),
-          headerImageURL: (post.headerImageURL || '').trim(),
-          body: post.body || '',
-          categories: splitList(post.categories),
-          tags: splitList(post.tags),
-          deploy: deploy,
-        };
+    const payload = {
+      title: (post.title || '').trim(),
+      url: editUrl || slugify(post.url || post.title || ''),
+      body: post.body || '',
+      categories: listIn('post.categories', post.categories),
+      tags: listIn('post.tags', post.tags),
+      deploy: post.deploy === true,
+    };
 
-    // Author defaults to the brand server-side — only send a real one
-    if (!editUrl && post.author?.trim()) {
-      payload.author = post.author.trim();
+    // The backend refuses an empty one, so a post that never had any says nothing of it
+    if (description || document.getElementById('editor-description').required) {
+      payload.description = description;
+    }
+
+    // A new post with no author gets one server-side. In an edit an empty one takes the author out
+    if (editUrl || author) {
+      payload.author = author;
+    }
+
+    // An edit keeps the picture unless another one was typed
+    if (headerImageURL) {
+      payload.headerImageURL = headerImageURL;
+    }
+
+    if (!editUrl) {
+      payload.id = idFor(payload.url);
     }
 
     if (targetName()) {
@@ -219,6 +269,13 @@ function initForm() {
       tries: 1,
       log: true,
       body: payload,
+    }).catch((error) => {
+      // Another post has the address, which the person can change right there
+      if (!editUrl && error.code === 409) {
+        formManager.throwFieldErrors({ 'post.url': error.message });
+      }
+
+      throw error;
     });
 
     // Somebody else can have signed in meanwhile: the post in the form is theirs to edit
@@ -234,6 +291,12 @@ function initForm() {
 // default expects.
 function targetName() {
   return omega.config.target || null;
+}
+
+// The list a field holds. One left as it was filled is sent as the post has it, since a category
+// may hold a comma itself
+function listIn(field, value) {
+  return loadedLists[field] && value === showList(field) ? loadedLists[field] : splitList(value);
 }
 
 function splitList(value) {
@@ -252,12 +315,17 @@ function showSuccess(response, payload) {
   // A local backend keeps the post on this computer: no commit, and no build
   const isLocal = response?.local === true;
 
+  // A save before this one went through, though its answer never came: this one changed nothing
+  const isOld = response?.existed === true;
+
   if ($title) {
-    $title.textContent = isLocal ? 'Saved on this computer' : editUrl ? 'Changes committed' : 'Post committed';
+    $title.textContent = isOld ? 'The post was saved the first time' : isLocal ? 'Saved on this computer' : editUrl ? 'Changes committed' : 'Post committed';
   }
 
   if ($detail) {
-    if (isLocal) {
+    if (isOld) {
+      $detail.textContent = 'It has the words you sent then. What you changed since is not in it: edit the post to change it.';
+    } else if (isLocal) {
       $detail.textContent = 'Only your local website shows it. Nothing was sent to GitHub.';
     } else if (response?.deployDispatched === true) {
       $detail.textContent = 'A site build was dispatched. It goes live when the build finishes.';
@@ -270,6 +338,14 @@ function showSuccess(response, payload) {
 
   if ($view) {
     $view.href = editUrl || siteUrl(`/blog/${payload.url}`);
+  }
+
+  if (isOld) {
+    const $edit = document.getElementById('btn-edit-post');
+    const address = new URL(siteUrl(`/blog/${payload.url}`), window.location.origin).href;
+
+    $edit.href = siteUrl(`/admin/posts/editor?post=${encodeURIComponent(address)}`);
+    $edit.classList.remove('d-none');
   }
 
   showPart('editor-success');

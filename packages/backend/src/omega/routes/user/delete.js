@@ -1,6 +1,8 @@
 import fetch from 'wonderful-fetch';
+import { getAuthUser, hasAuthUser } from '../../libraries/auth-user.js';
 import env from '../../libraries/env.js';
 import { escapeMarkdown, mailName } from '../../libraries/email/constants.js';
+import { holdDeletion, endDeletion } from '../../libraries/person/deletion-job.js';
 
 /**
  * DELETE /user - Delete user account
@@ -43,6 +45,12 @@ export default async ({ ctx, omega, user, data }) => {
     );
   }
 
+  const authUser = await getAuthUser(admin, uid);
+
+  if (!authUser) {
+    return alreadyDeleted({ ctx, admin, uid });
+  }
+
   // Sign out of all sessions first
   ctx.log(`Signing out of all sessions for ${uid}...`);
 
@@ -67,15 +75,26 @@ export default async ({ ctx, omega, user, data }) => {
       ctx.error(`Sign out of all sessions failed`, e);
     });
 
-  // Get the user's email before deleting (for confirmation email)
-  const email = uid === user.auth.uid
-    ? user.auth.email
-    : await admin.auth().getUser(uid).then(r => r.email).catch(() => null);
+  // Where the confirmation goes
+  const email = uid === user.auth.uid ? user.auth.email : authUser.email;
+
+  // Stored first: Google's own event of the deleted account may never come, and then the sweep
+  // starts the job (events/cron/frequent/sweep-jobs.js)
+  await holdDeletion({ ctx, admin, uid, made: authUser.metadata.creationTime });
 
   // Delete the user
   try {
     await admin.auth().deleteUser(uid);
   } catch (e) {
+    if (e.code === 'auth/user-not-found') {
+      return alreadyDeleted({ ctx, admin, uid });
+    }
+
+    // Only while the account is there: else another request has deleted it, and the job is that one's
+    if (await hasAuthUser(admin, uid).catch(() => false)) {
+      await endDeletion({ admin, uid });
+    }
+
     return ctx.respond(`Failed to delete user: ${e}`, { code: 500 });
   }
 
@@ -91,6 +110,32 @@ export default async ({ ctx, omega, user, data }) => {
 
   return ctx.respond({ success: true });
 };
+
+/**
+ * Answer a request for an account that is gone from Firebase, as the page sends one after a lost
+ * connection: what the first one was answered, and no second mail. The first one's job stands and
+ * is left as it is. Where there is none, a record without an account, it is stored here.
+ */
+async function alreadyDeleted({ ctx, admin, uid }) {
+  await holdDeletion({ ctx, admin, uid });
+  ctx.log(`Account deleted: ${uid} was gone already`);
+
+  return ctx.respond({ success: true });
+}
+
+/**
+ * What goes and what stays, a line each: a kept collection has its line only where it is kept.
+ */
+function whatBecomesOfIt(records) {
+  const kept = Object.keys(records).filter((collection) => records[collection].keep);
+  const isPayment = (collection) => collection.startsWith('payments-');
+
+  return [
+    'Your profile, your content and any open data request go.',
+    ...(kept.some(isPayment) ? ["Records of your payments stay for our books, with the amount, the date and the payment service's number. Your account, address and name are taken out of them."] : []),
+    ...(kept.every(isPayment) ? [] : ['What somebody else still needs stays, without you in it.']),
+  ];
+}
 
 /**
  * Send account deletion confirmation email. It never rejects: the account is gone without its mail.
@@ -113,26 +158,23 @@ function sendConfirmationEmail(ctx, email, uid, reason, storedName) {
     subject: `Your ${brandName} account has been deleted`,
     template: 'card',
     copy: true,
+    // Its own copy in the database would be the one record left with the person's address
+    record: false,
     data: {
       email: {
-        preview: `Your ${brandName} account has been permanently deleted. All associated data has been removed.`,
+        preview: `Your ${brandName} account has been deleted.`,
       },
       content: {
-        title: 'Account Deleted',
-        message: `${greeting} **${brandName}** account and all associated personal data have been permanently deleted from our systems. This action is irreversible.${reasonLine}
+        title: 'Account deleted',
+        message: `${greeting} **${brandName}** account is deleted, and you can no longer sign in. What we stored for you is being deleted now, which takes up to two hours. This cannot be undone.
+
+${whatBecomesOfIt(omega.config.records).map((line) => `- ${line}`).join('\n')}${reasonLine}
 
 **Deletion details:**
 
 - **Account email:** ${email}
 - **Account UID:** ${uid}
 - **Deletion date:** ${deletionDate}
-
-**What this means:**
-
-- Your account credentials and profile information have been removed.
-- Any pending data requests have been cancelled.
-- Subscription and billing records have been deleted.
-- You will no longer be able to sign in with this account.
 
 If you did not request this deletion, please contact us immediately by replying to this email.
 

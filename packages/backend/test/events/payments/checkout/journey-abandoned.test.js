@@ -19,7 +19,7 @@ describe('Payment journey: an abandoned checkout leaves a pending intent and not
 
   test('the-checkout-opens', step(async (t) => {
     const { http, accounts, firestore, config, payments } = await emulator();
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount);
 
     if (!paidProduct) {
       return t.skip('No paid product configured in this brand');

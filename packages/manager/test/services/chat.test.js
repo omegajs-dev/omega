@@ -49,7 +49,7 @@ function brandConfig({ chatsy = {}, targets = { web: { type: 'web' }, backend: {
         },
       },
     },
-    payment: { products: products || [{ id: 'plus', name: 'Plus', type: 'subscription', prices: { monthly: 10, annually: 100 }, trial: { days: 14 } }] },
+    payment: { currency: 'USD', products: products || [{ id: 'plus', name: 'Plus', type: 'subscription', unitAmount: { monthly: 1000, annually: 10000 }, trial: { days: 14 } }] },
     targets,
   };
 }
@@ -76,7 +76,7 @@ function subscription(planId = 'max', planName = 'Max') {
   return {
     product: { id: planId, name: planName },
     status: 'active',
-    payment: { provider: 'internal', frequency: 'annually', price: 0, resourceId: null, orderId: null },
+    payment: { provider: 'internal', frequency: 'annually', unitAmount: 0, resourceId: null, orderId: null },
   };
 }
 
@@ -171,8 +171,8 @@ describe('chat', () => {
       },
       products: [
         { id: 'free', name: 'Free', type: 'subscription' },
-        { id: 'pro', name: 'Pro', type: 'subscription', prices: { monthly: 5 }, features: { requests: -1, seats: 3, support: true, sso: false } },
-        { id: 'old', name: 'Old', type: 'subscription', prices: { monthly: 1 }, archived: true },
+        { id: 'pro', name: 'Pro', type: 'subscription', unitAmount: { monthly: 500 }, features: { requests: -1, seats: 3, support: true, sso: false } },
+        { id: 'old', name: 'Old', type: 'subscription', unitAmount: { monthly: 100 }, archived: true },
       ],
     }));
 

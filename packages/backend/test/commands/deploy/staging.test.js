@@ -7,6 +7,7 @@
  * live in `packages/devkit/test/commands/deploy/pack-local.test.js`. Here is the DEPLOY-level
  * contract: a staging failure exits the verb nonzero, naming the package it
  * could not stage, and a deploy of functions uploads the brand's own lock.
+ * The last cases are a stage over an earlier one: what it writes, and what it leaves.
  */
 
 const fs = require('fs');
@@ -44,6 +45,40 @@ function stageNodeTarget(entry = {}) {
   jetpack.write(path.join(targetRoot, 'package.json'), JSON.stringify({ name: 'acme-backend', private: true, engines: { node: '20' } }));
   jetpack.write(path.join(targetRoot, 'src', 'index.js'), 'module.exports = 1;\n');
   return stageFunctions({ projectDir: targetRoot });
+}
+
+const PAST = new Date('2020-01-01T00:00:00Z');
+
+/** Every file below `dir`, as sorted paths from it; none where there is no folder. */
+function filesIn(dir) {
+  if (!jetpack.exists(dir)) return [];
+
+  return fs.readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.relative(dir, path.join(entry.parentPath, entry.name)))
+    .sort();
+}
+
+/** The files below `dir` that were written since each was given PAST for its time. */
+function writtenIn(dir) {
+  return filesIn(dir).filter((file) => fs.statSync(path.join(dir, file)).mtimeMs !== PAST.getTime());
+}
+
+/** A target that is staged, with packages and a log in its dist/ and every file there from PAST. */
+function stagedTarget() {
+  const projectDir = makeTmp();
+  jetpack.write(path.join(projectDir, 'config', 'omega.json5'), { brand: { id: 'acme', url: 'https://acme.test' }, targets: { backend: { type: 'backend' } } });
+  jetpack.write(path.join(projectDir, 'package.json'), { name: 'acme-backend', private: true });
+  jetpack.write(path.join(projectDir, '.env'), 'FAKE_KEY="value"\n');
+  jetpack.write(path.join(projectDir, 'src', 'index.js'), 'module.exports = 1;\n');
+  jetpack.write(path.join(projectDir, 'src', 'jobs', 'daily.js'), 'module.exports = 1;\n');
+
+  const { distDir: dist } = stageFunctions({ projectDir });
+  jetpack.write(path.join(dist, 'node_modules', 'marker.txt'), 'kept');
+  jetpack.write(path.join(dist, 'emulator.log'), 'kept');
+  for (const file of filesIn(dist)) fs.utimesSync(path.join(dist, file), PAST, PAST);
+
+  return { projectDir, dist };
 }
 
 describe('Deploy staging: the functions upload is self-contained', () => {
@@ -284,5 +319,48 @@ describe('Deploy staging: the functions upload is self-contained', () => {
     assert.strictEqual(jetpack.read(path.join(tmp, 'dist', 'index.js')), '// prepared output', 'refusal lands BEFORE the wipe: the prepared dist/ survives');
 
     jetpack.remove(tmp);
+  });
+});
+
+// The emulator of another run may read dist/ while this one stages, and loads its functions again on each write.
+describe('a stage over the one that is there writes what differs alone', () => {
+  test('a-target-staged-again-as-it-was-has-no-file-written', () => {
+    const { projectDir, dist } = stagedTarget();
+
+    stageFunctions({ projectDir });
+
+    assert.deepStrictEqual(writtenIn(dist), []);
+  });
+
+  test('a-changed-a-new-and-a-removed-source-file-are-written-alone-and-the-manifest-after-them', () => {
+    const { projectDir, dist } = stagedTarget();
+    jetpack.write(path.join(projectDir, 'src', 'index.js'), 'module.exports = 2;\n');
+    jetpack.write(path.join(projectDir, 'src', 'routes', 'pong', 'get.js'), 'module.exports = 3;\n');
+    jetpack.remove(path.join(projectDir, 'src', 'jobs', 'daily.js'));
+
+    stageFunctions({ projectDir });
+
+    const pong = path.join('routes', 'pong', 'get.js');
+    const written = writtenIn(dist);
+    assert.deepStrictEqual(written, ['index.js', 'package.json', pong]);
+    assert.deepStrictEqual([jetpack.read(path.join(dist, 'index.js')), jetpack.read(path.join(dist, pong))], ['module.exports = 2;\n', 'module.exports = 3;\n']);
+    assert.strictEqual(jetpack.exists(path.join(dist, 'jobs')), false, 'the removed one is gone, its empty folder too');
+    // firebase-tools hears of a changed file alone, so the one that changes each time is the last
+    const writtenAt = (file) => fs.statSync(path.join(dist, file), { bigint: true }).mtimeNs;
+    assert.deepStrictEqual(written.filter((file) => writtenAt(file) > writtenAt('package.json')), []);
+    assert.deepStrictEqual(filesIn(path.join(projectDir, '.temp')), [], 'no copy of the .env is left behind');
+  });
+
+  test('a-stage-that-throws-leaves-dist-as-it-was-and-nothing-of-its-own', () => {
+    const { projectDir, dist } = stagedTarget();
+    const before = filesIn(dist);
+    jetpack.write(path.join(projectDir, 'src', 'index.js'), 'module.exports = 2;\n');
+    // A rules file with no rules in it, which the stage reads near its end
+    jetpack.write(path.join(projectDir, 'firestore.rules'), 'service cloud.firestore {}\n');
+
+    assert.throws(() => stageFunctions({ projectDir }), /firestore\.rules/);
+
+    assert.deepStrictEqual([filesIn(dist), writtenIn(dist)], [before, []], 'the same files, none of them written');
+    assert.deepStrictEqual(filesIn(path.join(projectDir, '.temp')), []);
   });
 });

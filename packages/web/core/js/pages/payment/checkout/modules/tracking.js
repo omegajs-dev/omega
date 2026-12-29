@@ -2,14 +2,15 @@
 // catalog decides which provider hears it, under which name, in which dialect,
 // and the transport under it is guarded per provider
 import { event } from '__main_assets__/js/libs/analytics.js';
+import { getCurrency } from '__main_assets__/js/libs/payment-config.js';
+import { toDecimal } from '@omega.js/client/modules/amounts.js';
 import { calculatePrices } from './pricing.js';
 
-// What the funnel reports this checkout is worth: the LIST price, before any code
-// comes off it. Never read the catalog by hand here: calculatePrices() is the one
-// place that knows every price key, the one-time `once` included, and a missed key
-// reports a value of 0.
+// What the funnel reports this checkout is worth, as the decimal the services read: the
+// LIST price, before any code comes off it. calculatePrices() is the one place that knows
+// every price key, the one-time `once` included.
 function getBasePrice(state) {
-  return calculatePrices(state).subtotal;
+  return Number(toDecimal(calculatePrices(state).subtotal, getCurrency()));
 }
 
 // Build common item array for tracking
@@ -29,7 +30,7 @@ export function trackBeginCheckout(state) {
   const items = buildItems(state, price);
 
   event('begin_checkout', {
-    currency: 'USD',
+    currency: getCurrency(),
     value: price,
     items: items,
   });
@@ -40,7 +41,7 @@ export function trackAddPaymentInfo(state, paymentMethod) {
   const items = buildItems(state, price);
 
   event('add_payment_info', {
-    currency: 'USD',
+    currency: getCurrency(),
     value: price,
     payment_type: paymentMethod,
     items: items,

@@ -6,7 +6,7 @@
  *   account-holder.js: the signed-in account of a target and its listeners.
  *   session-user.js, fetch-account.js: who is signed in, and their account over the backend.
  *   saved-account.js: the copy a target keeps of it, and a record without its secrets.
- *   features.js: what a plan counts and allows.
+ *   features.js: what a plan counts and allows; disabled-account.js: the words of one turned off.
  */
 const USER_SCHEMA = require('./schema.js');
 const resolveAccount = require('./resolve-account.js');
@@ -14,10 +14,11 @@ const { FREE_PLAN, resolveSubscription, renewalDate, givenPlan } = require('./su
 const User = require('./user.js');
 const { AccountHolder, COUNTER_KEYS } = require('./account-holder.js');
 const { withoutSecrets, savedAccount, holdsRecord, restoreAccount, SAVED_KEY } = require('./saved-account.js');
-const { fetchAccount, ACCOUNT_TIMEOUT } = require('./fetch-account.js');
+const { fetchAccount } = require('./fetch-account.js');
 const { sessionUser } = require('./session-user.js');
 const { resolveProfile, identityOf } = require('./profile.js');
 const { newAccount, ACCOUNT_KINDS } = require('./new-account.js');
+const { ACCOUNT_DISABLED } = require('./disabled-account.js');
 const features = require('./features.js');
 
 module.exports = {
@@ -31,7 +32,6 @@ module.exports = {
   restoreAccount,
   SAVED_KEY,
   fetchAccount,
-  ACCOUNT_TIMEOUT,
   sessionUser,
   resolveProfile,
   identityOf,
@@ -42,5 +42,6 @@ module.exports = {
   givenPlan,
   newAccount,
   ACCOUNT_KINDS,
+  ACCOUNT_DISABLED,
   ...features,
 };

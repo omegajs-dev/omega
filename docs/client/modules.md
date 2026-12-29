@@ -56,7 +56,8 @@ const { user } = omega.auth;
 - `cancelling`: Cancellation pending (status `'active'` + `cancellation.pending` + NOT trialing)
 - `everPaid`: A payment start date exists
 - `toJSON()`: the stored document alone, never the getters or the profile
-- A brand's own top-level keys ride through: the account schema's root is passthrough, so a key the brand stores on `users/{uid}` (`notes`) lands on `auth.user` as stored, on every surface (`ctx.user` on the backend, desktop main, the extension background). A stored key named like a `User` property (a getter, `toJSON`, `profile`) throws, naming the key; the framework rules refuse a client write of one. Any OTHER key the brand adds is client-writable: the framework rules let a signed-in user write their own `users/{uid}` document, so a brand key that must not be forged by its owner (a credit balance, a flag the backend trusts) needs the brand's own `match /users/{uid}` block in its Firestore rules to tighten the match (the rules compiler ANDs it onto the framework's), or a backend route to write it
+- `owner` is a stored field: the person's own uid, as [every document of theirs](../backend/firestore.md#the-fields-every-document-shares) has it. Ask `uid` for who is signed in, never `owner`
+- A brand's own top-level keys ride through: the account schema's root is passthrough, so a key the brand stores on `users/{uid}` (`notes`) lands on `auth.user` as stored, on every surface (`ctx.user` on the backend, desktop main, the extension background). A stored key named like a `User` property (a getter, `toJSON`, `profile`; `User.RESERVED_KEYS` lists them) throws, naming the key; the framework rules refuse a client write of one. Any OTHER key the brand adds is client-writable: the framework rules let a signed-in user write their own `users/{uid}` document, so a brand key that must not be forged by its owner (a credit balance, a flag the backend trusts) needs the brand's own `match /users/{uid}` block in its Firestore rules to tighten the match (the rules compiler ANDs it onto the framework's), or a backend route to write it
 
 ### The account a target holds (`AccountHolder`)
 
@@ -127,6 +128,7 @@ const { user } = omega.auth;
 | `omega.auth.signOut()` | ends the browser's session | signs the whole app out, through main or the background | signs the app out, every window and page with it |
 
 - `signIn()` answers the address it opened, and rejects when it could open none. `signOut()` answers nothing, and rejects with the error
+- **`signInWithCustomToken()` and `signInWithEmailAndPassword()` wait for a sign-out that still runs**, one that fails included, so the person they sign in stays
 - The classes `.omega-signin` and `.omega-signout` run the two, on a website's pages too
 - In a window and on an extension's page the session of the page itself ends a moment after `signOut()` has settled, on the app's word. No call signs out one window alone
 
@@ -183,7 +185,7 @@ const { user } = omega.auth;
 
 - Its readers are the listeners and the bindings at each start ([above](#the-saved-account-first)), a start that cannot read the account, the early script of every web page ([bindings.md](bindings.md#the-early-script)), and the error reports, which name the person before the account has landed
 - A copy that holds no record is told to no listener, since Basic would be a guess. Nor is the smaller copy of an older omega, but its plan still counts when the account cannot be read
-- A copy that cannot be written holds nobody up and shows no message: the last one that was written stays. A new account's is about 2,570 characters, and a browser gives a site about 5 MB
+- A copy that cannot be written holds nobody up and shows no message: the last one that was written stays. A new account's is about 2,700 characters, and a browser gives a site about 5 MB
 - A value of Firestore's own kind in a brand's field, a reference or a timestamp, comes back from it as plain data
 
 ### The activity request (`activity.js`)
@@ -248,6 +250,12 @@ const { user } = omega.auth;
 - **Exports**: `signInMethod(user)`
 - The word for how a Firebase user signs in: `email` for a password, else the id of the first provider the account lists, such as `google.com`. It is `undefined` for an account that names none
 - An app signs in with a token, so only the account itself can say it. The `login` event of an extension and of a desktop app takes the word from here, and so does the backend's `sign_up` ([analytics.md](../shared/analytics.md#identity-is-not-an-event))
+
+## An account that is turned off (`disabled-account.js`)
+
+- **Exports**: `ACCOUNT_DISABLED`, the sentence for a person whose account is turned off: `This account has been disabled. Please contact support.`
+- It lives once, in `@omega.js/account`, whose copy this package carries, so a page and [the backend's refusal](../backend/common-operations.md#an-account-that-is-turned-off) say the same words
+- **Read by** the sign-in pages of @omega.js/web, for Firebase's code `auth/user-disabled`: after a password, after another service's popup, and back from another service's page
 
 ## Forms (`form-manager.js`, `field-error.js`, `form-focus.js`, `file-accept.js`, `form-secrets.js`, `form-fields.js`)
 
@@ -320,7 +328,7 @@ const { user } = omega.auth;
 ## Request (`request.js`) — harmonized API fetch
 
 - **Instance API**: `await omega.request('/omega/user/token', { method: 'POST', body: {} })`
-- **Options**, beside what `fetch` takes (`method`, `headers`, `signal`, `keepalive`, ...):
+- **Options**, beside what `fetch` takes (`method`, `headers`, `keepalive`, ...):
 
 | Option | What it does |
 |---|---|
@@ -331,7 +339,8 @@ const { user } = omega.auth;
 | `freshToken: false` | Sends the token at hand, where a call otherwise gets a fresh one. It saves a round trip to the Auth server |
 | `output: 'complete'` | Answers `{ status, ok, headers, data, properties }` in place of the body alone |
 | `tries` | How many attempts a lost connection or a 5xx gets, 1 unless given |
-| `timeout` | How many milliseconds each attempt may take |
+| `timeout` | How many milliseconds each try may take. The first try's time includes the sign-in token |
+| `signal` | The caller's cancel. It counts from the first moment of the call, and beside a `timeout`. The call rejects with the very reason it was aborted with, and nothing more is sent |
 | `wakeup: true` | Below |
 
 - **`wakeup: true`** ([#637](https://github.com/omegajs-dev/omega/issues/637)): a fire-and-forget GET that warms a cold backend and nothing else — `omega.request(WAKEUP_ROUTE, { wakeup: true })`, with `WAKEUP_ROUTE` exported by this module (the ONE route every surface pings, [#644](https://github.com/omegajs-dev/omega/issues/644)). It appends `wakeup=true` to the URL, mints no ID token, reads no response body, returns `undefined`, and RESOLVES rather than throwing when the network is down. @omega.js/backend's middleware answers a wakeup before it loads a route or authenticates, so every route is the same warm-up at the same price and none of them runs.
@@ -342,17 +351,18 @@ const { user } = omega.auth;
 | `error.code` | What happened | Beside it |
 |---|---|---|
 | the HTTP status (a number) | The backend refused the call | `data` (the parsed body) and `properties` |
-| `'timeout'` | The last attempt had no whole answer within `timeout` | the browser's own error as `cause` |
+| `'timeout'` | The last try had no whole answer within `timeout`, or the sign-in token did not come in time. Then nothing was sent and there is no other try | the browser's own error as `cause` |
 | `'network'` | No server was reached, or the answer stopped halfway | the browser's own error as `cause` |
 | `'person-changed'` | Somebody else is signed in now than the one the call is for, so nothing was sent and nothing is tried again ([below](#whom-a-call-goes-out-as)) | nothing |
 
 - An answer that is cut off in the middle fails; it never counts as an empty one
-- The caller's own stop (its `signal`) keeps its error, and so does a mistake in the call: a bad address, header, method or option throws the browser's error at once, with no `code` and no second try
+- A cancel throws the caller's own reason, with no `code` of omega's. It ends the wait for the token and the half second between two tries too, and no other try starts
+- A mistake in the call (a bad address, header, method or option) throws the browser's error at once, with no `code` and no second try
 - **omega-properties**: the backend assistant attaches this header (code, tag, usage current+limits, schema, additional) to every response; `omega.request()` parses it on success AND error, and merges server usage into the `usage` bindings key — `data-omega-bind` elements refresh automatically.
 - **Standalone**: a context with no browser instance builds its own with `createRequest({ getApiUrl, getIdToken, hasBackend, onProperties, onUnauthorized })` from `@omega.js/client/modules/request.js`.
   - The extension background and desktop main each build their `omega.request()` on their own session this way, once per instance, and their token sync fetches through it.
   - Only `getApiUrl` and `getIdToken` are required. `hasBackend()` answers whether the brand runs a backend, which decides whether a wakeup is sent.
-  - `getIdToken(force, uid)` gets the call's own `uid`. When it rejects with the code `person-changed` the call is not sent. With any other error it goes out with no token.
+  - `getIdToken(force, uid)` gets the call's own `uid`. When it rejects with the code `person-changed` the call is not sent. With any other error it goes out with no token, unless the time limit or a cancel came first.
 - **401 probes the session** ([#798](https://github.com/omegajs-dev/omega/issues/798)): a 401 on a request that asked for auth calls the optional `onUnauthorized` dep (the instance passes `omega.auth.probeSession()`) without awaiting it and swallowing its rejection, then throws the caller's error unchanged. `auth: false` requests and every other status never call it.
 
 ### Whom a call goes out as
@@ -407,6 +417,17 @@ form.on('submit', async ({ data }) => {
   - A Firestore that does not load reaches the error callback too. An error ends the listener for good, as Firestore's own does
 - **A record nobody listens to is forgotten**, so a page that must have it with no connection keeps an `onSnapshot()` listener on it, or handles the error of `.get()`
 - **Instance**: the first read awaits `omega.loadFirebaseFirestore()`, the one Firestore instance (emulator already connected on a local stack); there is no second `getFirestore` path. Code that needs the raw instance (the admin pages' count queries) awaits the same loader. See [architecture.md § What boot loads](architecture.md#what-boot-loads-and-what-waits-for-first-use)
+
+## Background jobs (`jobs.js`)
+
+- **Class**: `Jobs`, reached as `omega.jobs`: a page's side of the backend's [background jobs](../backend/background-jobs.md#on-the-page), where each call is explained. A website, a desktop window and an extension's page have it, over `omega.firestore`.
+- **Key Methods**: `watch(name, callback, errorCallback)` answers `{ start(data), stop() }`; `writeOut(id, callback, errorCallback)` and `follow(id, callback, errorCallback)` each answer the function that stops it
+- Each callback gets `{ id, status, progress, result, error }`
+
+| Helper | What it does |
+|---|---|
+| `background-job.js` | What the backend and the page both know of a job: the collection, the 3 seconds between two parts, `readValue()` and `shownJob()` |
+| `write-out.js` | `createWriter(show)`: a value that comes in parts, its texts handed over bit by bit |
 
 ## Notifications (`notifications.js`)
 
@@ -501,6 +522,12 @@ form.on('submit', async ({ data }) => {
   filenames of `/admin/posts`, the newsletter's article CTA), so a slug the editor fills in and one
   a build renders agree.
 
+## Shuffle (`shuffle.js`)
+
+- **Exports**: `shuffle(list)`
+- The ONE shuffle of the stack. It answers a new list in a random order that is even: each item has the same chance at each place. The given list stays as it is.
+- **Read by** the backend's articles, for their feeds and links, @omega.js/web's sample of a collection in development, and the reasons on the account page's dialogs.
+
 ## Text case (`text-case.js`)
 
 - The ONE home of the casing rules that turn an id or a word into text or a key. Each refuses anything but a string with a `TypeError` that names itself, so an absent value fails where it is passed.
@@ -515,6 +542,57 @@ form.on('submit', async ({ data }) => {
 | `camelCase` | a `-` before a lowercase letter or a digit goes, and that character goes up | `signed-dir` is `signedDir` |
 
 - **Read by** @omega.js/web, @omega.js/backend, @omega.js/manager, @omega.js/template-kit and this package. `@omega.js/devkit`'s argv parse keeps a twin of `camelCase`, since the bin dispatcher loads no client module, and its test pins the two equal.
+
+## Amounts of money (`amounts.js`)
+
+- A sum of money is a `unitAmount`, a whole number in the smallest unit of its currency ([the rule](../shared/config.md#amounts-of-money)). These four take one in, give one out, and take a code off one.
+
+| Function | What it answers | Example |
+|---|---|---|
+| `currencyDigits(currency)` | how many digits a currency has behind the point, 0 or 2 | `USD` is 2, `JPY` is 0 |
+| `toUnitAmount(decimal, currency)` | a decimal, a number or a text, as a whole number | `9.99` in USD is `999` |
+| `toDecimal(unitAmount, currency)` | a whole number as the text a service with decimals wants | `999` in USD is `'9.99'`, `1000` in JPY is `'1000'` |
+| `afterDiscount(unitAmount, discount)` | what a code leaves, never below 0, half a cent rounded up. `discount` is `{ percent }`, `{ unitAmount }` or `null`, and one with `valid: false` takes nothing off | `1999` with 50 per cent is `1000` |
+
+- **`toUnitAmount()` never rounds.** It throws on a value that is no number, or has more digits than the currency: `"9.999" is no amount in USD`. `toDecimal()` throws on a part of a unit.
+- Both this module and `price-text.js` hand on `@omega.js/config/amounts`, the one home. So a page, a build and the backend work out one sum to the same cent.
+- **An event of your own takes a decimal**, `Number(toDecimal(unitAmount, currency))` ([why](../shared/analytics.md#the-unit-of-money)).
+
+## Prices as text (`price-text.js`)
+
+- The ONE place a price becomes text, in the browser and in a build. Every price takes the English form, whatever the visitor's language.
+
+| Function | What it answers | Example |
+|---|---|---|
+| `priceText(unitAmount, currency)` | the amount with no sign, its cents only when it has some | `750` in USD is `7.50`, `1000` is `10`, `199000` is `1,990` |
+| `moneyText(unitAmount, currency, { isShort })` | the amount with its currency's sign. `isShort` leaves the cents out of a whole amount, as a price card does | `1000` in EUR is `€10.00`, short `€10` |
+| `discountText(discount, currency)` | what a discount takes off. `discount` is `{ percent }` or `{ unitAmount }` | `{ percent: 20 }` is `20%`, `{ unitAmount: 1000 }` in EUR is `€10.00` |
+| `currencySign(currency)` | the sign alone, for a card that draws it in a part of its own | `€`, `$`, `CHF` |
+
+- `currency` is an ISO 4217 code, in capital or small letters. One that is no three-letter code throws, and so does a part of a unit, `9.5` say.
+- An amount that is no number gives an empty text.
+- **On a page, one of the brand's own prices goes through `brandMoney(unitAmount, options)`** of `__main_assets__/js/libs/payment-config.js`, which adds the brand's currency ([web/libs.md](../web/libs.md)). A plan somebody has, a past order and a refund name their own currency, so their amounts go to `moneyText()`.
+- **Read by** @omega.js/web's pages and its pricing composer, and by the filters [`omega_price`, `omega_money` and `omega_currency_sign`](../web/template-kit.md#prices).
+- What a price comes to per month is `pricePerMonth(unitAmount, cadence)` of `payment-cadences.js`, rounded up to the smallest unit. What a yearly price saves is `annualSavingsPercent(unitAmount)` beside it ([shared/config.md](../shared/config.md#the-price-of-a-product)).
+
+## JSON in a script (`script-json.js`)
+
+- **Exports**: `scriptJson(value, indent = 0)`
+- The ONE way a value is written into a page's script. It answers the value as JSON with every `<` as `\u003c`, so no value can end the script or open a comment in it, and it reads there exactly as it was. A missing value is `null`.
+- **Read by** the filters [`omega_jsonify` and `omega_json_escape`](../web/template-kit.md#a-value-in-a-script), @omega.js/web's production build, and the [vert document](../web/ads-system.md).
+
+## The visitor's answer (`tracking-consent.js`)
+
+- The one rule for everything that needs the visitor's yes: Google's ads and the [recordings of visits](../shared/monitoring.md#recorded-visits). `category` is `'analytics'` or `'marketing'`.
+
+| Function | What it does |
+|---|---|
+| `allowsTracking(omega, category)` | Whether the answer in effect right now allows it |
+| `onTrackingAnswer(omega, category, listener)` | Calls `listener(true or false)` at each later answer. It answers the function that ends the listening |
+
+- A website keeps the answer, on its instance: `omega.getTrackingConsent()` and `omega.onTrackingConsentChange(listener)`. A website page with no record to ask is a no.
+- An app and an extension have no banner, so nobody is asked there, the answer is yes, and no later one comes.
+- What each category covers: [shared/analytics.md § Consent](../shared/analytics.md#consent).
 
 ## Addresses (`site-page.js`, `loopback.js`, `page-of.js`, `shown-link.js`)
 
@@ -563,6 +641,7 @@ form.on('submit', async ({ data }) => {
 - **Before init**: `captureException()` pushes `{ type: 'capture', error, context }` to the buffer instead of dropping it; with Sentry off (no buffer) it logs and returns null
 - **Failed load**: when `init()` rejects (the SDK import failed), the buffer's listeners stop and it empties for good, and `captureException()` stops pushing
 - **Filtering**: Blocks Lighthouse, Selenium/Puppeteer; a page outside production never gets this far (the Gate above)
+- **Recorded visits**: once the SDK has started, `init()` adds the recorder while the visitor allows analytics, at once or at a later yes. A no stops it until the next page. What is recorded and what is hidden: [monitoring.md § Recorded visits](../shared/monitoring.md#recorded-visits)
 
 ## DOM (`dom.js`)
 
@@ -609,9 +688,11 @@ Untrusted text as safe markup — an escape-first mini renderer for API answers 
 
 ## Verts (`verts.js`) — adblock-safe ad engine
 
-- **Class**: `Verts` (+ `VertUnit` per mounted house unit, `PromoUnit` per mounted promo)
+- **Class**: `Verts` (+ `VertUnit` per mounted house unit, `PromoUnit` per mounted promo, both of `vert-units.js` and handed out here)
 - **The page**: `new Verts(omega)`, `new VertUnit(omega, $el, options)` and `new PromoUnit(omega, $el, options, emit)` take no document: each reads the instance's own, `omega.doc`
 - **Key Methods**: `render($el, options)` (the full ladder), `renderHouse($el, options)` (fallback lane directly — the desktop/extension lane), `mount($el, options?)` (lazy IntersectionObserver arm from `data-omega-vert*` attributes, idempotent), `bind(root?)` (auto-mount every `[data-omega-vert]`), `resolveSource(source?)`
+- **`unmount($el)`** ends one slot: its live unit, a run of the ladder still under way, and its wait for the view or for a yes. The element is empty after it, and can be mounted again
+- **Google's script waits for the visitor's yes to marketing** ([above](#the-visitors-answer-tracking-consentjs)). Until then the slot shows an own ad, or omega's promotion. A later yes fills it with no reload, once it is near the view ([the steps](../web/ads-system.md))
 - **The ladder** (docs/web/ads-system.md, monorepo): AdSense when `advertising.providers.adsense.client` is configured and the type is a provider type — script-load failure of `adsbygoogle.js` IS the adblock detector (no bait divs, no poll); fill awaited via a MutationObserver on `data-ad-status` + timeout; `unfilled`/timeout/blocked → the `advertising.fallback` lane (`'inhouse'`) → no-fill collapse (`display: none` + `omega-vert:no-fill`)
 - **House lane**: sandboxed iframe → `<source>/omega/verts/serve` (`parent`, `tags`, `vertId`, `height`, `theme`, cache-buster); origin-validated postMessage vocabulary `omega-vert:set-dimensions` / `omega-vert:click`; HOST-owned lifecycle — rotation timer (`rotateInterval`, off by default), staleness recovery (`visibilitychange`/`online` → reload when stale), fill timer
 - **Source resolution** (`advertising.providers.inhouse.source`): `'self'` → `getApiUrl()`, `'company'` → `config.company.url` through the api derivation (`getApiUrl(null, companyUrl)`, which hands the company's url the resolved `company.cloud.config.projectId`, so a company on a default Pages host answers its project's `omega_api` functions address; a company with no project id there, or any other url on a default Pages host, throws naming `cloud.config.projectId` and the source resolves to nothing, with a warning), full URL → verbatim
@@ -670,7 +751,7 @@ Untrusted text as safe markup — an escape-first mini renderer for API answers 
 
 ## Motion (`motion.js`)
 
-- **Exports**: `createMotion()`, `parseCountTarget(text)`, `formatCount(target, value)`
+- **Exports**: `createMotion()`, `parseCountTarget(text)`, `formatCount(target, value)`, `prefersReducedMotion()` (whether the person asked for less motion, the one question for it)
 - **Pattern**: transport-free factory like icon-renderer: the base class builds one as `omega.motion` (`createMotion()`), and `@omega.js/web` adopts its first-paint engine in its place (`core/js/core/motion.js`)
 - **Engine surface**: `start(doc?)` (idempotent scan + IntersectionObserver + MutationObserver + scroll watcher), `stop()`, `scan(root)` for manually rendered roots
 - **Attribute contract** (styled by the embedding framework's motion stylesheet): `data-omega-reveal[="up|fade|left|right|scale"]`, `data-omega-reveal-stagger`, `data-omega-countup`, `data-omega-rotate`, `data-omega-marquee` (+ `.omega-marquee__track` — the set is cloned until half the track covers the container; attr value = px/s), `data-omega-scroll-watch`, `data-omega-segmented` (gliding `.omega-segmented__thumb` under the checked/`.active` segment), `data-omega-dotfield` (canvas dot grid: traveling wave + drifting rainbow tint + window-tracked pointer glow; attr value = px spacing)

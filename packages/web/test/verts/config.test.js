@@ -10,8 +10,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/web/test');
+const { describe, test, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 
+const { brandPage } = require('../lib/brand-page.js');
 const { buildWith: sharedBuildWith, miniData } = require('../lib/build.js');
 const { WEB, CORE_DIR } = require('../lib/web-target.js');
 
@@ -43,13 +44,31 @@ describe('verts-config', () => {
     assert.ok(slug.includes('[data-omega-verts="false"]'), 'the per-post opt-out stops the mid-article lane too');
   });
 
-  test('the verts test page carries a per-slot reload that tears the unit down first', () => {
-    const page = fs.readFileSync(path.join(CORE_DIR, 'js', 'pages', 'test', 'libraries', 'verts', 'index.js'), 'utf8');
+  test('the verts test page gives each slot a Reload, which unmounts its unit and mounts a fresh one', async (t) => {
+    const source = 'https://verts.example.com';
+    const serve = `${source}/omega/verts/serve`;
+    const { call, page, requests } = await brandPage({
+      html: '<div><div id="slot" class="omega-vert-unit" data-omega-vert="house"></div></div>',
+      routes: { [serve]: { body: '<script>parent.postMessage({ type: \'omega-vert:set-dimensions\', height: 100 }, \'*\');</script>' } },
+      modules: { demo: path.join(CORE_DIR, 'js', 'pages', 'test', 'libraries', 'verts', 'index.js') },
+      config: { ...PAGE_CONFIG, advertising: { providers: { inhouse: { source } } } },
+    });
+    await call(async ({ omega, demo }) => {
+      const { unmount } = omega.verts;
+      window.unmounted = [];
+      omega.verts.unmount = ($el) => {
+        window.unmounted.push($el.id);
+        return unmount.call(omega.verts, $el);
+      };
+      omega.verts.mount(document.querySelector('#slot'));
+      await demo.default();
+    });
+    await t.waitFor(() => assert.strictEqual(requests(serve).length, 1), { timeout: SPAWN_TIMEOUT });
 
-    assert.ok(page.includes('.omega-vert-unit'), 'every demo slot gets the control');
-    assert.ok(page.includes('unit.destroy()'), 'the live unit is destroyed, not just orphaned');
-    assert.ok(page.includes('__omegaVertMounted = false'), 'the mount latch clears so the element re-mounts');
-    assert.ok(page.includes('omega.verts.mount'), 're-init runs through the public verts API');
+    await page.click('#slot + div button');
+    await t.waitFor(() => assert.strictEqual(requests(serve).length, 2), { timeout: SPAWN_TIMEOUT });
+    const seen = await call(() => ({ unmounted: window.unmounted, ads: document.querySelectorAll('#slot > iframe').length }));
+    assert.deepStrictEqual(seen, { unmounted: ['slot'], ads: 1 });
   });
 
   test('packaged content speaks advertising.providers.* only', () => {

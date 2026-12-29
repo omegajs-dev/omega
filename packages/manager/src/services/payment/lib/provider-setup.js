@@ -11,7 +11,7 @@ const chalk = require('chalk').default;
 const { input } = require('@omega.js/devkit/prompt');
 const { serviceInputSpec } = require('../../../config.js');
 const { writeBrandConfig } = require('../../../lib/config-write.js');
-const { setAtPath } = require('@omega.js/config');
+const { getAtPath, setAtPath } = require('@omega.js/config');
 const { confirmSetup } = require('../../../lib/config-flow.js');
 const { requestServiceInput } = require('../../../lib/service-input.js');
 const { canPrompt } = require('../../../lib/run-gates.js');
@@ -73,6 +73,21 @@ const PROVIDERS = {
 };
 
 /**
+ * Whether the config turns a provider on: its public halves are there, or its own switch
+ * says so where it has none. The secret half may be on another machine.
+ *
+ * @param {Object} brandConfig - Merged brand config
+ * @param {string} name - 'stripe' | 'paypal' | 'chargebee' | 'coinbase'
+ * @returns {boolean}
+ */
+function isTurnedOn(brandConfig, name) {
+  const { fields, disablePath } = PROVIDERS[name];
+  const paths = fields.length > 0 ? fields.map(({ configPath }) => configPath) : [disablePath];
+
+  return paths.every((path) => Boolean(getAtPath(brandConfig, path)));
+}
+
+/**
  * Run the credential-entry flow for one provider. Returns true when
  * credentials were landed (config + .env + the run's env), false otherwise.
  *
@@ -122,4 +137,4 @@ async function providerSetupFlow(context, name) {
   return gate === null;
 }
 
-module.exports = { providerSetupFlow };
+module.exports = { isTurnedOn, providerSetupFlow };

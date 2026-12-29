@@ -18,6 +18,8 @@ const { readRunningPorts, pagesHost, targetNameFromDir } = require('@omega.js/co
 const { setEnvironment, ENVIRONMENT_VAR } = require('@omega.js/config/environment');
 const { ensureTarget } = require('./lib/ensure-target.js');
 const { buildSite } = require('../build.js');
+const { assertOneFilePerAddress } = require('../document-addresses.js');
+const { readCollections } = require('../dynamic-pages.js');
 const { imageSizesOn } = require('../imagemin.js');
 const { consumerPaths, loadSiteData, brandLevels } = require('../consumer.js');
 const { resolveStaticDirs } = require('../static-assets.js');
@@ -113,6 +115,7 @@ async function build(options) {
   // too), so the config it loads is the PRODUCTION one: the environment overlay
   // that composes is named by the lane, never by the machine the build runs on.
   const siteData = loadSiteData(paths.root, { environment: 'production', env });
+  assertOneFilePerAddress({ consumerDir: paths.src, collections: readCollections(siteData.collections) });
   const { brandRoot, companyRoot } = brandLevels(paths.root, { env });
 
   const emptyCatalog = catalogWarning(siteData.payment);

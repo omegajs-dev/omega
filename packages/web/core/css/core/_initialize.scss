@@ -18,6 +18,9 @@ html {
 // Reset body padding to prevent double safe area spacing
 body {
   padding: 0;
+  // An address written out in a sentence is one long word. On the body, since the first
+  // paint has this rule and no rule of a page's own text
+  overflow-wrap: break-word;
 }
 
 // ============================================

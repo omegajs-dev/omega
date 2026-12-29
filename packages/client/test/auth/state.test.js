@@ -8,10 +8,13 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test, before, after, needs, clientPage, PAGE_CONFIG } = require('../lib/door.js');
-const { LISTEN } = require('@omega.js/devkit/test/firebase-emulator');
+const { LISTEN, handOn } = require('@omega.js/devkit/test/firebase-emulator');
 const { settledDoc } = require('@omega.js/devkit/test/settled-doc');
 const { startFirebase, ACTIVITY, AUTH_MODULES: modules } = require('../lib/emulator.js');
 const { paintIdentity } = require('../../src/modules/identity-paint.js');
+
+// A sign-in by custom token, a call of the SDK's that a page of these suites hands on when its case makes one.
+const CUSTOM_TOKEN = 'POST /identitytoolkit.googleapis.com/v1/accounts:signInWithCustomToken';
 
 const planDoc = (id) => ({ subscription: { product: { id }, status: 'active' } });
 
@@ -211,6 +214,44 @@ describe('auth, signed in on the emulators', { skip: needs('firebase', 'java') }
 
     assert.deepStrictEqual(seen, { reported: 0, states: [{ uid: null, denied: false }] });
   });
+
+  // The sign-out was asked first, so it ends the session before the sign-in and never the new one.
+  for (const [method, given] of [
+    // The emulator takes a custom token that is no more than the claims
+    ['signInWithCustomToken', ({ uid }) => [JSON.stringify({ uid })]],
+    ['signInWithEmailAndPassword', ({ email, password }) => [email, password]],
+  ]) {
+    test(`Auth Module, auth state emission ordering > should keep the person of a ${method}() that was called while the sign-out before it still ran`, async () => {
+      const leaver = await firebase.account({ doc: {} });
+      const comer = await firebase.account({ doc: {} });
+      const { call } = await firebase.page({ modules, routes: { [CUSTOM_TOKEN]: handOn } });
+      const seen = await call(async ({ omega, auth }, first, name, args) => {
+        await auth.signIn(omega, first);
+        const { promise: goesOn, resolve: goOn } = Promise.withResolvers();
+        let isHeld = false;
+        // Firebase asks here before it ends a session
+        omega.firebaseAuth.beforeAuthStateChanged((user) => {
+          if (user) return undefined;
+          isHeld = true;
+          return goesOn;
+        });
+
+        const leaving = omega.auth.signOut();
+        await auth.until(() => isHeld);
+        const held = omega.firebaseAuth.currentUser.uid;
+
+        // The sign-in is over before the sign-out goes on, or has come as far as its wait for it
+        const waits = auth.callsOf(omega.auth, '_signInSession');
+        const coming = omega.auth[name](...args);
+        await Promise.race([coming, auth.until(() => waits.length === 1)]);
+        goOn();
+        await Promise.all([leaving, coming]);
+        return { held, uid: (await omega.auth.getUser()).uid };
+      }, leaver, method, given(comer));
+
+      assert.deepStrictEqual(seen, { held: leaver.uid, uid: comer.uid });
+    });
+  }
 
   test('Auth Module, auth state emission ordering > should still deliver a slow signed-in emission when no newer state supersedes it', async () => {
     const account = await firebase.account({ doc: planDoc('premium') });

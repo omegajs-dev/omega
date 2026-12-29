@@ -1,12 +1,17 @@
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { redactTextForLog } = require('../../../helpers/log-redaction.js');
+const { moneyOf } = require('../../../libraries/payment/money.js');
 const PayPal = require('../../../libraries/payment/providers/paypal.js');
+const { storeWithoutPerson } = require('../../../libraries/person/erase.js');
 
 /**
  * The payment pipeline's refusals: each refuse*() decides one event is not acted on,
  * says so loudly and answers the stamp the event's own doc carries; acknowledgeRefusal()
  * reports one and completes its doc (docs/backend/payment-system.md § Pipeline).
  */
+
+// The one refusal that is no alarm, whose event's document keeps nothing of the person
+const ACCOUNT_DELETED = 'account-deleted';
 
 /**
  * Acknowledge an event the pipeline decided not to act on
@@ -83,7 +88,7 @@ function reportRefusal(ctx, { message, refusal, eventId, eventType, provider, ui
  *
  * @param {object} options - Also ctx, eventId, eventType, provider, resourceType and uid
  * @param {object} options.resource - The refund resource fetched from the provider
- * @param {object|null} options.refundDetails - The library's { amount, currency, reason }
+ * @param {object|null} options.refundDetails - The library's { unitAmount, currency, reason }
  * @param {string} options.resourceId - The refund's own id
  * @param {string|null} options.orderId - The order the refund named, which does not exist
  * @returns {{ reason: string, captureId: string|null }} The refusal stamp for the event doc
@@ -92,7 +97,7 @@ function refuseRefundWithoutOrder({ ctx, resource, refundDetails, eventId, event
   // PayPal links a refund `up` to its capture; a provider with no such link answers null
   const captureId = PayPal.parseUpLinkId(resource?.links);
 
-  ctx.error(`REFUND WITHOUT ORDER: ${eventType} (${provider}) reversed ${resourceType} ${resourceId} but payments-orders/${orderId || 'null'} does not exist, refusing to mint an order from a refund (owner=${uid}, capture=${captureId || 'unknown'}, amount=${refundDetails?.amount || 'unknown'} ${refundDetails?.currency || 'USD'}). Stamped on payments-webhooks/${eventId} as refusal.reason=refund-without-order: the purchase behind this refund never wrote an order and needs manual reconciliation`);
+  ctx.error(`REFUND WITHOUT ORDER: ${eventType} (${provider}) reversed ${resourceType} ${resourceId} but payments-orders/${orderId || 'null'} does not exist, refusing to mint an order from a refund (owner=${uid}, capture=${captureId || 'unknown'}, amount=${moneyOf(refundDetails) || 'unknown'}). Stamped on payments-webhooks/${eventId} as refusal.reason=refund-without-order: the purchase behind this refund never wrote an order and needs manual reconciliation`);
 
   return {
     reason: 'refund-without-order',
@@ -205,7 +210,49 @@ function refuseUserWithoutAuth({ ctx, eventId, eventType, provider, uid, orderId
   return refusal;
 }
 
+/**
+ * Refuse an event whose order was kept without its person, for their account is deleted. It is
+ * nobody's fault and nothing to look into, so no alarm goes out.
+ *
+ * @param {object} options - Also ctx, eventId, eventType and provider
+ * @param {string} options.orderId - The order the event named
+ * @returns {{ reason: string }} The refusal stamp for the event doc
+ */
+function refuseDeletedAccount({ ctx, eventId, eventType, provider, orderId }) {
+  ctx.log(`DELETED ACCOUNT: ${eventType} (${provider}) is about payments-orders/${orderId}, whose account is deleted, so nothing is done with it (event=${eventId}). Stamped on payments-webhooks/${eventId} as refusal.reason=${ACCOUNT_DELETED}`);
+
+  return { reason: ACCOUNT_DELETED };
+}
+
+/**
+ * Complete the event of a deleted account: its record stays, as every other one of theirs did
+ * with the account, and names them no more (docs/backend/personal-data.md).
+ *
+ * @param {object} webhookRef - The event's own Firestore document reference
+ * @param {object} refusal - The stamp from refuseDeletedAccount()
+ * @param {object} event - Also ctx, orderId, and `stored`, the event's document
+ */
+async function completeWithoutPerson(webhookRef, refusal, { ctx, orderId, stored }) {
+  await storeWithoutPerson({
+    omega: ctx.omega,
+    ref: webhookRef,
+    stored,
+    outcome: {
+      status: 'completed',
+      orderId: orderId,
+      transition: null,
+      refusal: refusal,
+      metadata: {
+        completed: stamp(),
+      },
+    },
+  });
+}
+
 module.exports = {
+  ACCOUNT_DELETED,
+  completeWithoutPerson,
+  refuseDeletedAccount,
   acknowledgeRefusal,
   refuseRefundWithoutOrder,
   refuseResourceNotFound,

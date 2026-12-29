@@ -25,14 +25,14 @@ describe('Payment journey: one-time purchase → refund endpoint → purchase-re
 
     // Resolve first one-time product from config. If the brand has none configured,
     // skip the entire journey: this is a config-gap, not a code failure.
-    const oneTimeProduct = config.payment.products.find(p => p.type === 'one-time' && p.prices?.once);
+    const oneTimeProduct = config.payment.products.find(p => p.type === 'one-time' && p.unitAmount?.once);
     if (!oneTimeProduct) {
       return t.skip('No one-time product configured in this brand');
     }
 
     state.uid = uid;
     state.productId = oneTimeProduct.id;
-    state.price = oneTimeProduct.prices.once;
+    state.unitAmount = oneTimeProduct.unitAmount.once;
 
     // Snapshot subscription before the purchase: a one-time refund must not touch it
     state.subscriptionBefore = userDoc.subscription || null;
@@ -66,13 +66,14 @@ describe('Payment journey: one-time purchase → refund endpoint → purchase-re
     state.purchase = {
       productId: orderDoc.productId,
       productName: orderDoc.unified?.product?.name,
-      price: orderDoc.unified?.payment?.price,
+      unitAmount: orderDoc.unified?.payment?.unitAmount,
+      currency: orderDoc.unified?.payment?.currency,
       resourceId: orderDoc.resourceId,
       paymentResourceId: orderDoc.unified?.payment?.resourceId,
     };
 
     assert.strictEqual(state.purchase.productId, state.productId, 'The purchase should record the product bought');
-    assert.strictEqual(state.purchase.price, state.price, 'The purchase should record what it cost');
+    assert.deepStrictEqual([state.purchase.unitAmount, state.purchase.currency], [state.unitAmount, 'USD'], 'The purchase should record what it cost');
   }));
 
   test('refund-the-purchase', step(async () => {
@@ -87,7 +88,7 @@ describe('Payment journey: one-time purchase → refund endpoint → purchase-re
     assertSuccess(response, 'Refund should succeed');
     assert.ok(response.data.success, 'Should return success: true');
     assert.ok(response.data.refund, 'Should return refund details');
-    assert.strictEqual(response.data.refund.amount, state.price, 'A one-time purchase refunds its full price');
+    assert.deepStrictEqual([response.data.refund.unitAmount, response.data.refund.currency], [state.unitAmount, 'USD'], 'A one-time purchase refunds its full price');
     assert.strictEqual(response.data.refund.full, true, 'A one-time refund is always full: there is no period to prorate');
   }));
 
@@ -99,6 +100,7 @@ describe('Payment journey: one-time purchase → refund endpoint → purchase-re
     assert.strictEqual(orderDoc.requests.refund.reason, 'Bought the wrong thing', 'The reason should be stored');
     assert.strictEqual(orderDoc.requests.refund.feedback, 'Testing the one-time refund flow', 'The feedback should be stored');
     assert.strictEqual(orderDoc.requests.refund.full, true, 'The stored request should record a full refund');
+    assert.deepStrictEqual([orderDoc.requests.refund.unitAmount, orderDoc.requests.refund.currency], [state.unitAmount, 'USD'], 'And what the provider gave back');
     assert.ok(orderDoc.requests.refund.date?.timestampUNIX > 0, 'The refund date should be stamped');
   }));
 
@@ -135,13 +137,13 @@ describe('Payment journey: one-time purchase → refund endpoint → purchase-re
     assert.strictEqual(orderDoc.productId, state.purchase.productId, 'The refunded order should still name the product bought');
     assert.strictEqual(orderDoc.unified.product.id, state.purchase.productId, 'The unified product should survive the refund');
     assert.strictEqual(orderDoc.unified.product.name, state.purchase.productName, 'The product name should survive the refund');
-    assert.strictEqual(orderDoc.unified.payment.price, state.purchase.price, 'The price paid should survive the refund');
+    assert.deepStrictEqual([orderDoc.unified.payment.unitAmount, orderDoc.unified.payment.currency], [state.purchase.unitAmount, state.purchase.currency], 'The price paid should survive the refund');
     assert.strictEqual(orderDoc.resourceId, state.purchase.resourceId, 'The order should still point at the checkout resource, not the charge');
     assert.strictEqual(orderDoc.unified.payment.resourceId, state.purchase.paymentResourceId, 'The unified payment resource should still be the checkout resource');
 
     // What the refund DOES change: the outcome
     assert.strictEqual(orderDoc.unified.status, 'refunded', 'The purchase should now read as refunded');
-    assert.strictEqual(parseFloat(orderDoc.unified.payment.refund.amount), state.price, 'The refunded amount should be recorded on the order');
+    assert.strictEqual(orderDoc.unified.payment.refund.unitAmount, state.unitAmount, 'The refunded amount should be recorded on the order');
     assert.strictEqual(orderDoc.unified.payment.refund.currency, 'USD', 'The refunded currency should be recorded');
     assert.ok(orderDoc.unified.payment.refund.date?.timestampUNIX > 0, 'The refund should be dated');
     assert.deepStrictEqual(orderDoc.unified.payment.updatedBy.event, { name: 'charge.refunded', id: state.refundEventId }, 'The order was last written by the refund event');

@@ -757,6 +757,24 @@ describe('Marketing prune is strictly per-provider (SendGrid lane + Beehiiv lane
     });
   }
 
+  test('forgetPruned: a deleted account\'s address is taken out of what each lane logged, and no other one is', async () => {
+    const { admin, logged } = await ownRun();
+    const cold = ['cold@gmail.com', 'quiet@gmail.com'];
+    await onPruneDay(() => withProviders({
+      sendgrid: sendgridSeam(cold.map((email) => contact(email, email)), []),
+      beehiiv: {
+        listSubscriptions: async () => ({ success: true, subscriptions: cold.map((email) => subscription({ email })) }),
+        removeContact: async () => ({ success: true, deleted: true }),
+      },
+    }, () => runEntry(pruneCtx(admin, PRUNE_ENABLED, SENDING).ctx, [])));
+    const emails = async () => (await logged()).map(({ data }) => data.emails);
+    assert.deepStrictEqual(await emails(), [cold, cold], 'the premise: both lanes logged both');
+
+    await pruneHelpers.forgetPruned({ admin, email: 'cold@gmail.com' });
+
+    assert.deepStrictEqual(await emails(), [['quiet@gmail.com'], ['quiet@gmail.com']]);
+  });
+
   // A test that runs the daily jobs on the 1st would mail and delete a brand's real contacts
   for (const [lane, env] of [['a plain', { TEST_EXTENDED_MODE: undefined }], ['an extended', { TEST_EXTENDED_MODE: '1' }]]) {
     test(`entry: ${lane} testing run asks neither provider for anything`, async () => {

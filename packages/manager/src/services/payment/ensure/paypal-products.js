@@ -11,7 +11,7 @@
  * step closes with the sandbox-buyer reminder (see below).
  */
 const chalk = require('chalk').default;
-const { paypalIntervalFor } = require('@omega.js/config');
+const { moneyText, paypalIntervalFor, toUnitAmount } = require('@omega.js/config');
 const { upperFirst } = require('@omega.js/client/modules/text-case.js');
 const { change } = require('../../../lib/change.js');
 const { ensureProducts, notOnSale, paidProducts, productDisplayName, productImage } = require('../lib/payment-utils.js');
@@ -65,16 +65,16 @@ function regularCycle(plan) {
 }
 
 /**
- * Check if a plan bills the expected amount with the expected trial.
+ * Check if a plan bills the expected amount in the brand's currency, with the expected trial.
  *
  * `expectedTrialDays` carries the twin dimension: a positive value matches the
  * trial twin (a TRIAL cycle of exactly that many days ahead of the REGULAR
  * one), 0 matches the skip-trial twin (a REGULAR cycle and nothing else), so
  * neither twin ever matches the other's row.
  */
-function isPlanMatch(plan, expectedAmount, expectedTrialDays) {
-  const planAmount = parseFloat(regularCycle(plan).pricing_scheme?.fixed_price?.value || '0');
-  if (planAmount !== expectedAmount) {
+function isPlanMatch(plan, { unitAmount, currency }, expectedTrialDays) {
+  const price = regularCycle(plan).pricing_scheme?.fixed_price;
+  if (price?.currency_code !== currency || toUnitAmount(price.value, currency) !== unitAmount) {
     return false;
   }
 
@@ -92,7 +92,7 @@ function isPlanMatch(plan, expectedAmount, expectedTrialDays) {
  * A product with trial days carries TWIN plans per paid interval, one with the
  * TRIAL cycle and one without: PayPal puts a trial on the PLAN, never on the
  * subscribe call, so a buyer not owed one needs a plan with no free cycle. The
- * backend picks the twin by the interval + amount + trial rule matched here.
+ * backend picks the twin by the interval, amount, currency and trial matched here.
  */
 async function ensurePlans(context, product, paypalId) {
   const { brandConfig, paypalApi: api } = context;
@@ -105,6 +105,7 @@ async function ensurePlans(context, product, paypalId) {
   // A dry run that would make the product has no plan to read
   const activePlans = (paypalId ? await api.listPlansForProduct(paypalId) : []).filter((plan) => plan.status === 'ACTIVE');
   const displayName = productDisplayName(brandConfig, product);
+  const { currency } = brandConfig.payment;
   const trialDays = product.trial?.days || 0;
 
   // The twins to ensure, in dashboard order: with a trial cycle, then without
@@ -119,13 +120,12 @@ async function ensurePlans(context, product, paypalId) {
     return isSkipTrialTwin(twinTrialDays) ? ' (no trial)' : ' (trial)';
   };
 
-  for (const interval of Object.keys(product.prices)) {
-    const amount = product.prices[interval];
-
-    if (!amount) {
+  for (const [interval, unitAmount] of Object.entries(product.unitAmount)) {
+    if (!unitAmount) {
       continue;
     }
 
+    const amount = moneyText(unitAmount, currency);
     const intervalUnit = paypalIntervalFor(interval);
 
     // Every active plan on this interval, split ONCE across the twins: a keeper
@@ -139,7 +139,7 @@ async function ensurePlans(context, product, paypalId) {
     const missing = [];
 
     for (const twinTrialDays of twins) {
-      const matches = intervalPlans.filter((plan) => isPlanMatch(plan, amount, twinTrialDays));
+      const matches = intervalPlans.filter((plan) => isPlanMatch(plan, { unitAmount, currency }, twinTrialDays));
 
       for (const plan of matches) {
         claimed.add(plan);
@@ -150,7 +150,7 @@ async function ensurePlans(context, product, paypalId) {
         continue;
       }
 
-      console.log(`        ${chalk.green('✓')} ${interval}${twinLabel(twinTrialDays)}: $${amount} ${chalk.dim(matches[0].id)}`);
+      console.log(`        ${chalk.green('✓')} ${interval}${twinLabel(twinTrialDays)}: ${amount} ${chalk.dim(matches[0].id)}`);
       duplicates.push(...matches.slice(1));
     }
 
@@ -159,7 +159,8 @@ async function ensurePlans(context, product, paypalId) {
       productId: paypalId,
       name: `${displayName} (${upperFirst(interval)}${isSkipTrialTwin(twinTrialDays) ? ', no trial' : ''})`,
       interval,
-      amount,
+      unitAmount,
+      currency,
       trialDays: twinTrialDays,
     }));
     const replaces = stale.length > 0 && wanted.length > 0;
@@ -173,7 +174,7 @@ async function ensurePlans(context, product, paypalId) {
 
     if (replaces) {
       await change(context, {
-        what: `replace the plan ${stale.map(({ id }) => id).join(' and ')} by $${amount} (${interval}) of "${displayName}"`,
+        what: `replace the plan ${stale.map(({ id }) => id).join(' and ')} by ${amount} (${interval}) of "${displayName}"`,
         help: notOnSale(`"${displayName}" (${interval})`),
         write: async () => {
           for (const plan of stale) {
@@ -189,7 +190,7 @@ async function ensurePlans(context, product, paypalId) {
 
     for (const plan of wanted) {
       await change(context, {
-        what: `create the $${amount} plan "${plan.name}"`,
+        what: `create the ${amount} plan "${plan.name}"`,
         help: notOnSale(`"${plan.name}"`),
         write: () => api.createPlan(plan),
       });

@@ -7,12 +7,13 @@
  * anyone can type: what a customer may enter is the codes table alone.
  */
 const { resolveWinbackOffer } = require('@omega.js/config');
+const { brandCurrency, decimalOf } = require('./money.js');
 
 /**
  * The offer a resolved config makes, framework default applied.
  *
  * @param {object} config - The Omega instance's resolved config
- * @returns {{ enabled: boolean, percent?: number, amount?: number, duration: string }}
+ * @returns {{ enabled: boolean, percent?: number, unitAmount?: number, duration: string }}
  */
 function resolveOffer(config) {
   return resolveWinbackOffer(config?.payment);
@@ -21,23 +22,24 @@ function resolveOffer(config) {
 /**
  * The offer as a discount-codes validate() result.
  *
- * The code carries the number because the coupon id is built from it: a brand that
- * changes its offer gets a new coupon, never the old number again.
- *
+ * The code carries the number, `WINBACK10OFF` for ten dollars, because the coupon id is
+ * built from it: a brand that changes its offer gets a new coupon.
  * The absent shape is OMITTED, never set to undefined: this object is written onto
  * payments-orders/{orderId}, and firebase-admin refuses an undefined value.
  *
  * @param {object} offer - A resolveOffer() result
- * @returns {{ valid: boolean, code: string, percent?: number, amount?: number, duration: string }}
+ * @param {object} config - The Omega instance's resolved config, for its currency
+ * @returns {{ valid: boolean, code: string, percent?: number, unitAmount?: number, duration: string }}
  */
-function toDiscount(offer) {
-  const isAmount = offer.amount > 0;
+function toDiscount(offer, config) {
+  const { unitAmount, percent, duration } = offer;
+  const isFlat = unitAmount > 0;
 
   return {
     valid: true,
-    code: isAmount ? `WINBACK${offer.amount}OFF` : `WINBACK${offer.percent}`,
-    ...(isAmount ? { amount: offer.amount } : { percent: offer.percent }),
-    duration: offer.duration,
+    code: isFlat ? `WINBACK${decimalOf({ unitAmount, currency: brandCurrency(config) })}OFF` : `WINBACK${percent}`,
+    ...(isFlat ? { unitAmount } : { percent }),
+    duration: duration,
   };
 }
 

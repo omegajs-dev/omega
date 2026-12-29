@@ -4,6 +4,7 @@ const jetpack = require('fs-jetpack');
 const DIRS = [
   'routes',
   'schemas',
+  'jobs',
   'hooks/auth',
   'hooks/cron/daily',
 ];

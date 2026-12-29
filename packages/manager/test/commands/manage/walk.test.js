@@ -14,6 +14,7 @@ const path = require('node:path');
 const { parseEnv, stripVTControlCharacters } = require('node:util');
 
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
+const { CI_FLAGS } = require('@omega.js/devkit/ci');
 const { generatedEnvKeys, googleScopes, recordBrand } = require('@omega.js/config');
 
 // The machine registry is per-machine state: this file's fixtures write into a
@@ -210,12 +211,15 @@ function stageRepoBrand(target, config = '') {
   return withOrigin(root, `https://github.com/${SOURCE}.git`);
 }
 
-/** A signed-in `gh` that shows the source repo of stageRepoBrand() as it should be, and takes each secret. */
+/**
+ * A signed-in `gh` that shows the source repo of stageRepoBrand() as it should be, and takes each secret.
+ * Its env is a developer's machine on every computer: a CI runner has the keys already, so no walk sends them there.
+ */
 function signedInGh() {
   const signedIn = { stdout: 'HTTP/2.0 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n\r\n{"login":"fixture-user"}\n' };
   const repo = { full_name: SOURCE, private: true, homepage: '', description: 'A fixture brand' };
 
-  return recordTools({
+  const { env: { PATH }, ran } = recordTools({
     gh: {
       'api user': signedIn,
       'api -i': signedIn,
@@ -225,6 +229,8 @@ function signedInGh() {
       'secret set': { stdin: true },
     },
   });
+
+  return { env: { ...ownEnv(CI_FLAGS), PATH }, ran };
 }
 
 /** The services of the brand's one run file. */

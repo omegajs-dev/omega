@@ -46,17 +46,17 @@ const PAYMENT_CONFIG = {
       id: 'premium',
       name: 'Premium',
       type: 'subscription',
-      prices: { monthly: 10, annually: 100 },
+      unitAmount: { monthly: 1000, annually: 10000 },
       features: { requests: 1000, seats: 3, support: true, history: -1, exports: true },
     },
     {
       id: 'pro',
       name: 'Pro',
       type: 'subscription',
-      prices: { monthly: 25, annually: 250 },
+      unitAmount: { monthly: 2500, annually: 25000 },
       features: { requests: -1 },
     },
-    { id: 'credits', name: 'Credits', type: 'one-time', prices: { once: 5 } },
+    { id: 'credits', name: 'Credits', type: 'one-time', unitAmount: { once: 500 } },
   ],
 };
 
@@ -65,7 +65,7 @@ const SINGLE_PLAN_CONFIG = {
   currency: 'USD',
   products: [
     { id: 'basic', name: 'Basic', type: 'subscription' },
-    { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10 } },
+    { id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { monthly: 1000 } },
   ],
 };
 
@@ -305,9 +305,9 @@ describe('billing-plan-switcher', () => {
     assert.strictEqual(monthly.segments[1].label, 'Annually Save 17%', 'The annual segment carries the saving it really offers');
 
     // Annual pricing that does not beat twelve months of monthly earns no tag.
-    const { cadence: annual } = (await openSwitcher(paidAccount({ payment: { frequency: 'annually', price: 100 } }), {
+    const { cadence: annual } = (await openSwitcher(paidAccount({ payment: { frequency: 'annually', unitAmount: 10000, currency: 'USD' } }), {
       currency: 'USD',
-      products: [{ id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10, annually: 120 } }],
+      products: [{ id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { monthly: 1000, annually: 12000 } }],
     })).view;
     assert.deepStrictEqual(annual.segments.map((segment) => segment.checked), [false, true], 'An annual subscriber opens on Annually');
     assert.strictEqual(annual.segments[1].label, 'Annually', 'No real saving, no Save tag');
@@ -333,7 +333,7 @@ describe('billing-plan-switcher', () => {
     // A subscription whose `payment.frequency` was never recorded must not slip
     // past an exact-pair filter into a Studio to Studio offer: with nothing to
     // match on, the product id alone decides.
-    const { view, flip } = await openSwitcher(paidAccount({ payment: { price: 10, provider: 'test' } }));
+    const { view, flip } = await openSwitcher(paidAccount({ payment: { unitAmount: 1000, currency: 'USD', provider: 'test' } }));
 
     assert.strictEqual(view.cadence.segments[0].checked, true, 'With no cadence on record the toggle opens on Monthly');
     assert.strictEqual(find(view, 'premium').disabled, true, 'No recorded frequency: the monthly card is conservative');
@@ -420,7 +420,7 @@ describe('billing-plan-switcher', () => {
           id: 'premium',
           name: 'Premium',
           type: 'subscription',
-          prices: { monthly: 10, annually: 100 },
+          unitAmount: { monthly: 1000, annually: 10000 },
           features: { seats: 0, support: true, sso: false, domain: '' },
         },
       ],

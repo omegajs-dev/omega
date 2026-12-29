@@ -27,7 +27,8 @@
 The payment config is the brand's own, from `config/omega.json5`, under the same names on every surface:
 
 - `payment.providers`: Stripe, PayPal, Chargebee, Coinbase (publishable keys / client IDs)
-- `payment.products`: an array of `{ id, name, type, features: { <feature id>: value }, prices, trial, paypal, stripe, chargebee }`. The usage bindings and the checkout read it
+- `payment.products`: an array of `{ id, name, type, features: { <feature id>: value }, unitAmount, trial, paypal, stripe, chargebee }`. The usage bindings and the checkout read it
+- `payment.currency`: what every `unitAmount` is in, each a whole number in its smallest unit ([config.md](../shared/config.md#amounts-of-money))
 - `features`: the catalog that says what each feature is. A counted feature's value in a product is its limit for a month, `-1` for none ([config.md](../shared/config.md#the-features-catalog-features-and-a-products-values--647))
 
 ## Adding a Data Binding Action

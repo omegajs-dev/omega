@@ -47,7 +47,7 @@ const MACHINE_KEYS = [
     required:    false,
     // No `generated`: the edge service makes it together with the rule that sends it, never without
     delivery:    { backend: 'env' },
-    description: "The key the brand's Cloudflare zone sends with every request to api.<domain>, beside the visitor's address, which the backend takes when the key fits. The edge service makes it with the zone's rule and keeps it here. While it is changed the line holds two, the new one first: `OMEGA_EDGE_KEY=\"<new>,<old>\"` (docs/manager/edge.md).",
+    description: "The key the brand's Cloudflare zone sends with every request to api.<domain>, beside the visitor's address, which the backend takes when the key fits. A backend that holds it turns away every request that does not bring it. The edge service makes it with the zone's rule and keeps it here. While it is changed the line holds two, the new one first: `OMEGA_EDGE_KEY=\"<new>,<old>\"` (docs/manager/edge.md).",
   },
   {
     name:        'GOOGLE_ANALYTICS_SECRET_WEB',

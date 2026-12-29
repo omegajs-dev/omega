@@ -87,6 +87,7 @@ export default async ({ ctx, user, data }) => {
     const admin = ctx.omega.firebase.admin;
 
     await admin.firestore().doc(`payments-orders/${orderId}`).set({
+      owner: uid,
       requests: {
         cancellation: null,
       },

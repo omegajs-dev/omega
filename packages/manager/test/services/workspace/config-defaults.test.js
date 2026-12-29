@@ -126,7 +126,9 @@ describe('config-defaults', () => {
     assert.strictEqual(DEFAULTS.edge.providers.cloudflare.settings.ssl, schema.edge.providers.cloudflare.settings.ssl);
 
     // …and the service-owned data the schema does not declare still lives here
-    assert.strictEqual(DEFAULTS.analytics.providers.google.currency, 'USD');
+    assert.strictEqual(DEFAULTS.analytics.providers.google.timeZone, 'America/Los_Angeles');
+    // …but no currency: a default of its own would win over the one the brand sells in
+    assert.strictEqual(DEFAULTS.analytics.providers.google.currency ?? null, null);
   });
 
   test('no key in MANAGER_DEFAULTS has a schema default', () => {

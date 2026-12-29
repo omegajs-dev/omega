@@ -3,12 +3,13 @@
  * authored target tree. What lands there: docs/backend/build-system.md.
  *
  * Config and .env are composed HERE, because the deployed runtime cannot walk up
- * past the upload boundary to the brand root. Every call is a full re-stage: all
- * but node_modules/ and *.log is wiped first, so a file deleted from src/ goes from
- * the stage and a stale config never shadows a brand edit. node_modules is never
- * staged: a local run resolves up to the target root's install, and a deploy adds
- * the devkit pack step on top.
+ * past the upload boundary to the brand root. Every call builds the whole tree in
+ * `.temp/`, then makes dist/ equal to it but for node_modules/ and *.log: a file
+ * deleted from src/ goes, and what is the same is not written, since the backend of
+ * another run may be running from it. node_modules is never staged: a local run resolves
+ * up to the target root's install, and a deploy adds the devkit pack step on top.
  */
+const fs = require('fs');
 const path = require('path');
 const jetpack = require('fs-jetpack');
 const { composeTargetConfig, composeTargetEnv, artifactEnvValues, missingEnvKeys, serializeEnv, envLevelFiles, findBrandRoot, resolveCompanyRoot, heldFolder, envLayerFiles, ENV_ENVIRONMENTS, nodeVersions } = require('@omega.js/config');
@@ -16,18 +17,20 @@ const { ENV_FILE } = require('@omega.js/devkit/env-file');
 const { derivePushKeys } = require('@omega.js/devkit/push-keys');
 const { refusal } = require('@omega.js/devkit/scaffold-guard');
 const { writeJson, formatJson } = require('@omega.js/devkit/write-json');
+const { mirrorFiles, readFiles } = require('@omega.js/devkit/mirror-files');
 const { isInside, shownPath } = require('@omega.js/devkit/typed-path');
 const { watchFiles } = require('@omega.js/devkit/watch');
 const { resolveServiceAccountPath, SERVICE_ACCOUNT_FILE } = require('@omega.js/devkit/service-account');
 const { compileFirestoreRules, COMPILED_RULES_FILE, BRAND_RULES_FILE } = require('./compile-rules');
 const { isCustomProject } = require('./project-type');
+const { TEMP_DIR_NAME } = require('../../test/utils/stack-file');
 const { PACKAGE_JSON, TEMPLATES_DIR } = require('../../utils/package-root.js');
 
 // The staged tree, under the target root: what firebase.json deploys functions from
 const STAGED_DIR = 'dist';
 
-// dist/ entries that survive a re-stage (runtime artifacts, never authored)
-const PRESERVE = [/^node_modules$/, /\.log$/];
+// The top entries of dist/ that survive a re-stage (runtime artifacts, never authored)
+const PRESERVE = [/^node_modules$/, /^[^/]+\.log$/];
 
 const CONFIG_BANNER = '// Staged by `omega build` (brand+local config layers flattened for the runtime\n'
   + '// and the deploy upload boundary). GENERATED — edit the brand/local omega.json5.\n';
@@ -108,7 +111,6 @@ function stageFunctions(options) {
   const log = options.log || (() => {});
   const srcDir = path.join(projectDir, 'src');
   const distDir = path.join(projectDir, STAGED_DIR);
-  const staged = [];
 
   const targetPackage = jetpack.read(path.join(projectDir, 'package.json'), 'json');
   if (!targetPackage) {
@@ -119,17 +121,68 @@ function stageFunctions(options) {
   }
 
   // The FRAMEWORK package passes both checks above (a package.json beside a src/),
-  // and a stray verb run inside it would wipe its own dist/, the very CLI it runs
-  // from. Refuse BEFORE the wipe.
+  // and a stray verb run inside it would replace its own dist/, the very CLI it runs
+  // from. Refuse BEFORE the build.
   if (targetPackage.name === PACKAGE_JSON.name) {
     throw new Error(`Refusing to stage ${projectDir}: that is the ${PACKAGE_JSON.name} framework package itself, not a backend target. Its dist/ is build output of \`npm run prepare\`, never a stage target. Run omega commands from a backend TARGET root (the directory with src/ and config/omega.json5).`);
   }
 
-  // ─── Wipe previous stage (preserve runtime artifacts) ─────────────────────
-  for (const entry of jetpack.list(distDir) || []) {
-    if (PRESERVE.some((pattern) => pattern.test(entry))) continue;
-    jetpack.remove(path.join(distDir, entry));
+  const stageDir = path.join(projectDir, TEMP_DIR_NAME, `stage-${process.pid}`);
+  try {
+    // Empty, whatever a run of this process id left that was ended by force
+    jetpack.dir(stageDir, { empty: true });
+    const staged = buildStage(stageDir, { srcDir, targetPackage, options, env, log });
+    replaceStage(distDir, stageDir);
+
+    log(`Staged ${shownPath('dist', { env })}/ from ${shownPath('src', { env })}/ (${staged.length} steps)`);
+    return { distDir, staged };
+  } finally {
+    // It holds the .env
+    jetpack.remove(stageDir);
   }
+}
+
+/**
+ * Make dist/ equal to the tree just built.
+ * @param {string} distDir - The live tree.
+ * @param {string} stageDir - The tree just built.
+ */
+function replaceStage(distDir, stageDir) {
+  const files = readFiles(stageDir);
+  const { written, removed } = mirrorFiles(distDir, files, { keep: PRESERVE });
+
+  // Bytes do not say that a file is a program, or for this user alone. Each stays writable for the next stage.
+  for (const file of Object.keys(files)) {
+    const [built, live] = [stageDir, distDir].map((dir) => fs.statSync(path.join(dir, file)).mode);
+    const mode = built | fs.constants.S_IWUSR;
+    if (live !== mode) fs.chmodSync(path.join(distDir, file), mode);
+  }
+
+  // firebase-tools loads the functions again on a changed file alone, never on a new or a removed one,
+  // and must find the rest in place: so one is written once more, last
+  if (written.length + removed.length > 0) jetpack.write(path.join(distDir, 'package.json'), files['package.json']);
+}
+
+/**
+ * Copy a file or folder of the target into the stage, a link as what it leads to: from there its own
+ * path would lead elsewhere.
+ * @param {string} from - What to copy.
+ * @param {string} to - Where it goes.
+ * @param {function(string): boolean} [filter] - Asked of each path, whether it goes along (default: all).
+ */
+function copyIntoStage(from, to, filter = () => true) {
+  fs.cpSync(from, to, { recursive: true, dereference: true, filter });
+}
+
+/**
+ * Build the whole staged tree.
+ * @param {string} stageDir - The empty folder it goes into.
+ * @param {object} context - `srcDir`, `targetPackage`, `env` and `log` of the stage, and its `options`.
+ * @returns {string[]} The steps, by what each one wrote.
+ */
+function buildStage(stageDir, { srcDir, targetPackage, options, env, log }) {
+  const { projectDir } = options;
+  const staged = [];
 
   // ─── Composed config: ONE compose feeds the staged file and the public
   //     boilerplate's brand url. It reads only the AUTHORED layers, so a stale
@@ -137,22 +190,20 @@ function stageFunctions(options) {
   //     .env overlay below. ────────────────────────────────────────────────
   const { config } = composeTargetConfig(projectDir, 'backend', { environment: options.environment, env });
 
-  // ─── src/** → dist/** (excluding src/public — handled separately) ─────────
-  jetpack.copy(srcDir, distDir, {
-    overwrite: true,
-    matching: ['**/*', '!public', '!public/**'],
-  });
+  // ─── src/** → dist/** (src/public goes by itself, below) ──────────────────
+  const srcPublicDir = path.join(srcDir, 'public');
+  copyIntoStage(srcDir, stageDir, (from) => from !== srcPublicDir);
   staged.push('src/** → dist/**');
 
-  // ─── public/ — consumer src/public/* overrides win, defaults fill gaps ────
+  // ─── public/: consumer src/public/* overrides win, defaults fill gaps ─────
   const powertools = require('node-powertools');
-  const publicDir = path.join(distDir, 'public');
+  const publicDir = path.join(stageDir, 'public');
   jetpack.dir(publicDir);
   for (const file of jetpack.list(PUBLIC_TEMPLATE_DIR) || []) {
-    const consumerOverride = path.join(srcDir, 'public', file);
+    const consumerOverride = path.join(srcPublicDir, file);
     const dest = path.join(publicDir, file);
     if (jetpack.exists(consumerOverride)) {
-      jetpack.copy(consumerOverride, dest, { overwrite: true });
+      copyIntoStage(consumerOverride, dest);
     } else {
       const template = jetpack.read(path.join(PUBLIC_TEMPLATE_DIR, file));
       jetpack.write(dest, powertools.template(template, { url: config.brand?.url || '' }));
@@ -179,12 +230,12 @@ function stageFunctions(options) {
     engines: { node: String(nodeVersions(projectDir, 'backend', { env }).runtime) },
     dependencies,
   };
-  writeJson(path.join(distDir, 'package.json'), manifest);
+  writeJson(path.join(stageDir, 'package.json'), manifest);
   staged.push('package.json (derived)');
 
   // ─── Composed config → the runtime's own view ────────────────────────────
   jetpack.write(
-    path.join(distDir, 'config', 'omega.json5'),
+    path.join(stageDir, 'config', 'omega.json5'),
     `${CONFIG_BANNER}${formatJson(config)}`,
   );
   staged.push('config/omega.json5 (composed)');
@@ -205,7 +256,7 @@ function stageFunctions(options) {
   //     a local stage composes without it.
   if (options.licenseStatus) composed.values.OMEGA_LICENSE_STATUS = options.licenseStatus;
   assertFirebaseEnvSafe(composed.values);
-  jetpack.write(path.join(distDir, ENV_FILE), serializeEnv(composed.values));
+  jetpack.write(path.join(stageDir, ENV_FILE), serializeEnv(composed.values));
 
   // Key NAMES and the layer each came from — never a value (the .env is all
   // secrets)
@@ -214,23 +265,21 @@ function stageFunctions(options) {
   log(`Composed ${shownPath(`dist/${ENV_FILE}`, { env })} with ${delivered.length} keys: ${delivered.join(', ') || 'none'}`);
 
   // ─── Firestore rules: the brand's source + the framework half, compiled ───
-  //     Rebuilt on every stage: the wipe above took the last artifact, and
-  //     firebase.json points the emulator and the deploy at it. A custom
-  //     server reads no rules.
+  //     Compiled on every stage: firebase.json points the emulator and the
+  //     deploy at it. A custom server reads no rules.
   if (!isCustomProject(projectDir, { env })) {
-    compileFirestoreRules({ projectDir });
+    compileFirestoreRules({ projectDir, distDir: stageDir });
     staged.push(`${COMPILED_RULES_FILE.replace('dist/', '')} (compiled)`);
   }
 
   // ─── Service account: the authored chain (see resolveServiceAccountPath) ──
   const saSource = resolveServiceAccountPath(projectDir);
   if (saSource) {
-    jetpack.copy(saSource, path.join(distDir, SERVICE_ACCOUNT_FILE), { overwrite: true });
+    copyIntoStage(saSource, path.join(stageDir, SERVICE_ACCOUNT_FILE));
     staged.push(SERVICE_ACCOUNT_FILE);
   }
 
-  log(`Staged ${shownPath('dist', { env })}/ from ${shownPath('src', { env })}/ (${staged.length} steps)`);
-  return { distDir, staged };
+  return staged;
 }
 
 /**

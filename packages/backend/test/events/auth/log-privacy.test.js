@@ -90,8 +90,8 @@ async function runBeforeSignIn() {
 }
 
 async function runOnDelete() {
-  // No user doc, so the handler writes its headline and returns before the
-  // delete, the marketing removal and the conversion.
+  // No user doc, so the handler says no goodbye: neither the marketing removal
+  // nor the conversion.
   const { omega, ctx, written } = await invocation();
 
   await onDelete({ ctx, omega, user: USER, context: EVENT_CONTEXT });
@@ -107,16 +107,18 @@ const MARKETING_RESULT = {
 };
 
 // The full run: an existing doc, so the handler goes past its headline into the
-// delete, the marketing removal and the conversion, and ends after them.
+// marketing removal and the conversion, and starts the deletion's job after them.
 async function runOnDeleteWithDoc() {
-  const { own, omega, ctx, written } = await invocation({ [`users/${UID}`]: { auth: { uid: UID, email: EMAIL } } });
+  const record = { owner: UID, auth: { uid: UID, email: EMAIL } };
+  const { own, omega, ctx, written } = await invocation({ [`users/${UID}`]: record });
 
   // The two providers are clouds
   ctx.email.remove = async () => MARKETING_RESULT;
 
   await onDelete({ ctx, omega, user: USER, context: EVENT_CONTEXT });
 
-  assert.strictEqual((await own.all()).size, 0, 'the handler ran past its headline: the document is deleted');
+  assert.deepStrictEqual(await own.read(`users/${UID}`), record, 'the record is the job\'s to take');
+  assert.strictEqual((await own.read(`users-deletions/${UID}`)).status, 'pending', 'the handler ran past its headline to its end: the job is started');
 
   return written();
 }

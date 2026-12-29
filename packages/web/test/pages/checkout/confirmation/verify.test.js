@@ -402,7 +402,7 @@ describe('confirmation-verify', () => {
   // The page cases, last: once no Chrome is found, every case after them skips too.
   test('a page that opened before the payment landed shows it once it does, in one reveal with the celebration, on one read of the account', async (t) => {
     const { call, run, look, settle, change } = await openPage({
-      search: '?orderId=ORD-1&productId=premium&productName=Premium&amount=99&currency=USD&frequency=annually&paymentMethod=stripe',
+      search: '?orderId=ORD-1&productId=premium&productName=Premium&unitAmount=9900&currency=USD&frequency=annually&paymentMethod=stripe',
       account: BASIC,
     });
 
@@ -434,7 +434,7 @@ describe('confirmation-verify', () => {
   test('a one-time purchase renders immediately: there is nothing to wait for', async () => {
     // The session stays unknown throughout: a page that waited on it would never end
     const { run, look } = await openPage({
-      search: '?orderId=ORD-2&productId=launch-kit&productName=Launch%20Kit&amount=49&currency=USD&frequency=once&paymentMethod=stripe',
+      search: '?orderId=ORD-2&productId=launch-kit&productName=Launch%20Kit&unitAmount=4900&currency=USD&frequency=once&paymentMethod=stripe',
       account: BASIC,
     });
     await run();
@@ -450,7 +450,7 @@ describe('confirmation-verify', () => {
     // End to end through the REAL page, from the URL the intent route now builds,
     // for a shopper whose session stays unknown: nothing waits for who they are.
     const { run, look } = await openPage({
-      search: '?orderId=ORD-668&productId=launch-kit&productName=Starter%20Library&amount=49.99&currency=USD&type=one-time&frequency=annually&paymentMethod=stripe&trial=false',
+      search: '?orderId=ORD-668&productId=launch-kit&productName=Starter%20Library&unitAmount=4999&currency=USD&type=one-time&frequency=annually&paymentMethod=stripe&trial=false',
       account: BASIC,
     });
     await run();

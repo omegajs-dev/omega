@@ -9,6 +9,8 @@
  * --provider=stripe|paypal|chargebee|coinbase narrows the run to one provider.
  * Operations, keys and gotchas: docs/manager/payment.md.
  */
+const chalk = require('chalk').default;
+const { paymentProvider, takesCurrency } = require('@omega.js/config');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 
 const { serviceInputSpec } = require('../../config.js');
@@ -18,9 +20,26 @@ const { StripeAPI } = require('./lib/stripe-api.js');
 const { PayPalAPI } = require('./lib/paypal-api.js');
 const { ChargebeeAPI } = require('./lib/chargebee-api.js');
 const { paidProducts } = require('./lib/payment-utils.js');
-const { providerSetupFlow } = require('./lib/provider-setup.js');
+const { isTurnedOn, providerSetupFlow } = require('./lib/provider-setup.js');
 
 const PROVIDERS = ['paypal', 'stripe', 'chargebee', 'coinbase'];
+
+/**
+ * What stops the service: a currency that a provider the config turns on cannot take, whatever
+ * `--provider` narrows the run to and whichever keys this machine holds.
+ *
+ * @param {Object} brandConfig - Merged brand config
+ * @returns {string|null} The provider, the currency and the two ways out, null when each takes it
+ */
+function currencyRefusal(brandConfig) {
+  const { currency } = brandConfig.payment;
+  const id = PROVIDERS.find((provider) => isTurnedOn(brandConfig, provider) && !takesCurrency(provider, currency));
+  if (!id) return null;
+
+  const { name } = paymentProvider(id);
+  return `${name} takes no ${currency}, and payment.currency says ${currency}. Nothing was made at any payment service. `
+    + `Choose another currency, or turn ${name} off with payment.providers.${id}: false`;
+}
 
 module.exports.run = createServiceRunner({
   serviceDir: __dirname,
@@ -98,6 +117,14 @@ module.exports.run = createServiceRunner({
             ? `provider "${providerFilter}" not configured`
             : 'no payment provider configured (STRIPE_SECRET_KEY, paypal.clientId + PAYPAL_CLIENT_SECRET, or chargebee.site + CHARGEBEE_API_KEY)',
       };
+    }
+
+    // Asked of every provider before anything is made at one: a currency that one of them
+    // lacks would leave the brand selling at one and failing at another
+    const refusal = currencyRefusal(context.brandConfig);
+    if (refusal) {
+      console.log(`    ${chalk.red('✗')} ${refusal}`);
+      return { status: 'error', error: refusal };
     }
 
     // The webhook key is OMEGA's OWN: the shared helper mints it in

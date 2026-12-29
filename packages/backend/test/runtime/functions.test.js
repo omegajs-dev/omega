@@ -33,6 +33,8 @@ const DECLARED = {
   omega_paymentsWebhookOnWrite: 'google.cloud.firestore.document.v1.written',
   omega_paymentsDisputeOnWrite: 'google.cloud.firestore.document.v1.written',
   omega_usersSignupOnWrite: 'google.cloud.firestore.document.v1.written',
+  omega_usersDeletionOnWrite: 'google.cloud.firestore.document.v1.written',
+  omega_backgroundJobOnWrite: 'google.cloud.firestore.document.v1.written',
   omega_cronDaily: '0 0 * * *',
   omega_cronFrequent: '*/10 * * * *',
 };
@@ -72,13 +74,20 @@ function startedBy({ httpsTrigger, blockingTrigger, eventTrigger, scheduleTrigge
  * @param {object} [options]
  * @param {object} [options.files] - The brand's own handlers, by path
  * @param {object} [options.world] - What the Firestore starts with (_own-firestore.js)
+ * @param {boolean} [options.deployed] - Whether it says it is deployed and holds the brand's edge key,
+ *   for a case that shows Google starts a function without it: such a backend sends its mails for real
  * @returns {Promise<{ omega: object, own: object }>}
  */
-async function ownBackend(t, { files = {}, world } = {}) {
+async function ownBackend(t, { files = {}, world, deployed = false } = {}) {
   const own = await ownFirestore(world);
   const omega = bootFull(t);
   omega.firebase.admin = own.admin;
   omega.cwd = writeTree(files, 'omega-functions-');
+  if (deployed) {
+    Object.assign(omega.options.env, { OMEGA_ENVIRONMENT: 'production', OMEGA_EDGE_KEY: 'made-up-edge-key' });
+    // A demo project has no edge key
+    omega.config.cloud = { provider: 'firebase', config: { projectId: 'acme-live' } };
+  }
 
   return { omega, own };
 }
@@ -113,7 +122,7 @@ function documentEvent({ id, token, before, after }) {
 }
 
 describe('the functions a full boot declares', () => {
-  test('eleven-functions-under-their-names-each-v2-and-started-by-its-own-event', (t) => {
+  test('thirteen-functions-under-their-names-each-v2-and-started-by-its-own-event', (t) => {
     const omega = bootFull(t);
 
     assert.deepStrictEqual(each(omega, startedBy), DECLARED);
@@ -136,12 +145,12 @@ describe('the functions a full boot declares', () => {
     assert.strictEqual(manifestOf(omega).items.taskQueueTrigger.invoker ?? null, null, 'whoever may call it is named by the brand alone');
   });
 
-  test('the-blocking-pair-gives-up-after-7-seconds-the-frequent-cron-after-540-and-what-waits-for-a-service-after-180-or-300', (t) => {
+  test('the-blocking-pair-gives-up-after-7-seconds-the-frequent-cron-a-deletion-and-a-background-job-after-540-and-what-waits-for-a-service-after-180-or-300', (t) => {
     const {
-      omega_api: api, omega_authBeforeCreate: create, omega_authBeforeSignIn: signIn, omega_authOnDelete: farewell, omega_notificationsOnWrite: push, omega_paymentsWebhookOnWrite: payment, omega_usersSignupOnWrite: signUp, omega_cronDaily: daily, omega_cronFrequent: frequent,
+      omega_api: api, omega_authBeforeCreate: create, omega_authBeforeSignIn: signIn, omega_authOnDelete: farewell, omega_notificationsOnWrite: push, omega_paymentsWebhookOnWrite: payment, omega_usersSignupOnWrite: signUp, omega_usersDeletionOnWrite: deletion, omega_backgroundJobOnWrite: job, omega_cronDaily: daily, omega_cronFrequent: frequent,
     } = each(bootFull(t), ({ timeoutSeconds }) => timeoutSeconds);
 
-    assert.deepStrictEqual({ api, create, signIn, farewell, push, payment, signUp, daily, frequent }, { api: 300, create: 7, signIn: 7, farewell: 300, push: 180, payment: 300, signUp: 300, daily: 300, frequent: 540 });
+    assert.deepStrictEqual({ api, create, signIn, farewell, push, payment, signUp, deletion, job, daily, frequent }, { api: 300, create: 7, signIn: 7, farewell: 300, push: 180, payment: 300, signUp: 300, deletion: 540, job: 540, daily: 300, frequent: 540 });
   });
 
   test('with-no-key-file-no-account-is-named-and-the-boot-goes-on', (t) => {
@@ -159,7 +168,7 @@ describe('the functions a full boot declares', () => {
 
 describe('what an event hands its handler', () => {
   test('a-blocking-event-reaches-the-brands-hook-as-user-and-context', async (t) => {
-    const { omega } = await ownBackend(t, { files: { 'hooks/auth/before-signin.js': KEEPS } });
+    const { omega } = await ownBackend(t, { files: { 'hooks/auth/before-signin.js': KEEPS }, deployed: true });
 
     const answer = await serveOnce(omega.functions.omega_authBeforeSignIn, SIGN_IN);
 
@@ -206,7 +215,7 @@ describe('what an event hands its handler', () => {
   });
 
   test('a-document-event-reaches-its-handler-as-change-and-the-params-of-its-path', async (t) => {
-    const { omega, own } = await ownBackend(t);
+    const { omega, own } = await ownBackend(t, { deployed: true });
     const seen = [];
     // The dispatcher hands this hook, named for the function its process runs as, what it hands the handler
     omega.options.env.FUNCTION_TARGET = 'omega_notificationsOnWrite';
@@ -225,7 +234,7 @@ describe('what an event hands its handler', () => {
   });
 
   test('a-scheduled-call-runs-the-cron-jobs-and-answers-once-they-ended', async (t) => {
-    const { omega } = await ownBackend(t, { files: { 'hooks/cron/frequent/keeps.js': KEEPS } });
+    const { omega } = await ownBackend(t, { files: { 'hooks/cron/frequent/keeps.js': KEEPS }, deployed: true });
 
     const answer = await serveOnce(omega.functions.omega_cronFrequent, {
       path: '/',

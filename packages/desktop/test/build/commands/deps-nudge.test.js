@@ -1,7 +1,8 @@
-// The deps nudge, desktop half: a consumer hook importing a package
-// @omega.js/desktop declares, without declaring it, keeps working by hoisting,
-// and every verb's ensure-target prints ONE warning naming both fixes: declare
-// it, or load the framework's copy through the desktop door. Never an error.
+// The two nudges of every verb's ensure-target, desktop half. Never an error.
+// A consumer hook importing a package @omega.js/desktop declares, without
+// declaring it, keeps working by hoisting: ONE warning names both fixes, declare
+// it, or load the framework's copy through the desktop door. A script that calls
+// a function by its raw address is named with its line.
 //
 // The fixture manifest already satisfies the peer dependencies, so nothing installs.
 
@@ -35,7 +36,7 @@ async function runEnsureTarget(t, projectDir) {
   return [...said, ...printed];
 }
 
-describe('deps-nudge: an undeclared framework dependency in a consumer hook names the desktop door', () => {
+describe('deps-nudge: an undeclared framework dependency in a consumer hook names the desktop door, and a raw function address its line', () => {
   test('an undeclared import of a desktop-declared package gets one warning naming the door', async (t) => {
     const tmp = stageConsumer({});
 
@@ -52,6 +53,17 @@ describe('deps-nudge: an undeclared framework dependency in a consumer hook name
     const lines = await runEnsureTarget(t, tmp);
 
     assert.deepStrictEqual(lines.filter((line) => line.includes('fs-jetpack')), []);
+  });
+
+  test('a script that calls a function by its raw address is named with its line, and the scaffold goes on', async (t) => {
+    const tmp = stageConsumer({ 'fs-jetpack': '^5.1.0' });
+    const script = path.join('src', 'essays.js');
+    jetpack.write(path.join(tmp, script), "\nfetch('https://us-central1-acme.cloudfunctions.net/essays');\n");
+
+    const lines = await runEnsureTarget(t, tmp);
+
+    assert.ok(lines.some((line) => line.includes(`${script}:2: `)), `no warning names the call: ${lines.join(' | ')}`);
+    assert.strictEqual(jetpack.exists(path.join(tmp, 'src', 'main.js')), 'file', 'the defaults tree is written');
   });
 
   test("the door returns the framework's own copy of the module", () => {

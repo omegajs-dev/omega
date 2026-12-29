@@ -2,6 +2,7 @@ import path from 'path';
 import { stamp } from '@omega.js/client/modules/stamp.js';
 import { redactTextForLog } from '../../../helpers/log-redaction.js';
 import loadProvider from '../../../libraries/load-provider.js';
+import { moneyOf } from '../../../libraries/payment/money.js';
 import { OUTSIDE_WINDOW_MESSAGE, isWithinRefundWindow, oneTimeRefundRefusal } from '../../../libraries/payment/refund-policy.js';
 
 /**
@@ -91,10 +92,10 @@ export default async ({ ctx, user, data }) => {
   const orderId = subscription.payment?.orderId;
 
   if (orderId) {
-    await storeRefundRequest({ ctx, orderId, refund, data });
+    await storeRefundRequest({ ctx, orderId, uid, refund, data });
   }
 
-  ctx.log(`Refund processed: uid=${uid}, provider=${provider}, sub=${resourceId}, amount=${refund.amount}, full=${refund.full}, reason=${data.reason}`);
+  ctx.log(`Refund processed: uid=${uid}, provider=${provider}, sub=${resourceId}, amount=${moneyOf(refund)}, full=${refund.full}, reason=${data.reason}`);
 
   return ctx.respond({ success: true, refund });
 };
@@ -154,9 +155,9 @@ async function refundOneTimePurchase({ ctx, uid, data }) {
     return ctx.respond('We could not process your refund right now. Please try again shortly.', { code: 500 });
   }
 
-  await storeRefundRequest({ ctx, orderId, refund, data });
+  await storeRefundRequest({ ctx, orderId, uid, refund, data });
 
-  ctx.log(`One-time refund processed: uid=${uid}, provider=${provider}, orderId=${orderId}, resource=${resourceId}, amount=${refund.amount}, reason=${data.reason}`);
+  ctx.log(`One-time refund processed: uid=${uid}, provider=${provider}, orderId=${orderId}, resource=${resourceId}, amount=${moneyOf(refund)}, reason=${data.reason}`);
 
   return ctx.respond({ success: true, refund });
 }
@@ -169,25 +170,27 @@ async function refundOneTimePurchase({ ctx, uid, data }) {
  *
  * @param {object} options
  * @param {object} options.ctx - Context
- * @param {string} options.orderId - The payments-orders id
- * @param {object} options.refund - What the provider returned ({ amount, currency, full })
+ * @param {string} options.orderId - The payments-orders id, `options.uid` whose it is
+ * @param {object} options.refund - What the provider returned ({ unitAmount, currency, full })
  * @param {object} options.settings - Resolved request settings (reason, feedback)
  */
-async function storeRefundRequest({ ctx, orderId, refund, data }) {
+async function storeRefundRequest({ ctx, orderId, uid, refund, data }) {
   const admin = ctx.omega.firebase.admin;
 
   await admin.firestore().doc(`payments-orders/${orderId}`).set({
+    owner: uid,
     requests: {
       refund: {
         reason: data.reason || null,
         feedback: data.feedback || null,
-        amount: refund.amount,
+        unitAmount: refund.unitAmount,
+        currency: refund.currency,
         full: refund.full,
         date: stamp(),
       },
     },
   }, { merge: true });
 
-  ctx.log(`Stored refund request on payments-orders/${orderId}: reason=${data.reason}, amount=${refund.amount}`);
+  ctx.log(`Stored refund request on payments-orders/${orderId}: reason=${data.reason}, amount=${moneyOf(refund)}`);
 }
 

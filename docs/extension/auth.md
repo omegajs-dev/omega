@@ -192,6 +192,9 @@ All contexts sign out
 
 - `omega.auth.signOut()` means the whole extension, on a page and in the background alike. It settles once background has signed out, and rejects when it could not. The page's own session ends a moment later, on background's word.
 - A page whose own session Firebase has ended signs itself out. `setupSignOutListener()` tells background, which then goes the same way.
+- **A page never reports back a sign-out that background asked for**, whatever account lands on it meanwhile. So one sign-out goes around once, and somebody who signs in again right after it stays signed in.
+  - The person's own next sign-out on that page is reported. So is one after a sign-out that failed there: the page kept its person.
+- A page takes a new sign-in once its running sign-out is over.
 - A page that reports a sign-out while nobody is signed in ends no sign-in that waits: the person has just started it.
 
 ## Required setup
@@ -222,7 +225,7 @@ All contexts sign out
 | `syncWithBackground(omega)` | Called on context boot, awaited by nobody. Compares the context's UID with background's, pushes the account document, syncs if different. |
 | `setupAccountListener(omega)` | Hands background each change of the account this context follows, never a saved one or one it could not read. |
 | `setupAuthBroadcastListener(omega)` | Listens for background's broadcasts: a sign-in, a sign-out, and a sign-in that begins or ends its wait. |
-| `setupSignOutListener(omega)` | Notifies background when this context signs out. |
+| `setupSignOutListener(omega)` | Notifies background when this context signs out, unless background asked for it. |
 | `setupAuthEventListeners(omega)` | Registers the extension's own `omega-account` click trigger on @omega.js/client's shared registry, which holds `omega-signin` and `omega-signout` already. |
 
 Every page context's `initialize()` calls these automatically. See [contexts.md](contexts.md).

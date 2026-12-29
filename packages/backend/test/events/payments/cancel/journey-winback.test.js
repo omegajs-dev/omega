@@ -30,13 +30,13 @@ describe('Payment journey: cancelled subscriber resubscribes → win-back', () =
 
   test('setup-cancelled-subscriber', step(async (t) => {
     const { accounts, firestore, config } = await emulator();
-    const paidProduct = (config.payment?.products || []).find((p) => p.id !== 'basic' && p.type === 'subscription' && p.prices);
+    const paidProduct = (config.payment?.products || []).find((p) => p.id !== 'basic' && p.type === 'subscription' && p.unitAmount);
 
     if (!paidProduct) {
       return t.skip('No paid subscription product configured in this brand');
     }
 
-    const frequency = Object.keys(paidProduct.prices)[0];
+    const frequency = Object.keys(paidProduct.unitAmount)[0];
     const nowUNIX = Math.floor(Date.now() / 1000);
     const cancelledUNIX = nowUNIX - (7 * 86400);
     const startUNIX = nowUNIX - (365 * 86400);
@@ -62,7 +62,8 @@ describe('Payment journey: cancelled subscriber resubscribes → win-back', () =
         orderId: null,
         resourceId: RESOURCE_ID,
         frequency: frequency,
-        price: paidProduct.prices[frequency],
+        unitAmount: paidProduct.unitAmount[frequency],
+        currency: 'USD',
         startDate: stamp(startUNIX),
       },
     };

@@ -1,4 +1,7 @@
+import { JOBS } from '@omega.js/client/modules/background-job.js';
 import { sweepJobs } from '../helpers/job-sweep.js';
+import { failJob, refusalOf } from '../../../libraries/background-job.js';
+import { DELETIONS, WAITING } from '../../../libraries/person/deletion-job.js';
 import { SIGNUP_JOBS } from '../../../libraries/user-doc.js';
 
 // The collections whose trigger runs a job once per write of `pending`, and what a log line says of each
@@ -13,12 +16,32 @@ const COLLECTIONS = [
     collection: SIGNUP_JOBS,
     describe: (data) => `owner=${data.owner}, done=${Object.keys(data.done || {}).join(',') || 'nothing'}`,
   },
+  {
+    // One that DELETE /user stored and Google never told of waits here as `processing`
+    collection: DELETIONS,
+    describe: (data) => `owner=${data.owner}`,
+    // Between its two looks. A sign-in token of the person ends an hour after it was made
+    waiting: { status: WAITING, seconds: 65 * 60 },
+  },
+  {
+    // A person waits in front of each. One that failed has told them so, and they can press again.
+    // One that was cut off runs once more
+    collection: JOBS,
+    describe: (data) => `name=${data.name}, owner=${data.owner || 'null'}`,
+    maxTries: 2,
+    retryFailed: false,
+    // Its last part would make the event that starts it again too big for Google to deliver
+    reset: { progress: null },
+    giveUp: failJob,
+    refusalOf,
+  },
 ];
 
 /**
  * The sweep cron job: starts the stopped jobs of each collection again
  * (events/cron/helpers/job-sweep.js). A second pass is safe: a webhook's own guards make it
- * a no-op, and a sign-up job runs only what it has no mark for.
+ * a no-op, a sign-up job runs only what it has no mark for, a deletion does what is left, and
+ * a background job is told by its `retryCount` that it runs again.
  */
 export default async ({ ctx, omega }) => {
   const admin = omega.firebase.admin;

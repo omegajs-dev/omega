@@ -1,7 +1,8 @@
 /**
  * Test: PUT /admin/posts
  * What the endpoint refuses, over the run's own backend, and on the extended lane an edit on
- * the real GitHub, in the live repo alone (_live-repo.js).
+ * the real GitHub, in the live repo alone (_live-repo.js). What an edit changes and keeps is in
+ * edit-fields.test.js and pictures/edit.test.js.
  */
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertError, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
@@ -50,15 +51,6 @@ describe('Admin edit post: what it refuses', () => {
     });
 
     assertError(response, 400, 'Missing URL should return 400');
-  });
-
-  test('missing-body-rejected', async () => {
-    const http = (await emulator()).http.as('admin');
-    const response = await http.put('omega/admin/posts', {
-      url: 'https://example.com/blog/test-post',
-    });
-
-    assertError(response, 400, 'Missing body should return 400');
   });
 
   test('unauthenticated-rejected', async () => {

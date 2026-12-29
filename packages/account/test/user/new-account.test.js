@@ -15,7 +15,7 @@ describe('newAccount', () => {
   test('a person holds what the sign-in named, and has neither agreed nor finished', () => {
     const record = newAccount({ ...ADA, kind: 'person' }, { generators: GENERATORS });
 
-    assert.deepStrictEqual([record.auth.uid, record.auth.email], ['ada', 'ada@example.com']);
+    assert.deepStrictEqual([record.owner, record.auth.uid, record.auth.email], ['ada', 'ada', 'ada@example.com']);
     assert.deepStrictEqual([record.personal.name.first, record.personal.name.last], ['Ada', 'Lovelace']);
     assert.deepStrictEqual(record.metadata.created, CREATED);
     assert.deepStrictEqual([record.api.clientId, record.api.privateKey], ['a-uuid', 'a-key']);
@@ -25,8 +25,9 @@ describe('newAccount', () => {
   });
 
   test('a service has agreed as one, as its account was made, and is finished', () => {
-    const { consent, flags } = newAccount({ ...ADA, kind: 'service' }, { generators: GENERATORS });
+    const { owner, consent, flags } = newAccount({ ...ADA, kind: 'service' }, { generators: GENERATORS });
 
+    assert.strictEqual(owner, 'ada');
     assert.strictEqual(consent.legal.status, 'granted');
     const { timestamp, timestampUNIX, source } = consent.legal.grantedAt;
     assert.deepStrictEqual({ timestamp, timestampUNIX, source }, { ...CREATED, source: 'service' });

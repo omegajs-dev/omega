@@ -25,7 +25,7 @@ const WINBACK_OFFER_DEFAULTS = schemaDefaults().payment.winback;
  * The save offer a `payment` section makes, with the framework default applied.
  *
  * @param {object|false} [payment] - The resolved config's `payment` section.
- * @returns {{ enabled: boolean, percent?: number, amount?: number, duration: string }}
+ * @returns {{ enabled: boolean, percent?: number, unitAmount?: number, duration: string }}
  */
 function resolveWinbackOffer(payment) {
   const configured = (payment && payment.winback) || {};
@@ -33,8 +33,8 @@ function resolveWinbackOffer(payment) {
   // A brand naming an amount is making an amount offer, and it carries no
   // percent at all — not even the default one, which would otherwise ride along
   // and give a provider two shapes to choose between.
-  const shape = typeof configured.amount === 'number'
-    ? { amount: configured.amount }
+  const shape = typeof configured.unitAmount === 'number'
+    ? { unitAmount: configured.unitAmount }
     : { percent: typeof configured.percent === 'number' ? configured.percent : WINBACK_OFFER_DEFAULTS.percent };
 
   return {

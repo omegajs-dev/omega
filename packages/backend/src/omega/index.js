@@ -15,6 +15,7 @@ const firebaseAdmin = require('firebase-admin');
 const { hasOmegaConfig, loadConfig, schemaDefaults, loadEnv, formatErrors, backendProjectType, envEnvironment, envSchemaEntry, envPort, CLASSIC_PORTS, apiAddress, FUNCTIONS_REGION } = require('@omega.js/config');
 const { VISITOR_HEADER } = require('@omega.js/config/edge-key');
 const environment = require('@omega.js/config/environment');
+const { JOBS } = require('@omega.js/client/modules/background-job.js');
 const { CREDENTIAL_HEADERS } = require('./helpers/log-redaction.js');
 const { resolvedConfigValues } = require('./helpers/resolved-config.js');
 const printAs = require('./helpers/print-as.js');
@@ -26,6 +27,7 @@ const Utilities = require('./services/utilities.js');
 const UserService = require('./services/user.js');
 const Storage = require('./services/storage.js');
 const { createAccount } = require('./libraries/create-account.js');
+const { DELETIONS } = require('./libraries/person/deletion-job.js');
 const { SIGNUP_JOBS } = require('./libraries/user-doc.js');
 const { watchTestMode } = require('../test/utils/test-mode-file.js');
 const { PACKAGE_JSON } = require('../utils/package-root.js');
@@ -288,12 +290,10 @@ class Omega extends EventEmitter {
     this.#ai = null;
     this.#push = null;
 
-    this.project.functionsUrl = this.getFunctionsUrl();
     this.project.apiUrl = this.getApiUrl();
     this.project.websiteUrl = this.getWebsiteUrl();
 
     env.ENVIRONMENT = env.ENVIRONMENT || this.getEnvironment();
-    env.OMEGA_FUNCTIONS_URL = this.project.functionsUrl;
     env.OMEGA_API_URL = this.project.apiUrl;
     env.OMEGA_WEBSITE_URL = this.project.websiteUrl;
 
@@ -491,6 +491,10 @@ class Omega extends EventEmitter {
 
     // The slow work of a finished sign-up: the name guess alone may take a minute
     onWritten('omega_usersSignupOnWrite', `${SIGNUP_JOBS}/{uid}`, 'firestore/users-signups/on-write.js', { timeoutSeconds: 60 * 5 });
+    // The deletion of all that a gone account left, collection after collection
+    onWritten('omega_usersDeletionOnWrite', `${DELETIONS}/{uid}`, 'firestore/users-deletions/on-write.js', { timeoutSeconds: 60 * 9 });
+    // A background job of a brand's, with the most Google gives a function that reacts to a document
+    onWritten('omega_backgroundJobOnWrite', `${JOBS}/{id}`, 'firestore/background-jobs/on-write.js', { timeoutSeconds: 60 * 9 });
 
     functions.omega_cronDaily = scheduler.onSchedule(
       { schedule: '0 0 * * *', timeZone: 'Etc/UTC', timeoutSeconds: 60 * 5 },
@@ -584,12 +588,6 @@ class Omega extends EventEmitter {
   }
 
   // The URL getters answer for the running environment; `environment` names another
-  getFunctionsUrl(environment) {
-    return isLocal(this, environment)
-      ? `http://localhost:${devPort('functions', { env: instanceEnv(this) })}/${this.project.projectId}/${this.project.resourceZone}`
-      : `https://${this.project.resourceZone}-${this.project.projectId}.cloudfunctions.net`;
-  }
-
   getApiUrl(environment) {
     if (isLocal(this, environment)) {
       const httpsPort = envPort('https', { env: instanceEnv(this) });

@@ -8,6 +8,7 @@ The payment system follows a linear pipeline: **Intent → Webhook → On-Write 
 
 1. **Intent** (`POST /payments/intent`): Client requests a payment session. @omega.js/backend verifies the purchaser is one of this project's users (an auth user AND a user doc, [below](#a-payment-never-creates-a-user-doc)), validates the product, generates an order ID (`XXXX-XXXX-XXXX`), saves the whole checkout context to `payments-intents/{orderId}` (`status: 'pending'`), and only then delegates to the provider module (e.g., Stripe creates a Checkout Session).
    - **The intent exists before anything can send a webhook.** A provider call can set its webhook off before it returns, and the pipeline folds attribution, tracking consent, request and discount onto the order off this doc, so it is written first.
+   - It holds the list price and the currency of that moment, `unitAmount` and `currency`. The order of a thing bought once takes both from it, since what PayPal and Coinbase answer has the code off already.
    - After the call the route adds only the provider's own ids (`intentId`, `raw`) with an `update`, never the status: a webhook that beat the route has already stamped `completed`, and the route never writes over it.
    - A provider call that throws deletes the intent, preconditioned on the route's own write still being the last one, so a doc the pipeline has written since stands.
    - `test/routes/payments/checkout/intent.test.js` pins the three: `a-webhook-that-beats-the-route-still-finds-the-intent`, `a-provider-call-that-throws-deletes-the-intent-it-left` and `a-provider-call-that-throws-keeps-an-intent-the-pipeline-wrote-since`.
@@ -15,7 +16,7 @@ The payment system follows a linear pipeline: **Intent → Webhook → On-Write 
 2. **Webhook** (`POST /payments/webhook?provider=X&key=Y`): Provider sends event data. @omega.js/backend parses and categorizes the event (`subscription` or `one-time`), extracts the UID, and saves to `payments-webhooks/{eventId}` with `status: 'pending'`.
 
 3. **On-Write** (Firestore trigger on `payments-webhooks/{eventId}`): Fetches the resource from the provider API — [the only trusted source](#a-lookup-the-provider-cannot-answer-never-processes-the-payload), never the object the webhook body carried — transforms it into a unified object, detects state transitions, dispatches handlers, tracks analytics, and writes to `users/{uid}.subscription` (subscriptions) and `payments-orders/{orderId}`.
-   - An event is taken from `pending` to `processing` in one transaction (`libraries/take-job.js`), so two deliveries of it run once. The sign-up jobs and the dispute alerts are taken the same way.
+   - An event is taken from `pending` to `processing` in one transaction (`libraries/take-job.js`), so two deliveries of it run once. The sign-up jobs, the deletions of accounts and the dispute alerts are taken the same way.
 
 4. **Transitions**: the handler of a detected transition sends the order's mail. The function [waits for it](#transition-handlers), and one that fails undoes no payment. Skipped during tests unless `TEST_EXTENDED_MODE` is set.
 
@@ -95,7 +96,8 @@ The three writes an event produces (`users/{uid}.subscription` (subscriptions on
 A refund **updates** a purchase record; it does not redefine it. A one-time refund's resource is the bare charge that moved the money back — it names no product and no price — so re-deriving the order from it degraded a completed purchase to `product: 'unknown'` at price 0 and replaced the checkout `resourceId` with the charge id. The pipeline merges instead:
 
 - `unified.status` → `refunded`
-- `unified.payment.refund` → `{ amount, currency, reason, date }` (from the provider library's `getRefundDetails()`)
+- `unified.payment.refund` → `{ unitAmount, currency, reason, date }` (from the provider library's `getRefundDetails()`)
+  - A provider that names no currency answers `null` for it, and the currency of the payment that was given back stands there.
 - `unified.payment.updatedBy` → the refund event's own type and id, taken from the event: nothing is transformed from the bare charge
 - product, price, and the purchase's own `resourceId` stay exactly what the completed purchase wrote
 
@@ -106,7 +108,7 @@ A refund **updates** a purchase record; it does not redefine it. A one-time refu
 | **Stripe** | The **charge**. The one-time path's resource IS the charge. The subscription path takes the charge `placeEvent()` read (`records.charge`) and reads nothing; only placement makes a Stripe subscription refund, so one with no charge in hand throws as a broken invariant |
 | **PayPal** | The **refund's own record**: `GET /v2/payments/refunds/{id}` for `PAYMENT.CAPTURE.REFUNDED`, `GET /v1/payments/refund/{id}` for the v1 sale refunds. The sale or capture already in hand is the ORIGINAL payment — its amount is the purchase price, which a partial refund makes plainly wrong. The refund's own id rides on the parsed event as `refundId`, kept there because `resourceId` is reassigned to the sale/capture the refund reversed |
 | **Chargebee** | The **credit note**: `GET /credit_notes/{id}`, keyed by the id in the envelope. The subscription or invoice the event resolves to carries no credit-note fields at all, and the envelope's own `content.transaction` amount is no longer a fallback |
-| **Chargebee, no credit note** | The **transaction**: `GET /transactions/{id}`, keyed by `content.transaction.id` — a lookup KEY only, exactly the trust level the credit-note id has. A gateway refund issued without a credit note is a real refund, and dropping the untrusted envelope fallback without putting a trusted one in its place wrote `amount: null` onto the order and into the customer's refund email ([#534](https://github.com/omegajs-dev/omega/issues/534)). Amount comes off `transaction.amount` (cents, like the credit note's `total`); `reason` stays null, because a transaction carries no `reason_code` |
+| **Chargebee, no credit note** | The **transaction**: `GET /transactions/{id}`, keyed by `content.transaction.id`: a lookup KEY only, exactly the trust level the credit-note id has. A gateway refund issued without a credit note is a real refund, and dropping the untrusted envelope fallback without putting a trusted one in its place left the order and the customer's refund email with no amount ([#534](https://github.com/omegajs-dev/omega/issues/534)). Amount comes off `transaction.amount` (a whole number in the smallest unit, like the credit note's `total`); `reason` stays null, because a transaction carries no `reason_code` |
 | **Coinbase Commerce** | **Nothing** — there is no refund record to read, so no coinbase event is ever a refund. `getRefundDetails()` is unreachable by construction and answers with no amount rather than throwing, since throwing inside the pipeline would redeliver an event forever |
 | **Test** | Stripe's reader over the charge it already has — the fetched resource when the event resolved to the charge, otherwise the event body. Never a real Stripe lookup: there is no Stripe account behind a test-provider event to answer one |
 
@@ -155,6 +157,13 @@ A user doc is born at **signup**, behind a real Firebase auth user. A payment ev
 The seam is real, not theoretical: a QA checkout run locally against the emulator with real test-mode keys has its webhooks delivered to the **deployed** backend (the emulator has no webhook path), and `customer.subscription.created` for an emulator-only uid used to mint a LIVE `users/{uid}` holding nothing but a subscription block. Residue that predates the guards is cleaned up by the users migration, which flags exactly this shape as an orphan.
 
 - The opposite direction is mended rather than refused: a real account whose record is missing gets it with its next request ([common-operations.md](common-operations.md#an-account-always-has-its-record)), so a genuine customer never arrives at the checkout guard above without a doc.
+
+### A payment for a deleted account
+
+- [The deletion of an account](personal-data.md#the-deletion) keeps the order, the intent, the event and the dispute for the brand's books, and takes the person out of them. `owner` is `null` in each.
+- **An event that names such an order is refused**, a late refund say. The event completes with `refusal` = `{ reason: 'account-deleted' }`, one log line and no report: it is nobody's fault. Its record keeps neither the person's id nor the payment service's raw answer.
+- One that names no order cannot be told from a payment of somebody this project never had. It is refused as [above](#a-payment-never-creates-a-user-doc), with the report and the id on its record.
+- **A dispute is worked off as always**, the money given back and the brand mailed. Its record is stored without the person.
 
 ## 3-Layer Architecture
 
@@ -218,7 +227,8 @@ subscription: {
     orderId: null,                 // @omega.js/backend order ID (e.g., '1234-5678-9012')
     resourceId: null,              // provider subscription ID (e.g., 'sub_xxx')
     frequency: null,               // 'monthly' | 'annually' | 'weekly' | 'daily'
-    price: 0,                      // resolved from config (number, e.g., 4.99)
+    unitAmount: 0,                 // what is charged, a whole number in the smallest unit (499 is $4.99)
+    currency: null,                // and in what, 'USD'; null for an account that never paid
     startDate: { timestamp, timestampUNIX },
     updatedBy: {
       event: { name: null, id: null },
@@ -231,6 +241,8 @@ subscription: {
 - Each date pair a provider transform builds, and the epoch an empty date carries (`1970-01-01T00:00:00.000Z`, `0`), is `stamp(moment)` of `@omega.js/client/modules/stamp.js` ([client/modules.md](../client/modules.md#stamp-stampjs)).
   - It takes the provider's own form, a UNIX second or an ISO text, and throws on one it cannot read, so a missing field never becomes "now".
   - Inside the webhook pipeline one run's `now` is that pair, passed whole to the claim, the refund and the cart close.
+- **`payment.unitAmount` and `payment.currency` are what the payment service charges**, from its own record of the subscription ([which field of it](#what-each-record-holds)). So a person on an older price sees what they really pay, also after the brand has raised it.
+  - A record that names no single amount, a price in tiers made by hand say, gets the config's price and currency. One warning line names the subscription.
 - `payment.frequency` is the provider's billing unit read back through `@omega.js/config`'s `cadenceFor(unit)` (`month` to `monthly`): Stripe's price `recurring.interval`, Chargebee's legacy `billing_period_unit` (an Items-model subscription names its cadence in its `item_price_id`), and PayPal's plan unit after `intervalFromPaypal`.
   - A unit the table lacks throws, naming the subscription the way PayPal names its plan (`Stripe subscription "<id>": Unknown billing unit "<unit>"`, `Chargebee subscription "<id>": Unknown billing unit "<unit>"`, `PayPal plan "<id>": Unknown billing unit "<unit>"`), so the webhook fails rather than booking a subscription with no cadence.
     - Each library names its record through `libraries/payment/naming-resource.js`: `namingResource({ provider, resourceType, resourceId }, read)` returns what `read()` returns, and on its throw leads the message with the provider's registry `name`, the resource and its id, keeping the config error as `cause`. No library types a provider's display name into this refusal.
@@ -460,12 +472,13 @@ Moves a live subscription to another product and/or billing frequency without ca
 
 Guards: authenticated, `confirmed: true`, an active paid subscription with no cancellation scheduled, and a target that is a subscription product the brand sells at that frequency and is not the plan the caller is already on.
 
-Two of those refusals carry a **machine-readable code** on the `omega-properties` header's `additional.code`, the same shape the [capability gate](#capability-gating) ships under — the client branches on the code, never on the sentence:
+Three of the refusals carry a **machine-readable code** on the `omega-properties` header's `additional.code`, the same shape the [capability gate](#capability-gating) ships under. The client branches on the code, never on the sentence:
 
 | Code | When | Why it is a refusal |
 |---|---|---|
 | `already-on-plan` | Same product AND same frequency — **or** the same product when `payment.frequency` is unrecorded | A no-op costs a real provider call and a real webhook. Same product at a DIFFERENT *recorded* frequency is a real switch and stays allowed; with nothing recorded to compare, `'monthly' === undefined` is false and the no-op would sail through, so every cadence of the current product is refused until the backend records one. |
 | `cancellation-pending` | `cancellation.pending === true` | The providers swap the PRICE, never the schedule — a switch here would land the caller on a new plan still set to end at period end, silently. Undo the cancellation first. |
+| `currency-changed` | The plan is billed in another currency than the brand sells in | Stripe and Chargebee move no running plan into another currency. The sentence says to cancel, and to choose a new plan when this one has ended. It comes after "Subscription payment details not found", and the payment service is asked nothing ([the whole rule](#a-plan-in-another-currency-than-the-brands)). |
 
 **The guards never lean on the client's filtering.** The billing page hides Change while a cancellation is pending and renders the current plan disabled, but that is courtesy: the modal's own filter silently missed whenever `payment.frequency` was unrecorded, which is how a same-plan switch reached the provider in the first place ([#237](https://github.com/omegajs-dev/omega/issues/237)).
 
@@ -474,7 +487,7 @@ Two of those refusals carry a **machine-readable code** on the `omega-properties
 | Provider | How it switches |
 |---|---|
 | **Stripe** | Updates the existing subscription ITEM with the new price, `proration_behavior: 'create_prorations'` (the item's id must be sent or Stripe adds a second item instead of replacing the first) |
-| **Chargebee** | `update_for_items` with the deterministic `{itemId}-{frequency}` item price the checkout builds |
+| **Chargebee** | `update_for_items` with the deterministic item price the checkout names ([its id](#how-a-price-is-found)) |
 | **PayPal** | `revise` — PayPal's first-class plan change, prorated by its own rules |
 
 The webhook that follows fires the existing `plan-changed` transition.
@@ -491,7 +504,9 @@ The offer reaches the provider as a discount-codes `validate()` result (`librari
 
 **Claimed once.** `payments-orders/{orderId}.requests.winback` records the discount and when it was taken, and a second call is refused against that same document — an offer takeable every time the cancel dialog opens is a permanent discount nobody agreed to. That refusal carries `offer-already-claimed` on `omega-properties` (`additional.code`), because the client reads the ACCOUNT and the claim lives on the order doc, so a past claimant is pitched the offer again and the billing card needs a code to retire it on ([#310](https://github.com/omegajs-dev/omega/issues/310)). A subscription carrying no `payment.orderId` has nowhere to record the claim, so it is refused before dispatch with `offer-not-claimable` on `omega-properties` (`additional.code`) instead of being handed an offer this route cannot remember. The accept is also recorded server-side (`ctx.analytics.event('payments/winback', …)`), which is what the experiment is measured with against the existing `subscription-winback` transition baseline; the client counts offer-shown and offer-declined, which never reach a server.
 
-**Every refusal is named.** Each 400 this route returns carries a machine-readable code on `omega-properties` (`additional.code`), in refusal order: `confirmation-required`, `offer-disabled`, `no-active-subscription`, `trial-not-eligible`, `cancellation-pending`, `missing-payment-details`, `unknown-provider`, `not-supported-by-provider`, `offer-not-claimable`, `offer-already-claimed` ([#311](https://github.com/omegajs-dev/omega/issues/311)). The client pitches the offer off the ACCOUNT alone, so a state it cannot see reaches accept — and a refusal it cannot name leaves the customer in a dialog arming a retry that can never succeed. All but `confirmation-required` are dead ends for that account (the billing card's `deadEndCodes`): it retires the offer and opens the questionnaire on them, while an unconfirmed request — which the same button sending it again fixes — leaves the offer armed. The card also gates the PITCH on `subscription.payment.provider` and `payment.resourceId`, so an admin-granted or imported subscription with no provider details is never offered a discount the route could only refuse.
+**Every refusal is named.** Each 400 this route returns carries a machine-readable code on `omega-properties` (`additional.code`), in refusal order: `confirmation-required`, `offer-disabled`, `no-active-subscription`, `trial-not-eligible`, `cancellation-pending`, `missing-payment-details`, `currency-changed`, `unknown-provider`, `not-supported-by-provider`, `offer-not-claimable`, `offer-already-claimed` ([#311](https://github.com/omegajs-dev/omega/issues/311)). The client pitches the offer off the ACCOUNT alone, so a state it cannot see reaches accept, and a refusal it cannot name leaves the customer in a dialog arming a retry that can never succeed. All but `confirmation-required` are dead ends for that account (the billing card's `deadEndCodes`): it retires the offer and opens the questionnaire on them, while an unconfirmed request, which the same button sending it again fixes, leaves the offer armed. The card also gates the PITCH on `subscription.payment.provider` and `payment.resourceId`, so an admin-granted or imported subscription with no provider details is never offered a discount the route could only refuse.
+
+- **A flat offer is a sum in the brand's currency**, so a plan billed in another one is refused it with `currency-changed`, and its billing card never shows it. An offer in per cent goes to every plan.
 
 **Only Stripe and the test provider apply it.** PayPal has no coupon or discount object at all, and Chargebee has coupons but no existing plumbing that reaches a LIVE subscription with one (`update_for_items` REPLACES the subscription's items, so carrying a coupon through it would mean restating the live item set on every offer — a re-pricing risk taken for a discount). Both declare that by exporting nothing, and the billing card retires the offer for the session and opens the questionnaire on the refusal, so a subscriber on either can always still cancel.
 
@@ -525,8 +540,10 @@ Notes on the one-time branch:
 
 The refund window is 6 months on both subjects, measured from the subscription's `payment.startDate` or the order's created timestamp; an absent date cannot disqualify a refund.
 
+- The answer's `refund` is `{ unitAmount, currency, full }`: what goes back, in the currency of the payment, in capital letters. The order keeps the same three.
 - **A Stripe subscription refund** reads the latest invoice with `expand: ['payments']` and refunds the payment intent of its paid entry (a full refund names no amount), beside any that failed; an invoice with no paid entry fails with "No payment found for the latest invoice" and refunds nothing.
-- Past the full-refund days it prorates over the period on the subscription's item (`items.data[0].current_period_start` / `_end`). A missing period throws: the invoice's own period is not the one that was paid for, so it is never the stand-in.
+- **A payment older than 7 days gives back the days that are left of its period**, worked out in one place for Stripe, PayPal and Chargebee, `proratedAmount()` in `libraries/payment/refund-policy.js`.
+- At Stripe that is the period on the subscription's item (`items.data[0].current_period_start` / `_end`). A missing period throws: the invoice's own period is not the one that was paid for, so it is never the stand-in.
 
 **The one-time lane is reachable from the account page** ([#672](https://github.com/omegajs-dev/omega/issues/672)). `GET /user/orders` is the read path — `payments-orders` is admin-only to clients and a one-time purchase writes nothing to `users/{uid}`, so the route reads the caller's own orders through the admin SDK and the Firestore rules stay untouched. It hands back a SUMMARY per order (what was bought, when, for how much, its status), never the provider's raw resource, the request context or the attribution. Each summary carries `refundable`, and that answer is `libraries/payment/refund-policy.js`'s `oneTimeRefundRefusal()` — the same predicate the guards above run — so a refund button the account page offers is a refund this route accepts. The account page's Orders section lists them and its Refund section posts the picked `orderId`.
 
@@ -537,7 +554,7 @@ What the pipeline then does with the refund webhook is in [A refund merges into 
 - `POST /payments/dispute-alert` takes the early word of a dispute from Chargeblast and saves it as `payments-disputes/{alertId}`. A trigger finds the charge, gives the money back, ends the subscription and mails the brand.
 - **A dispute moves money only on the charge the alert names, or on the only charge that fits.** A charge fits when all of this is true:
   - it succeeded;
-  - it has the alert's amount and the last 4 digits of its card;
+  - it has the alert's amount, its currency and the last 4 digits of its card;
   - it was made within two days of the alert's date;
   - it belongs to the alert's PaymentIntent, when the alert names one.
 
@@ -548,9 +565,13 @@ What the pipeline then does with the refund webhook is in [A refund merges into 
 | Several that fit, or a read that fails | `failed` | `Dispute Alert: Failed` |
 
 - Nothing is refunded in the last two rows. A named charge Stripe does not have is never searched for: what a search finds then is another charge.
+- Chargeblast sends the amount as a decimal. The record holds it as `alert.unitAmount`, rounded to the digits its currency has, beside `alert.currency`.
+  - The currency is the three-letter code the alert names, in capital or small letters. Anything else counts as none, a `$` say, and the alert is in the brand's `payment.currency`.
+- **What goes back is the alert's amount, when the charge is in the alert's currency.** Else it is what is left of the charge, in the charge's own: a number in another currency says nothing of it. That can only be a charge the alert names, since a search asks for the currency.
+  - `match.amountRefunded` and `match.currency` say what went back, the currency in capital letters. The brand's mail names both sums, the alert's and that one.
 - The failed mail gives the reason, under the line `Could not be handled: look at this dispute by hand in Stripe.` Where a run fails after the refund, the mail and the dispute's record say what was done too.
 - The mail's `Method:` says how the charge was found: `charge-id`, the one the alert names, or `amount-and-card`, the only one that fits.
-- **The person** is the one [the charge's records name](#stripe-is-spoken-to-in-one-stated-api-version). A payment nobody is named on is refunded and ended all the same: `match.uid` is `null`, and the mail says `unknown`.
+- **The person** is the one [the charge's records name](#stripe-is-spoken-to-in-one-stated-api-version). The dispute's record names them as `owner`, `null` until the charge is found. A payment nobody is named on is refunded and ended all the same: `owner` stays `null`, and the mail says `unknown`.
 - **An alert is worked off once, and a plain repeat is a duplicate.** Two kinds are taken again:
   - a `failed` one with its next delivery, unless its money went back already (`actions.refund` is `success`): **a refund that was made is never made again**;
   - a `no-match` one when a later delivery names the charge or the payment.
@@ -560,15 +581,15 @@ What the pipeline then does with the refund webhook is in [A refund merges into 
 
 What each provider CAN do has one home: one capability descriptor per provider, exported by `libraries/payment/providers/index.js` (`PAYMENT_PROVIDERS`, and `paymentProvider(id)`, which answers `null` for an id no row has, the same two names @omega.js/config exports) ([#849](https://github.com/omegajs-dev/omega/issues/849)). Every backend decision about a provider reads its row, never its name, and the checkout page reads the SAME rows, so a button the page offers is a checkout the backend accepts. The rows are authored in `@omega.js/config`, because that is the one package both surfaces reach: the backend registry re-exports them under the same names, and `clientConfig()` bakes them into the browser config as `payment.capabilities` ([docs/web/index.md](../web/index.md)).
 
-| Provider | `acceptsZeroCharge` | `refundable` | `couponsHostedByProvider` | `subscriptions` | `oneTime` | `trials` |
-|---|---|---|---|---|---|---|
-| **Stripe** (`stripe`) | yes, a 100% coupon on its own page | yes | yes | yes | yes | yes |
-| **Chargebee** (`chargebee`) | yes, a 100% coupon on its own page | yes | yes | yes | yes | yes |
-| **PayPal** (`paypal`) | no | yes | no, the price is computed here | yes | yes | yes |
-| **Coinbase Commerce** (`coinbase`) | no | no | no, the price is computed here | no | yes | no |
-| **Test** (`test`) | yes | yes | yes | yes | yes | yes |
+| Provider | `acceptsZeroCharge` | `refundable` | `couponsHostedByProvider` | `subscriptions` | `oneTime` | `trials` | `currencies` |
+|---|---|---|---|---|---|---|---|
+| **Stripe** (`stripe`) | yes, a 100% coupon on its own page | yes | yes | yes | yes | yes | `null`, every one omega sells in |
+| **Chargebee** (`chargebee`) | yes, a 100% coupon on its own page | yes | yes | yes | yes | yes | `null` |
+| **PayPal** (`paypal`) | no | yes | no, the price is computed here | yes | yes | yes | a list of 22 |
+| **Coinbase Commerce** (`coinbase`) | no | no | no, the price is computed here | no | yes | no | `null` |
+| **Test** (`test`) | yes | yes | yes | yes | yes | yes | `null` |
 
-Each descriptor is `{ id, name, acceptsZeroCharge, refundable, couponsHostedByProvider, subscriptions, oneTime, trials }`; `name` is the word a refusal speaks. What reads each capability:
+Each descriptor is `{ id, name, acceptsZeroCharge, refundable, couponsHostedByProvider, subscriptions, oneTime, trials, currencies }`; `name` is the word a refusal speaks. What reads each capability:
 
 | Capability | The decision |
 |---|---|
@@ -576,7 +597,8 @@ Each descriptor is `{ id, name, acceptsZeroCharge, refundable, couponsHostedByPr
 | `refundable` | `oneTimeRefundRefusal()` in `libraries/payment/refund-policy.js` answers `provider-cannot-refund`, naming the provider, so the refund route and the account page's Orders list agree ([Refunds](#refunds)) |
 | `subscriptions`, `oneTime` | The intent route's provider gate refuses a product type the provider does not sell, 400, before an order id is minted or a provider module runs; the checkout offers the button only for the types the row sells |
 | `trials` | The intent route sells a plan without its trial on a provider with none, the same silent downgrade an ineligible buyer gets |
-| `couponsHostedByProvider` | Documents which providers take a coupon object on their own page and which are sent a price this framework computes (`applyToAmount()`); every provider's intent module is written to its row |
+| `couponsHostedByProvider` | Documents which providers take a coupon object on their own page and which are sent a price this framework computes (`afterDiscount()`); every provider's intent module is written to its row |
+| `currencies` | `takesCurrency(provider, currency)`, by which `omega manage` stops the payment service before it makes a price in a currency one provider lacks ([docs/manager/payment.md](../manager/payment.md#the-currency)) |
 
 An id with no row is an unknown provider: the intent route answers "Unknown provider" (its module load after that gate is bare, since every row has a module and a load that throws is a framework bug), `chargeableAmount()` throws (a caller passing a display name is a bug), and the refund policy leaves it to the route's own "Unknown provider". `test/payments/provider-registry.test.js` pins the parity: every file in `libraries/payment/providers/` and in the intent, webhook and refund provider folders has a row and every row a file, the subscription-only route folders (cancel, plan, portal, uncancel, winback) hold exactly the rows that sell subscriptions, and each refusal set equals the rows that say "cannot".
 
@@ -622,13 +644,13 @@ module.exports = {
 ```javascript
 module.exports = {
   async processRefund({ resourceId, uid, subscription, ctx }) {
-    return { amount, currency, full };
+    return { unitAmount, currency, full }; // the currency of the payment it gives back, in capital letters
   },
   // The ONE-TIME half. All four providers implement it, and a one-time refund is
   // always FULL: Stripe refunds the session's payment_intent, PayPal refunds the
   // completed capture, Chargebee refunds the invoice, test fabricates the webhook.
   async processOneTimeRefund({ resourceId, uid, order, ctx }) {
-    return { amount, currency, full };
+    return { unitAmount, currency, full };
   },
 };
 ```
@@ -676,13 +698,13 @@ module.exports = {
   extractResource(raw) { /* return the resource this provider's webhook envelope carries */ },
   getOrderId(resource) { /* return orderId string or null */ },
   getUid(resource) { /* return the uid the provider's record carries, or null */ },
-  async getRefundDetails(resource, options) { /* { raw, refundId, eventType, resourceType, records, ctx } → { amount, currency, reason } from provider data, linked back to `resource` */ },
+  async getRefundDetails(resource, options) { /* { raw, refundId, eventType, resourceType, records, ctx } → { unitAmount, currency, reason } from provider data, linked back to `resource`; `null` for what it does not name */ },
   // Stripe and test: settle category, resourceType, resourceId and chargeId by the provider's record
   async placeEvent(event, { raw, ctx }) { /* return { ...event, records }, placed or as it came */ },
   // Stripe, Chargebee and PayPal: throws when the provider cannot answer; only Stripe reads `records`
   async isFirstCharge(subscription, chargeId, { records, ctx }) { /* return true or false */ },
   toUnifiedSubscription(rawSubscription, options) { /* return unified object */ },
-  toUnifiedOneTime(rawResource, options) { /* return unified object */ },
+  toUnifiedOneTime(rawResource, options) { /* return unified object; `options.intent` holds the list price of the sale */ },
 };
 ```
 
@@ -711,12 +733,14 @@ Products are resolved differently per provider, but always end up matching a pro
 |-----------|-----------------|-----------|
 | **Stripe** | `sub.items.data[0].price.product` → match `product.stripe.productId` or `legacyProductIds` | `prod_xxx` |
 | **PayPal** | `sub → plan_id → plan → product_id` → match `product.paypal.productId` | PayPal catalog product ID |
+| **Chargebee** | `subscription_items[0].item_price_id` starts with `product.chargebee.itemId` and a hyphen. Of several that fit the longest wins, so `pro-plus-monthly` is `pro-plus`, also beside an item `pro`. An old plan: `plan_id` → match `legacyPlanIds` | the item id |
 | **Coinbase Commerce** | `charge.metadata.productId` → match `product.id` directly (the charge is created with our own metadata; there is no Coinbase catalog to reconcile against) | our own product id |
 | **Test** | Uses `product.stripe.productId` in Stripe-shaped data | Same as Stripe |
 
 **A product the config does not hold is a permanent failure, never another product.** Our checkout stamps the product on every resource it creates, and every provider product is configured from `payment.products`, so a miss is our own broken invariant. It throws where the product is read, and is never replaced by `basic`, `unknown` or the raw id:
 
-- The rule's one home is `libraries/payment/products.js`. Each provider keeps only its own matching, and throws `unresolvedProduct()` on a missing id, a config with no `payment.products`, or no match. `productById()` is the one-time resolver (a product id in the resource's metadata), and `resolvePrice()` lives beside it.
+- The rule's one home is `libraries/payment/products.js`. Each provider keeps only its own matching, and throws `unresolvedProduct()` on a missing id, a config with no `payment.products`, or no match. `productById()` is the one-time resolver (a product id in the resource's metadata).
+  - `resolveCharge()` beside it answers `{ unitAmount, currency }`, [what the record says was charged](#what-each-record-holds), else the config's by `resolveUnitAmount()`.
 - The failure carries `permanent: true`, so the webhook pipeline dead-letters the event on its first attempt with a `PERMANENT FAILURE` line ([above](#a-lookup-the-provider-cannot-answer-never-processes-the-payload)). Its message reads `UNRESOLVED PRODUCT: <provider> <resourceType> <resourceId> names <product id, or "no product">, which matches no config.payment.products entry`.
 - The transform runs before anything is written, so the user doc, the order and the intent are left as they were.
 - The trial-lapse sweep counts such a candidate as failed, logs it, writes nothing for that user and sweeps the next one.
@@ -737,7 +761,7 @@ The crypto provider ([#642](https://github.com/omegajs-dev/omega/issues/642)) is
 |---|---|
 | **Switch** | `payment.providers.coinbase.enabled` — the ONLY provider whose switch is an explicit `enabled` (default OFF) rather than a public datum, because its whole credential is the secret `COINBASE_COMMERCE_API_KEY` and a secret never lives in config |
 | **Auth** | `X-CC-Api-Key` + `X-CC-Version: 2018-03-22` on every call. There is no sandbox HOST — a test-mode key against the same endpoint is the test lane |
-| **Intent** | `POST /charges` with `pricing_type: 'fixed_price'`, and the buyer is redirected to the charge's `hosted_url`. A validated discount code comes off HERE (`applyToAmount`), because the price is one we compute and Coinbase has no coupon object to apply it on its own page |
+| **Intent** | `POST /charges` with `pricing_type: 'fixed_price'`, and the buyer is redirected to the charge's `hosted_url`. A validated discount code comes off HERE (`chargeableAmount()`), because the price is one we compute and Coinbase has no coupon object to apply it on its own page |
 | **Identifiers** | `charge.metadata` — a flat string map carrying `uid`, `orderId`, `productId`. There is no `custom_id` string to pack, the way PayPal needs |
 | **Resource** | `charge`, read back at `GET /charges/{id}` (the endpoint takes the id or the short code) |
 | **Status** | the LAST entry of `charge.timeline` — a charge has no status field. `COMPLETED`/`RESOLVED` → `completed`, `NEW`/`PENDING` → `pending`, `EXPIRED`/`CANCELED` → `failed`, anything else passes through lowercased |
@@ -800,7 +824,7 @@ payment: {
       type: 'subscription',
       features: { requests: 1000 },
       trial: { days: 14 },
-      prices: { monthly: 4.99, annually: 49.99 },       // Flat numbers; also supports 'weekly' and 'daily'
+      unitAmount: { monthly: 499, annually: 4999 },     // $4.99 and $49.99; also supports 'weekly' and 'daily'
       stripe: { productId: 'prod_xxx', legacyProductIds: ['prod_OLD'] },
       paypal: { productId: 'PROD-abc123' },
     },
@@ -808,7 +832,7 @@ payment: {
       id: 'credits-100',     // One-time purchase
       name: '100 Credits',
       type: 'one-time',
-      prices: { once: 9.99 },
+      unitAmount: { once: 999 },
       stripe: { productId: 'prod_yyy' },
       paypal: { productId: null },
     },
@@ -819,33 +843,73 @@ payment: {
 Key rules:
 - `features` on a product is a MAP of `<catalog id>: value` — the number is the monthly limit (`-1` unlimited), and the name, icon, definition and pacing live once in the top-level `features` catalog.
   - The retired `limits`, the per-product `features` ARRAY and the product-wide `rateLimit` are named by the brand-root `npx omega migrate`, and `--execute` moves `limits` and the ARRAY into the catalog and each product's map ([docs/shared/config.md](../shared/config.md#the-features-catalog-features-and-a-products-values--647))
-- `prices` contains **flat numbers only** — no provider-specific IDs
+- `unitAmount` holds the prices, each **a whole number in the smallest unit of `payment.currency`** and no provider's ID ([docs/shared/config.md](../shared/config.md#amounts-of-money))
+  - The keys of a product are a closed list. Any other fails the config load, naming it
 - `type` is **`subscription` or `one-time` on every product**, the free tier included
   - A product with none, or another value, fails the config load naming it ([docs/shared/config.md](../shared/config.md#validation))
   - Every reader (the intent and plan routes, each intent provider, the manager's provider sync, the pricing page, the checkout) takes it as written, with no default
-- `prices` names **only the keys the product's type sells**: a subscription its cadences (`daily`, `weekly`, `monthly`, `annually`), a one-time product `once`, which it always names
-  - Any other key, or a `prices` naming none of them, fails the config load naming the product ([docs/shared/config.md](../shared/config.md#validation))
-  - The browser reads each price through `productPrice()`, which throws naming the product when the price is not there
+- `unitAmount` names **only the keys the product's type sells**: a subscription its cadences (`daily`, `weekly`, `monthly`, `annually`), a one-time product `once`, which it always names
+  - Any other key, or a `unitAmount` naming none of them, fails the config load naming the product ([docs/shared/config.md](../shared/config.md#validation))
+  - The browser reads each price through `productAmount()`, which throws naming the product when the price is not there
 - Provider IDs live at the product level: `stripe: { productId }`, `paypal: { productId }`
 - `stripe.productId` is stable — never changes even when prices change
 - `stripe.legacyProductIds` maps old pre-migration Stripe products to this product
-- Price IDs (Stripe `price_xxx`, PayPal plan IDs) are **resolved at runtime** by matching amount + interval against active prices on the provider's product
-- `basic` product has no `prices` and no provider keys — it's the free tier
+- Price IDs (Stripe `price_xxx`, PayPal plan IDs) are **resolved at runtime** by matching interval, amount and currency against active prices on the provider's product ([how](#how-a-price-is-found))
+- `basic` product has no `unitAmount` and no provider keys: it's the free tier
 - `archived: true` stops offering a product to new subscribers while keeping it resolvable for existing ones
+
+## Selling in another currency
+
+- **A brand sells in one currency, `payment.currency`**, US dollars unless it names another ([which it can name](../shared/config.md#the-currency)). In it omega makes each price, charges the checkout and a one-time purchase, and builds a flat code and the save offer.
+  - The invoice for a guest post is in it too: `invoiceUnitAmount` in the body of `POST /handler/post`. An amount that is no whole number is a 400, before anything is made.
+- **A sale that was made keeps the currency it was made in.** Its refund, its mails, the account page, the order list and each event of the backend name that one. So a dollar plan renews in dollars at a brand that sells in euros.
+
+### What each record holds
+
+- omega writes `currency` beside every `unitAmount`, in capital letters:
+
+| Record | Field | From |
+|---|---|---|
+| `payments-intents/{id}` | `unitAmount`, `currency` | the config, at the checkout |
+| `users/{uid}.subscription.payment`, and `payments-orders/{id}.unified.payment` of a plan | `unitAmount`, `currency` | Stripe: the price of the subscription's item. PayPal: the plan's regular cycle. Chargebee: the item's `unit_price` and the subscription's `currency_code`, for an old plan `plan_unit_price` |
+| `payments-orders/{id}.unified.payment` of a thing bought once | `unitAmount`, `currency` | the intent, else the config |
+| `payments-orders/{id}.requests.refund` | `unitAmount`, `currency` | the payment service's answer |
+| `payments-disputes/{id}.alert` | `unitAmount`, `currency` | the alert, else the brand's currency |
+
+- The two always come from one place: an amount of a payment service never gets the config's currency.
+- **In the backend a record that names no currency counts as US dollars**: `currencyOf()` in `libraries/payment/money.js` says so for every reader. The account page takes the brand's currency for a plan that names none.
+
+### How a price is found
+
+- By its cadence, its amount and its currency. So 10 euros and 10 dollars are two prices, and a checkout never takes one for the other.
+- Stripe's `resolvePriceId()` and PayPal's `resolvePlanId()` read the product's list, page after page, until one fits. A PayPal plan also has to fit in its trial.
+- Chargebee's is an id, `chargebeeItemPriceId()` of `@omega.js/config`: `<item>-monthly` in dollars, and `<item>-monthly-eur` in euros.
+- `omega manage` makes them ([manager/payment.md](../manager/payment.md#the-currency)).
+
+### A plan in another currency than the brand's
+
+- **A running plan stays in its currency until it ends.** The person keeps the plan, the cancel, the refund and a save offer in per cent.
+- **It cannot be changed for another plan.** `POST /payments/plan` refuses it with `currency-changed`, the account page has no "Change plan" button, and the pricing page offers no "Switch to This Plan".
+- A flat save offer is a sum in the brand's currency. So it is neither shown nor given.
+- The monthly revenue on the admin page counts every active plan at the config's price of today, the old ones too, until they end.
 
 ## Firestore Collections
 
 | Collection | Key | Purpose |
 |---|---|---|
 | `payments-intents/{orderId}` | Order ID | Intent metadata (provider, product, status) |
-| `payments-webhooks/{eventId}` | Provider event ID | Webhook processing state + transition result + `refusal`, the stamp on an event the pipeline REFUSED to act on ([above](#a-refund-with-no-purchase-behind-it-is-refused-not-minted)). One of five reasons: `resource-not-found`, `uid-mismatch`, `refund-not-linked`, `refund-without-order`, `user-without-auth` |
+| `payments-webhooks/{eventId}` | Provider event ID | Webhook processing state + transition result + `refusal`, the stamp on an event the pipeline REFUSED to act on ([above](#a-refund-with-no-purchase-behind-it-is-refused-not-minted)). One of six reasons: `resource-not-found`, `uid-mismatch`, `refund-not-linked`, `refund-without-order`, `user-without-auth`, `account-deleted` |
 | `payments-orders/{orderId}` | Order ID | Unified order data (single source of truth for orders) |
 | `users/{uid}.subscription` | User UID | Current subscription state (subscriptions only) |
+
+- Each record names its person as [`owner`](firestore.md#the-fields-every-document-shares). The webhook pipeline writes it with an order, an intent and an account's payment, and the cancel, uncancel, refund and winback routes write it with an order. So a record that such a write makes has its person from the start.
+- A run that fails leaves the `owner` of an intent as it is. An intent it has to make has `null` there when the run knows nobody.
 
 ### The orders, for an admin
 
 - `GET /payments/orders` lists the orders of every account, the newest first, or reads one by its `id`. It answers in [the shape every list has](routes.md#the-shape-of-a-records-routes), 20 at a time unless `limit` says another number.
 - Each order is the summary its buyer sees on `GET /user/orders`, with `owner` and `resourceId`, the payment service's own id, beside it. So it holds no address, no IP and nothing that service sent.
+  - Its sum is `unitAmount` beside `currency`, the order's own. `unitAmount` is `null` where the order names none.
   - One helper makes both, `libraries/payment/order-summary.js`. Who needs the rest reads the document through [the raw database routes](firestore.md#the-raw-database-routes).
 - It has no filter. One person's orders are `GET /user/orders` with their `uid`.
 - An order with no created date is missing from the list, and reads by its `id`.
@@ -866,7 +930,10 @@ The webhook route answers the provider `200` the moment the event is stored, so 
 - A `pending` or a `processing` one only once nothing has touched it for 30 minutes. Its run was lost, which counts as a try.
 - One log line counts the events that came in longer ago, which stay as they are.
 - After **5** tries the event gets `deadLetter: true`, once and with a loud line, and is left alone: something permanent is wrong with it and it needs a human, not another pass.
-- The same sweep serves the jobs of new accounts, `users-signups` ([the steps of a sign-up](auth-hooks.md#the-steps-of-a-sign-up)). One helper holds the rule, `events/cron/helpers/job-sweep.js`.
+- The same sweep serves three more kinds of jobs. One helper holds the rule, `events/cron/helpers/job-sweep.js`:
+  - those of new accounts, `users-signups` ([the steps of a sign-up](auth-hooks.md#the-steps-of-a-sign-up));
+  - those of deleted accounts, `users-deletions` ([how a deletion runs](personal-data.md#how-the-deletion-runs)), whose second look it starts too;
+  - the [background jobs](background-jobs.md#how-a-job-ends). One that was cut off it starts once more, and a failed one it leaves alone.
 
 Reprocessing never books a payment twice: the trigger's staleness guard and its `previouslyCompleted` guard make a second pass of a finished event a no-op. A run that died between its email and its end can send that email again.
 
@@ -958,29 +1025,41 @@ Both doors enforce that: the intent side throws inside `intent/providers/test.js
 
 ### Discounts and the first charge
 
-`discountCodes.applyToAmount(amount, discount)` is the one home of the **discounted-charge** computation — `percent` maps to Stripe's `percent_off`, `amount` to its `amount_off` (dollars here, cents there) — and every place that needs "what is the customer charged today" calls it: the intent route's confirmation URL, the test provider's fabricated payloads, the analytics value resolver, and the `new-subscription` / `purchase-completed` email totals. (Promo *savings* — the amount taken off, not the amount charged — is a different quantity and stays inline at its two email sites.)
+- **What a code leaves of a price is one sum, `afterDiscount(unitAmount, discount)`** of `@omega.js/config/amounts`. It rounds half a cent up and never ends below 0.
+  - Every place that says what is charged today calls it: the checkout page, the confirmation URL, the charge at PayPal and Coinbase, the test provider's payloads, the analytics value and the two receipts. So the page and the backend name one sum, to the cent.
+  - A code is `{ percent }` or `{ unitAmount }`, Stripe's `percent_off` and `amount_off`. `GET /payments/discount` answers whichever the code has.
 
-Only the FIRST charge moves. Every code is `duration: 'once'`, so `users/{uid}.subscription.payment.price` keeps the full renewal price from config; the discount itself is recorded on the order (`order.discount`), which is what analytics reads.
+Only the FIRST charge moves. Every code is `duration: 'once'`, so `users/{uid}.subscription.payment.unitAmount` keeps the full renewal price; the discount itself is recorded on the order (`order.discount`), which is what analytics reads.
 
-**The confirmation URL's `amount` is the ROUTE's job, not a provider's** ([#239](https://github.com/omegajs-dev/omega/issues/239)). `buildConfirmationUrl()` in `routes/payments/intent/confirmation-url.js` applies the validated discount, so the number is right on every provider. That placement is load-bearing: a real provider applies its coupon on its own hosted page and never revisits this URL, so doing the math provider-side left a discounted Stripe checkout landing on the confirmation page quoting the LIST price — and the client's tracking modules read that param straight into GA4/pixel revenue. A trial quotes `$0` and a coupon takes its cut off nothing.
+**The confirmation URL's `unitAmount` is the ROUTE's job, not a provider's** ([#239](https://github.com/omegajs-dev/omega/issues/239)). `buildConfirmationUrl()` in `routes/payments/intent/confirmation-url.js` applies the validated discount, so the number is right on every provider. That placement is load-bearing: a real provider applies its coupon on its own hosted page and never revisits this URL, so doing the math provider-side left a discounted Stripe checkout landing on the confirmation page quoting the LIST price, and the client's tracking modules read that param straight into GA4/pixel revenue. A trial quotes `$0` and a coupon takes its cut off nothing.
 
 **The confirmation URL names the product TYPE** ([#668](https://github.com/omegajs-dev/omega/issues/668)). `buildConfirmationUrl()` sets `type=subscription|one-time` beside `frequency`, because the confirmation page holds nothing else about what was bought: it decides whether to WAIT for the webhook by asking whether the purchase writes account state at all, and a checkout that sent the wrong `frequency` (a one-time buy asking for `annually`) left it polling for a plan a one-time purchase never writes until it timed out, on a payment that had completed cleanly. The route also NORMALIZES what a one-time checkout bills on — `frequency` is written `once` beside `trial = false`, next to the guards, rather than taken from the caller — so the intent doc, the provider call and the confirmation URL cannot record a cadence the buyer will never be billed on. The one-time receipt names the PRODUCT in its summary row (`templates/order.js`), where it used to repeat the order id the header already prints.
 
-**Every provider charges the discounted one-time amount** ([#758](https://github.com/omegajs-dev/omega/issues/758)). The split is by what the provider's API HAS: Stripe and Chargebee hand their hosted page a real coupon object (`discounts: [{ coupon }]`, `coupon_ids: [...]`) and it comes off on their side, while a PayPal v2 Order, a Coinbase charge and the test provider's session are prices this framework computes, so those three call `applyToAmount()` on `prices.once` themselves. PayPal's one-time order did neither: it charged the list price while the confirmation URL built beside it quoted the discounted one, so a buyer with a valid code paid full price and landed on a cheaper receipt.
+**Every provider charges the discounted one-time amount** ([#758](https://github.com/omegajs-dev/omega/issues/758)). The split is by what the provider's API HAS: Stripe and Chargebee hand their hosted page a real coupon object (`discounts: [{ coupon }]`, `coupon_ids: [...]`) and it comes off on their side, while a PayPal v2 Order, a Coinbase charge and the test provider's session are prices this framework computes, so those three take the code off `unitAmount.once` themselves. PayPal's one-time order did neither: it charged the list price while the confirmation URL built beside it quoted the discounted one, so a buyer with a valid code paid full price and landed on a cheaper receipt.
 
-**A PayPal SUBSCRIPTION discounts its first period with a setup fee** ([#759](https://github.com/omegajs-dev/omega/issues/759)). PayPal's Subscriptions API has no coupon object either, and the plan the manager's payment walk created carries ONE infinite `REGULAR` billing cycle (plus a `TRIAL` cycle ahead of it when the product configures trial days), so neither shape the create call offers can move the first payment alone. `plan.billing_cycles` overrides a cycle by `sequence` and carries no `tenure_type` or `frequency`, so it cannot ADD a cheaper first cycle, and re-pricing the single cycle it can reach would ride every renewal with it; pricing a `TRIAL` cycle at the discount is worse, because `resolveTrial()` reads any TRIAL cycle as a claimed trial, which would make a PAYING subscriber read as trialing everywhere the backend asks (access revoked the instant they cancel, the winback offer refusing them). So `intent/providers/paypal.js` charges the discounted period at approval as the plan override's setup fee (`plan.payment_preferences.setup_fee`, at `applyToAmount(prices[frequency], discount)`) and tells the plan's own cycles to start one full period later (`start_time`), which leaves every renewal at the plan's list price. An undiscounted subscription is untouched (no override, no `start_time`, billing starts now), and a free trial still charges nothing today, so a code takes its cut off nothing there. One carve-out remains against Stripe and Chargebee, which attach the coupon beside the trial so it lands on the first PAID invoice: a PayPal trial checkout loses the code entirely, and it cannot follow the trial onto the first paid period without minting a per-buyer plan, which this framework does not do. The override also repeats the plan's `auto_bill_outstanding` and `payment_failure_threshold`, so a partial override can never change a discounted subscriber's retry behavior. Like the coupon builders above, this is proven on the params PayPal is asked to create; that the setup fee is collected at approval when `start_time` sits a period out is a live-sandbox item ([#212](https://github.com/omegajs-dev/omega/issues/212)).
+**A PayPal SUBSCRIPTION discounts its first period with a setup fee** ([#759](https://github.com/omegajs-dev/omega/issues/759)). PayPal's Subscriptions API has no coupon object either, and the plan the manager's payment walk created carries ONE infinite `REGULAR` billing cycle (plus a `TRIAL` cycle ahead of it when the product configures trial days), so neither shape the create call offers can move the first payment alone. `plan.billing_cycles` overrides a cycle by `sequence` and carries no `tenure_type` or `frequency`, so it cannot ADD a cheaper first cycle, and re-pricing the single cycle it can reach would ride every renewal with it; pricing a `TRIAL` cycle at the discount is worse, because `resolveTrial()` reads any TRIAL cycle as a claimed trial, which would make a PAYING subscriber read as trialing everywhere the backend asks (access revoked the instant they cancel, the winback offer refusing them). So `intent/providers/paypal.js` charges the discounted period at approval as the plan override's setup fee (`plan.payment_preferences.setup_fee`, what the code leaves of `unitAmount[frequency]`) and tells the plan's own cycles to start one full period later (`start_time`), which leaves every renewal at the plan's list price. An undiscounted subscription is untouched (no override, no `start_time`, billing starts now), and a free trial still charges nothing today, so a code takes its cut off nothing there. One carve-out remains against Stripe and Chargebee, which attach the coupon beside the trial so it lands on the first PAID invoice: a PayPal trial checkout loses the code entirely, and it cannot follow the trial onto the first paid period without minting a per-buyer plan, which this framework does not do. The override also repeats the plan's `auto_bill_outstanding` and `payment_failure_threshold`, so a partial override can never change a discounted subscriber's retry behavior. Like the coupon builders above, this is proven on the params PayPal is asked to create; that the setup fee is collected at approval when `start_time` sits a period out is a live-sandbox item ([#212](https://github.com/omegajs-dev/omega/issues/212)).
 
-**A code that covers the WHOLE price is refused, never sent as $0.00, on a provider whose row says it cannot take one** ([#786](https://github.com/omegajs-dev/omega/issues/786), [#849](https://github.com/omegajs-dev/omega/issues/849)). `chargeableAmount(listPrice, discount, { provider })` in `libraries/payment/discount-codes.js` is `applyToAmount()` with that refusal in front of it, and the refusal is the provider's `acceptsZeroCharge` capability ([Provider capabilities](#provider-capabilities)), never a list of names. The providers whose amount this framework computes call it with their id: the PayPal one-time order, the PayPal subscription's setup fee (before the plan lookup, so PayPal is not called at all) and the Coinbase charge, and neither API takes a zero amount, so `WELCOME10OFF` on anything priced at or under $10 would come back a provider 400 the buyer reads as the checkout's generic failure. The Error is coded 400, which is the one case `POST /payments/intent` answers with the provider path's own words: a 400 naming the code, the list price and the provider. Stripe and Chargebee take the $0 checkout on their own hosted page, where the coupon lives; a product priced 0 keeps each provider's existing "No price configured" fault, and a checkout TAKING A FREE TRIAL is skipped outright (`takingTrial`): nothing is charged today whatever code rides along, and the code comes off the first paid period. The checkout page hides a button on a zero total off the same row (`core/js/pages/payment/checkout/modules/state.js` in @omega.js/web), so the refusal is a backstop rather than the buyer's first news. Pinned by `test/routes/payments/checkout/zero-total.test.js`, whose every-provider case walks the registry.
+**A code that covers the WHOLE price is refused, never sent as $0.00, on a provider whose row says it cannot take one** ([#786](https://github.com/omegajs-dev/omega/issues/786), [#849](https://github.com/omegajs-dev/omega/issues/849)). `chargeableAmount(unitAmount, discount, { provider, currency })` in `libraries/payment/discount-codes.js` is `afterDiscount()` with that refusal behind it, and the refusal is the provider's `acceptsZeroCharge` capability ([Provider capabilities](#provider-capabilities)), never a list of names. The providers whose amount this framework computes call it with their id: the PayPal one-time order, the PayPal subscription's setup fee (before the plan lookup, so PayPal is not called at all) and the Coinbase charge, and neither API takes a zero amount, so `WELCOME10OFF` on anything priced at or under $10 would come back a provider 400 the buyer reads as the checkout's generic failure. The Error is coded 400, which is the one case `POST /payments/intent` answers with the provider path's own words: a 400 naming the code, the list price and the provider. Stripe and Chargebee take the $0 checkout on their own hosted page, where the coupon lives; a product priced 0 keeps each provider's existing "No price configured" fault, and a checkout TAKING A FREE TRIAL is skipped outright (`takingTrial`): nothing is charged today whatever code rides along, and the code comes off the first paid period. The checkout page hides a button on a zero total off the same row (`core/js/pages/payment/checkout/modules/state.js` in @omega.js/web), so the refusal is a backstop rather than the buyer's first news. Pinned by `test/routes/payments/checkout/zero-total.test.js`, whose every-provider case walks the registry.
 
-**A trial product carries TWIN PayPal plans, and skipping the trial is a plan choice** ([#761](https://github.com/omegajs-dev/omega/issues/761)). PayPal puts a trial on the PLAN, never on the subscribe call, so the manager's payment walk mints TWO active plans per paid interval on a product that configures `trial.days`: the trial twin (`TRIAL` cycle + `REGULAR`) and the skip-trial twin (`REGULAR` only), named `<Display> (Monthly)` and `<Display> (Monthly, no trial)`. `resolvePlanId(product, frequency, trial)` in `libraries/payment/providers/paypal.js` matches on interval + amount + `TRIAL`-cycle PRESENCE — the manager's own rule, since plan names are display only — and both callers (the checkout and the plan switch) pass the trial value they resolved, so a buyer the route refused a trial subscribes to a plan that has no free cycle on it at all. That is what makes skip-trial real: the old code "skipped" by setting `start_time` five minutes out, which left the plan's `TRIAL` cycle running anyway, so `resolveTrial()` read a PAYING customer as trialing (a cancel inside that window revoked access at once) and the discount had to carve trial products out. Both are gone: the +5 minute nudge is deleted and a returning buyer with a code gets the setup-fee discount like everyone else. A trial checkout still resolves the trial twin and still charges nothing today. **A trial product needs one manage run (`npx omega manage --service=payment`) to mint its no-trial twin** — until then a skip-trial checkout throws the plan lookup's "No active PayPal plan … without a trial cycle" rather than falling back to the trial twin and handing out a free period nobody granted. A product without trial days is unchanged: one plan per interval, one twin.
+**A trial product carries TWIN PayPal plans, and skipping the trial is a plan choice** ([#761](https://github.com/omegajs-dev/omega/issues/761)). PayPal puts a trial on the PLAN, never on the subscribe call, so the manager's payment walk mints TWO active plans per paid interval on a product that configures `trial.days`: the trial twin (`TRIAL` cycle + `REGULAR`) and the skip-trial twin (`REGULAR` only), named `<Display> (Monthly)` and `<Display> (Monthly, no trial)`. `resolvePlanId(product, frequency, trial, { currency })` in `libraries/payment/providers/paypal.js` matches on interval + amount + currency + `TRIAL`-cycle PRESENCE, the manager's own rule, since plan names are display only. Both callers (the checkout and the plan switch) pass the trial value they resolved, so a buyer the route refused a trial subscribes to a plan that has no free cycle on it at all. That is what makes skip-trial real: the old code "skipped" by setting `start_time` five minutes out, which left the plan's `TRIAL` cycle running anyway, so `resolveTrial()` read a PAYING customer as trialing (a cancel inside that window revoked access at once) and the discount had to carve trial products out. Both are gone: the +5 minute nudge is deleted and a returning buyer with a code gets the setup-fee discount like everyone else. A trial checkout still resolves the trial twin and still charges nothing today. **A trial product needs one manage run (`npx omega manage --service=payment`) to mint its no-trial twin**: until then a skip-trial checkout throws the plan lookup's "No active PayPal plan … without a trial cycle" rather than falling back to the trial twin and handing out a free period nobody granted. A product without trial days is unchanged: one plan per interval, one twin.
 
 The test provider's remaining share is the **payload it fabricates**, carrying the coupon the way Stripe reports it: a Stripe-shaped `discount` on the subscription, `amount_total` + `total_details.amount_discount` on a one-time session, and the discounted `amount_due` on a declined checkout's failed first invoice.
 
-**Both coupon shapes reach the real providers.** A code in `discount-codes.js` carries either `percent` or `amount` (flat dollars), and each provider builds its provider's own form: Stripe gets `percent_off`, or `amount_off` in CENTS with the `currency` beside it (Stripe rejects an amount coupon without one); Chargebee gets `discount_type: 'percentage'` + `discount_percentage`, or `'fixed_amount'` + `discount_amount` in the currency's minor unit + `currency_code`. Currency is `payment.currency` (default `USD`). The deterministic coupon id differs per shape (`BEM_{CODE}_{n}OFF_ONCE` vs `BEM_{CODE}_{n}AMTOFF_ONCE`) so one code can never collide with the other form, and the percent id is unchanged, so coupons already live in a brand's provider account keep resolving. Both builders are proven on the params they ask the provider to create; live-provider verification is a Stage 3 item ([#212](https://github.com/omegajs-dev/omega/issues/212)).
+- **Both coupon shapes reach the real providers**, each in its own form:
+
+| | A code in per cent | A flat code |
+|---|---|---|
+| Stripe | `percent_off` | `amount_off` with the `currency` beside it, or Stripe refuses it |
+| Chargebee | `discount_type: 'percentage'`, `discount_percentage` | `discount_type: 'fixed_amount'`, `discount_amount`, `currency_code` |
+
+- A flat code is a sum in `payment.currency`: `WELCOME10OFF` is `unitAmount: 1000`, $10.00 off, and 1,000 off in a currency without cents.
+- **The id of a coupon is made from the code, the same at both** (`couponIdOf()` in `discount-codes.js`): `BEM_WELCOME15_15OFF_ONCE`, and for a flat one `BEM_WELCOME10OFF_1000USDOFF_ONCE`. A flat one names its currency, the only one a coupon works in. Its form never changes, or the coupons a brand has would not be found.
+- The name of a flat Stripe coupon holds its amount alone, `WELCOME10OFF ($10.00 off)`, since Stripe takes 40 characters.
+- Both builders are proven on the params they ask the provider to create; live-provider verification is a Stage 3 item ([#212](https://github.com/omegajs-dev/omega/issues/212)).
 
 - Both coupon lookups ask `isAlreadyGone()` (`libraries/payment/provider-errors.js`) whether the coupon is missing, the way every other lookup does: Stripe's `resource_missing` or Chargebee's own 404 creates the coupon, and any other failure (a `StripeConnectionError`, a `Chargebee API 503`) fails the checkout with that error and creates nothing.
 
-**A `validate()` result OMITS the shape a code does not have**: it never carries `amount: undefined`, because the result is not just read, it is WRITTEN: `POST /payments/intent` persists it as `payments-intents/{orderId}.discount`, and firebase-admin refuses a document containing an undefined value, throwing synchronously and failing the checkout before any provider session is created. Readers branch with `discountCodes.promoShape(discount)` → `'percent' | 'amount' | null`. The `null` arm is not defensive padding: a discount read back off an order written before the amount field existed is `valid` with neither shape, and an order mail that throws on a missing shape is logged, never sent again, so it costs the customer their receipt.
+**A `validate()` result OMITS the shape a code does not have**: it never carries `unitAmount: undefined`, because the result is not just read, it is WRITTEN: `POST /payments/intent` persists it as `payments-intents/{orderId}.discount`, and firebase-admin refuses a document containing an undefined value, throwing synchronously and failing the checkout before any provider session is created. Readers branch with `discountCodes.promoShape(discount)` → `'percent' | 'unitAmount' | null`. The `null` arm is not defensive padding: a discount read back off an old order can be `valid` with neither shape, and an order mail that throws on a missing shape is logged, never sent again, so it costs the customer their receipt.
 
 The order email quotes the shape it was given: `promoPercent` renders "15% off", `promoAmount` renders "$10.00 off", `promoSavings` is what the code actually took off (floored at the charge — a $10 code against a $4.99 charge saves $4.99, not $10), and a shapeless discount renders no promo line at all while the totals stand at full price.
 
@@ -1011,7 +1090,7 @@ It exists because a dispute is the one payment path with no simulatable half: `s
 
 The simulation is deliberately shaped like the real thing:
 
-- the **match** is found by AMOUNT and CARD (last4 `4242`), the way Stripe's charge search is, so a mismatched alert reaches the `no-match` branch instead of being waved through on the email alone;
+- the **match** is found by AMOUNT, CURRENCY and CARD (last4 `4242`), the way Stripe's charge search is, so a mismatched alert reaches the `no-match` branch instead of being waved through on the email alone;
 - the **cancel** is not written onto the user. It writes the same synthetic `customer.subscription.deleted` pipeline document Stripe's `subscriptions.cancel()` produces, so the webhook pipeline is what revokes access — here as in production.
 
 It **refuses in production**, and that guard is load-bearing rather than decorative: the provider name comes off the alert payload, so without it a forged alert could force-cancel a real subscriber by asking for the simulation.

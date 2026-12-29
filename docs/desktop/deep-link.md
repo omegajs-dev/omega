@@ -169,7 +169,7 @@ omega.deepLink.dispatch('myapp://user/profile/42');
 ```
 
 - `test/boot/launch/link-launch.test.js` plays omega's own list of trips into the built app: over `open-url`, and over real launches with the link on their start line ([test-boot-layer.md](test-boot-layer.md)).
-- `test/main/links/deep-link.test.js` holds omega's own routes, the window, and what a second launch brings. The patterns, the order and the wait are the client's suite, `packages/client/test/runtime/deep-link.test.js`.
+- `test/main/links/deep-link.test.js` holds omega's own routes, the window, and what a second launch brings. The patterns, the order and the wait are the client's suite, `packages/client/test/runtime/links/deep-link.test.js`.
 
 ## Implementation notes
 

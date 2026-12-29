@@ -938,7 +938,8 @@ async function purgeCss(options) {
 // inlined, and no class they render waits for the deferred sheet.
 const CRITICAL_TEMPLATES = [
   path.join('_layouts', 'core', 'root.html'),
-  path.join('_layouts', '**', 'core', 'base.html'),
+  // `cover` is the frame of a page with no nav, such as the sign-in pages
+  path.join('_layouts', '**', 'core', '{base,cover}.html'),
   path.join('_includes', '**', 'sections', 'nav.html'),
   path.join('_includes', 'global', 'sections', 'app-topbar.html'),
   path.join('_includes', 'global', 'sections', 'app-sidebar.html'),
@@ -967,11 +968,16 @@ function firstPaintBands(roots) {
   }));
 }
 
-// The inline block's byte budget: just above the heaviest packaged theme, which
-// gzips to about one initial congestion window, so it arrives WITH the HTML.
-// Over budget the build warns and still ships it: a heavier theme is that
-// theme's call, not a reason to fail a consumer's build.
-const CRITICAL_MAX_BYTES = 72 * 1024;
+// Both marks a page can end up with, as PurgeCSS raw content: the visitor picks the
+// mode, so no template holds one. Content, never a safelist: a rule for one mode is
+// then kept only when the part it paints is first paint too, however a theme writes it.
+const LOOK_STAMPS = { raw: '<html data-bs-theme="dark"><html data-bs-theme="light">', extension: 'html' };
+
+// The inline block's byte budget: just above the heaviest packaged theme with the
+// rules of both modes in it, which gzips to about one initial congestion window, so it
+// arrives WITH the HTML. Over budget the build warns and still ships it: a heavier
+// theme is that theme's call, not a reason to fail a consumer's build.
+const CRITICAL_MAX_BYTES = 84 * 1024;
 
 // A page or layout sheet at or under this size ships INLINE instead of as a
 // link: a link costs a ROUND TRIP behind the HTML and the font preloads whatever
@@ -1010,6 +1016,7 @@ async function extractCriticalCss(options) {
   const content = [
     ...options.roots.flatMap((root) => CRITICAL_TEMPLATES.map((rel) => path.join(root, rel))),
     ...firstPaintBands(options.roots),
+    LOOK_STAMPS,
   ];
   const results = await new PurgeCSS().purge({
     content,
@@ -1033,10 +1040,8 @@ async function extractCriticalCss(options) {
   const css = escapeStyleText(results[0].css);
   if (Buffer.byteLength(css) > CRITICAL_MAX_BYTES) {
     const warn = options.warn || logger.warn.bind(logger);
-    warn(
-      `critical css is ${Buffer.byteLength(css)} bytes, over the ${CRITICAL_MAX_BYTES}-byte budget `
-      + '— the inlined block now costs more than the request it defers',
-    );
+    warn(`critical css is ${Buffer.byteLength(css)} bytes, over the ${CRITICAL_MAX_BYTES}-byte budget: `
+      + 'the inlined block now costs more than the request it defers');
   }
 
   return css;

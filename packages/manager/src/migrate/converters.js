@@ -3,6 +3,7 @@
  * old value into the writes that replace it, or refuses it with a reason the
  * pass prints. A row's `convert(value, at)` answers `[{ path, value, from? }]`.
  */
+const { toUnitAmount, getAtPath, keyPath, pathSteps, spellSteps } = require('@omega.js/config');
 const { isPlainObject } = require('@omega.js/config/merge');
 
 /**
@@ -85,4 +86,61 @@ function snapFormat(value) {
   return enabled === false ? false : settings;
 }
 
-module.exports = { ConvertRefused, oneWrite, unchanged, repoOwner, tokenEnvName, snapFormat };
+/**
+ * An old decimal as a `unitAmount`, in the currency its own file names: the `payment`
+ * section it sits in, then the file's root. Every price was charged in dollars until the
+ * unit changed, so a file that names none is in dollars.
+ * @param {*} decimal - The authored amount.
+ * @param {{ config: object, path: string, to: string }} at - The parsed file, the amount's
+ *   own path, and where it lands.
+ * @param {string} [holds] - The finding the amount is a part of, when it is not one itself.
+ * @returns {number}
+ * @throws {ConvertRefused} For a value that is no amount, or has more digits than the currency.
+ */
+function toUnits(decimal, { config, path, to }, holds) {
+  const steps = pathSteps(path);
+  const section = spellSteps(steps.slice(0, steps.lastIndexOf('payment') + 1));
+  const currency = getAtPath(config, keyPath(section, 'currency')) ?? getAtPath(config, 'payment.currency') ?? 'USD';
+
+  try {
+    return toUnitAmount(decimal, currency);
+  } catch (e) {
+    throw new ConvertRefused(`${e.message}: write ${to} by hand, a whole number in the smallest unit`, { path, holds });
+  }
+}
+
+/**
+ * The save offer's old `amount` as a row's `convert`.
+ * @param {*} value - The authored `payment.winback.amount`.
+ * @param {{ config: object, path: string, to: string }} at
+ * @returns {Array<{ path: string, value: number, from: string[] }>}
+ */
+function amountToUnits(value, at) {
+  return [{ path: at.to, value: toUnits(value, at), from: [at.path] }];
+}
+
+/**
+ * A product's old `prices` as a row's `convert`: each number in the smallest unit, and the
+ * one-time price's older key `amount` as `once`.
+ * @param {*} prices - The authored `payment.products[].prices`.
+ * @param {{ config: object, path: string, to: string }} at
+ * @returns {Array<{ path: string, value: object, from: string[] }>}
+ */
+function pricesToUnits(prices, { config, path, to }) {
+  if (!isPlainObject(prices)) {
+    throw new ConvertRefused(`prices is ${JSON.stringify(prices)}, not a price for each cadence: write ${to} by hand, or delete it for a free plan`);
+  }
+  if (prices.amount !== undefined && prices.once !== undefined) {
+    throw new ConvertRefused('prices holds both amount and once, and a one-time product has one price: delete one of the two by hand');
+  }
+
+  const unitAmount = Object.fromEntries(Object.entries(prices).map(([key, price]) => {
+    const name = key === 'amount' ? 'once' : key;
+
+    return [name, toUnits(price, { config, path: keyPath(path, key), to: keyPath(to, name) }, path)];
+  }));
+
+  return [{ path: to, value: unitAmount, from: [path] }];
+}
+
+module.exports = { ConvertRefused, oneWrite, unchanged, repoOwner, tokenEnvName, snapFormat, amountToUnits, pricesToUnits };

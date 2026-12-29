@@ -2,14 +2,15 @@
  * Ensure Chargebee items and item prices exist for all paid products.
  *
  * Uses the Items model (Item Family → Item → Item Price) with deterministic IDs,
- * family {brandId}, item {brandId}-{productId}, price
- * {brandId}-{productId}-{interval}: a 404 on one means "create it".
+ * family {brandId}, item {brandId}-{productId}, and a price for each cadence by
+ * chargebeeItemPriceId(): a 404 on one means "create it". A price in another
+ * currency has an id of its own, so one that running plans are on is never touched.
  *
  * Legacy plans (product.chargebee.legacyPlanIds, the pre-Items model) are only
  * reported, and one-time 'once' prices aren't managed yet.
  */
 const chalk = require('chalk').default;
-const { INTERVAL_PER_CADENCE } = require('@omega.js/config');
+const { INTERVAL_PER_CADENCE, UNNAMED_CURRENCY, chargebeeItemPriceId, moneyText } = require('@omega.js/config');
 const { upperFirst } = require('@omega.js/client/modules/text-case.js');
 const { change } = require('../../../lib/change.js');
 const { ensureProducts, notOnSale, paidProducts, productDisplayName } = require('../lib/payment-utils.js');
@@ -140,9 +141,9 @@ async function ensureItemFamily(context, familyId) {
  * Diff a Chargebee item price against desired and return the update payload. A new
  * amount goes alone; the minor fields follow on a price at the right amount.
  */
-function getPriceUpdates(price, { cents, trialDays, name }) {
-  if (price.price !== cents) {
-    return { price: cents };
+function getPriceUpdates(price, { unitAmount, trialDays, externalName }) {
+  if (price.price !== unitAmount) {
+    return { price: unitAmount };
   }
 
   const updates = {};
@@ -150,27 +151,36 @@ function getPriceUpdates(price, { cents, trialDays, name }) {
     updates.trial_period = trialDays;
     updates.trial_period_unit = 'day';
   }
-  if ((price.external_name || '') !== name) {
-    updates.external_name = name;
+  if ((price.external_name || '') !== externalName) {
+    updates.external_name = externalName;
   }
 
   return Object.keys(updates).length > 0 ? updates : null;
 }
 
 /**
- * Ensure item prices on a Chargebee item match config amounts.
- * Deterministic price IDs: {brandId}-{productId}-{interval}
+ * Chargebee's refusal of a new price, with where the owner switches a currency on when that is
+ * what it lacks. The remedy stands on a line of its own, so the summary keeps the refusal alone.
+ */
+function withCurrencyRemedy(error, currency) {
+  if (/currency/i.test(error.message)) {
+    error.message += `\n        ${currency} may not be switched on there: Settings, Configure Chargebee, Currencies`;
+  }
+  return error;
+}
+
+/**
+ * Ensure item prices on a Chargebee item match config amounts, in the brand's currency.
  */
 async function ensureItemPrices(context, product, itemId) {
   const { brandConfig, brandId, chargebeeApi: api } = context;
+  const { currency } = brandConfig.payment;
   // A dry run that would make the item has no price to read
   const existingPrices = itemId ? await api.listItemPricesForItem(itemId) : [];
   const trialDays = product.trial?.days || 0;
 
-  for (const interval of Object.keys(product.prices)) {
-    const amount = product.prices[interval];
-
-    if (!amount) {
+  for (const [interval, unitAmount] of Object.entries(product.unitAmount)) {
+    if (!unitAmount) {
       continue;
     }
 
@@ -187,41 +197,49 @@ async function ensureItemPrices(context, product, itemId) {
       throw new Error(`Chargebee does not support "${interval}" billing cycle. Use weekly, monthly, or annually instead.`);
     }
 
-    const cents = Math.round(amount * 100);
-    const priceId = `${brandId}-${product.id}-${interval}`;
-    const name = `${productDisplayName(brandConfig, product)} (${upperFirst(interval)})`;
+    const priceId = chargebeeItemPriceId(`${brandId}-${product.id}`, interval, currency);
+    const amount = moneyText(unitAmount, currency);
+    const externalName = `${productDisplayName(brandConfig, product)} (${upperFirst(interval)})`;
+    // Chargebee takes no two prices of one name, and the one in dollars keeps the name it had
+    const name = currency === UNNAMED_CURRENCY ? externalName : `${externalName} ${currency}`;
 
     const existing = existingPrices.find((p) => p.id === priceId);
     if (!existing) {
       await change(context, {
-        what: `create the price ${priceId} of $${amount}${trialDays > 0 ? ` with ${trialDays} trial days` : ''}`,
+        what: `create the price ${priceId} of ${amount}${trialDays > 0 ? ` with ${trialDays} trial days` : ''}`,
         help: notOnSale(`"${name}"`),
-        write: () => api.createItemPrice({
-          id: priceId,
-          itemId,
-          name,
-          externalName: name,
-          pricingModel: 'flat_fee',
-          price: cents,
-          currencyCode: 'USD',
-          periodUnit: mapping.period_unit,
-          period: mapping.period,
-          ...(trialDays > 0 ? { trialPeriod: trialDays, trialPeriodUnit: 'day' } : {}),
-        }),
+        write: async () => {
+          try {
+            return await api.createItemPrice({
+              id: priceId,
+              itemId,
+              name,
+              externalName,
+              pricingModel: 'flat_fee',
+              price: unitAmount,
+              currencyCode: currency,
+              periodUnit: mapping.period_unit,
+              period: mapping.period,
+              ...(trialDays > 0 ? { trialPeriod: trialDays, trialPeriodUnit: 'day' } : {}),
+            });
+          } catch (error) {
+            throw withCurrencyRemedy(error, currency);
+          }
+        },
       });
       continue;
     }
 
-    if (existing.price === cents) {
+    if (existing.price === unitAmount) {
       const statusIcon = existing.status === 'active' ? chalk.green('✓') : chalk.yellow('⚠');
-      console.log(`        ${statusIcon} ${interval}: $${amount} ${chalk.dim(priceId)}`);
+      console.log(`        ${statusIcon} ${interval}: ${amount} ${chalk.dim(priceId)}`);
     }
 
-    const updates = getPriceUpdates(existing, { cents, trialDays, name });
+    const updates = getPriceUpdates(existing, { unitAmount, trialDays, externalName });
     if (updates) {
       await change(context, {
         what: updates.price
-          ? `change the price ${priceId} from $${existing.price / 100} to $${amount}`
+          ? `change the price ${priceId} from ${moneyText(existing.price, currency)} to ${amount}`
           : `correct ${Object.keys(updates).join(', ')} of the price ${priceId}`,
         write: () => api.updateItemPrice(priceId, updates),
       });
@@ -251,7 +269,7 @@ async function logLegacyPlans(api, products) {
     try {
       const plan = await api.getPlan(legacyPlanId);
       const statusColor = plan.status === 'active' ? chalk.green : chalk.yellow;
-      const price = plan.price ? `$${plan.price / 100}` : 'N/A';
+      const price = plan.price ? moneyText(plan.price, plan.currency_code) : 'N/A';
       const period = plan.period_unit ? `/${plan.period}${plan.period_unit}` : '';
 
       console.log(`        ${chalk.green('✓')} ${chalk.dim(legacyPlanId)} → ${productId}: ${statusColor(plan.status)} ${price}${period} "${plan.name || ''}"`);

@@ -5,7 +5,8 @@
  * source of the `test/README.md` every target of that framework carries, and devkit
  * the one of a brand root's `.gitattributes`. The framework owns the Default section,
  * the copy's owner the Custom one. A copy whose Default section drifts from its source
- * was edited by hand, or never written, and fails here.
+ * was edited by hand, or never written, and fails here. So does a Realtime rules file
+ * whose omega block stayed at an older version.
  *
  * Run: npm test -- scripts/scaffold-copies.test.js
  */
@@ -17,8 +18,10 @@ const path = require('node:path');
 const ROOT = path.join(__dirname, '..');
 const { mergeLineBasedFiles, hasSectionMarkers } = require(path.join(ROOT, 'packages', 'devkit', 'src', 'merge-line-files.js'));
 const { ensureGitattributes } = require(path.join(ROOT, 'packages', 'devkit', 'src', 'gitattributes.js'));
+const { RULES_VERSION } = require(path.join(ROOT, 'packages', 'backend', 'src', 'cli', 'utils', 'compile-rules.js'));
 
 const DOC = 'test/README.md';
+const RULES_TEMPLATE = 'packages/backend/templates/database.rules.json';
 
 // Where a framework's defaults tree lives: web ships its as `scaffold/`.
 const TREES = [path.join('src', 'defaults'), 'scaffold'];
@@ -60,6 +63,15 @@ describe('scaffold-copies', () => {
       const walked = mergeLineBasedFiles(copy, bySource.get(owners[0]), 'README.md');
       assert.strictEqual(copy, walked, `${relative} drifted from its source: edit the source in its framework's defaults tree, never the copy`);
     }
+  });
+
+  test('every database.rules.json in the repo holds omega\'s block at the version a verb writes today', () => {
+    // The template's own number is a placeholder, which a verb fills in
+    const found = trackedFiles(ROOT, ['*database.rules.json'], { untracked: false }).filter((file) => file !== RULES_TEMPLATE);
+    assert.ok(found.length > 1, 'only the template found: the glob is wrong');
+
+    const versions = found.map((file) => [file, fs.readFileSync(path.join(ROOT, file), 'utf8').match(/=+ OMEGA Rules \(v([\d.]+)\) =+/)?.[1]]);
+    assert.deepStrictEqual(versions, found.map((file) => [file, RULES_VERSION]));
   });
 
   test('every in-repo brand\'s root .gitattributes is exactly what its writer writes', () => {

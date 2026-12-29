@@ -76,7 +76,8 @@ const FIXTURES = {
         orderId: 'or_123',
         resourceId: 'sub_123',
         frequency: 'monthly',
-        price: 4.99,
+        unitAmount: 499,
+        currency: 'USD',
         startDate: { timestamp: '2026-01-01T00:00:00.000Z', timestampUNIX: 1767225600 },
       },
     },
@@ -125,7 +126,7 @@ const FIXTURES = {
     subscription: {
       product: { id: null },
       status: undefined,
-      payment: { price: '4.99', frequency: 7 },
+      payment: { unitAmount: '499', currency: 840, frequency: 7 },
       trial: { claimed: 1 },
       cancellation: { pending: 0 },
     },
@@ -143,7 +144,7 @@ const FIXTURES = {
     },
     connections: { google: { 'google-sub-1': { token: 'tok', nested: { deep: true } } } },
     attribution: {
-      utm: { tags: { source: 'newsletter', campaign: 'summer' }, url: 'https://x.example' },
+      first: { tags: { utm_source: 'newsletter', utm_campaign: 'summer' }, clickIds: { gclid: 'click-1' }, url: 'https://x.example' },
     },
     unknownTopLevel: { should: 'be kept' },
     anotherUnknown: 42,

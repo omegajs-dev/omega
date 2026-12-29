@@ -16,7 +16,7 @@ blog-auto-publisher cron (daily)
   | (per entry, per article)
 resolveSources({ count: 1 }) -- unified resolver: random pick + type fallback + Firestore dedup
   |
-provider.writeArticle() -- call provider API (e.g. Ghostii: api.ghostii.ai/write/article)
+provider.writeArticle() -- call provider API (e.g. Ghostii's write/article)
   |
 provider.publishArticle() -- POST /admin/posts -> GitHub commit (passes source URL); nothing on a testing run
   |
@@ -35,7 +35,7 @@ trackContentSource() -- Firestore, ONLY for an article that was published
 | `src/omega/libraries/content/ghostii.js` | `writeArticle()`, `publishArticle()`, `blocksToPost()` -- Ghostii API client + post transform |
 | `src/omega/libraries/content/feed-parser.js` | `parseFeed()`, `extractArticleContent()` -- RSS/Atom/JSON parser + article extractor |
 | `src/omega/events/cron/daily/blog-auto-publisher.js` | Daily cron: imports from source-resolver, manages harvest loop + provider dispatch |
-| `src/omega/routes/admin/posts/post.js` | Publishing endpoint: image download + resize, GitHub commit |
+| `src/omega/routes/admin/posts/post.js` | Publishing endpoint: the checks, the pictures and the commit ([admin-post-route.md](admin-post-route.md)) |
 
 ## Source Types
 
@@ -107,7 +107,11 @@ Within a single cron run, both generated post titles AND source item titles are 
 
 Sources are marked used in `content-sources` ONLY after the article actually publishes ($brand posts get a synthetic tracking entry so recent-title dedup still sees them).
 
+- An article whose title gives an address that a post has already is not published, a 409 of [the posts route](admin-post-route.md#one-address-one-post). The run keeps its title away from the next article and goes on.
+
 ### Source picking + fallback hierarchy
+
+- A random order is an even one: each feed, and each of an entry's `links`, comes first as often as the others.
 
 Both blog and newsletter resolve through the same `resolveSources()` (source-resolver.js). Each needed source starts as a RANDOM pick from the entry's `sources` array — nothing outside the array is ever used. On failure, a strict type hierarchy applies:
 

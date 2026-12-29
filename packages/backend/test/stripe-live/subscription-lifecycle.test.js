@@ -40,19 +40,19 @@ describe('Stripe LIVE lane: real test-mode events through the real webhook door'
 
     const { config } = await emulator();
     // The check a brand actually needs: resolvePriceId() is what stands
-    // between a config price and a checkout, and it matches on interval and
-    // amount to the cent. The lane created these fixtures on the way in, so
-    // a failure here means the catalogue and the account disagree.
+    // between a config price and a checkout, and it matches on interval,
+    // currency and amount to the cent. The lane created these fixtures on the way
+    // in, so a failure here means the catalogue and the account disagree.
     const StripeLib = require('../../dist/omega/libraries/payment/providers/stripe.js');
-    const products = (config.payment?.products || []).filter((p) => p.id !== 'basic' && p.prices && !p.archived);
+    const products = (config.payment?.products || []).filter((p) => p.id !== 'basic' && p.unitAmount && !p.archived);
 
     assert.ok(products.length > 0, 'the brand configures at least one paid product to resolve');
 
     for (const product of products) {
       const type = product.type;
 
-      for (const frequency of Object.keys(product.prices)) {
-        const priceId = await StripeLib.resolvePriceId(product, type, frequency);
+      for (const frequency of Object.keys(product.unitAmount)) {
+        const priceId = await StripeLib.resolvePriceId(product, type, frequency, { currency: config.payment.currency });
 
         assert.ok(`${priceId}`.startsWith('price_'), `${product.id}/${frequency} should resolve to a Stripe price, got ${priceId}`);
       }

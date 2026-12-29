@@ -41,8 +41,7 @@ const RECEIPT = {
   event: 'confirmation',
   id: 'ORD-12345',
   type: 'subscription',
-  unified: { product: { id: 'premium', name: 'Premium' }, payment: { price: 9.99, frequency: 'monthly' } },
-  _computed: { totalToday: '9.99' },
+  unified: { product: { id: 'premium', name: 'Premium' }, payment: { unitAmount: 999, currency: 'USD', frequency: 'monthly' } },
 };
 
 // A short issue as the AI writes one, but for its intro

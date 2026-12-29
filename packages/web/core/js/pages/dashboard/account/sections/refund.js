@@ -4,6 +4,8 @@
 
 // Libraries
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
+import { moneyText } from '@omega.js/client/modules/price-text.js';
+import { shuffle } from '@omega.js/client/modules/shuffle.js';
 import omega from '@omega.js/web/runtime';
 import { event } from '__main_assets__/js/libs/analytics.js';
 import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
@@ -165,11 +167,11 @@ function formatDate(timestampUNIX) {
 }
 
 function formatAmount(order) {
-  if (typeof order.amount !== 'number') {
+  if (typeof order.unitAmount !== 'number') {
     return '';
   }
 
-  return ` — ${new Intl.NumberFormat('en-US', { style: 'currency', currency: (order.currency || 'USD').toUpperCase() }).format(order.amount)}`;
+  return ` (${moneyText(order.unitAmount, order.currency)})`;
 }
 
 // ─── Refund Form ────────────────────────────────────────────
@@ -219,9 +221,7 @@ function setupRefundForm() {
 
     // Build success message with refund details
     const refund = response.refund || {};
-    const amount = refund.amount
-      ? new Intl.NumberFormat('en-US', { style: 'currency', currency: (refund.currency || 'usd').toUpperCase() }).format(refund.amount)
-      : '';
+    const amount = refund.unitAmount ? moneyText(refund.unitAmount, refund.currency) : '';
 
     // A one-time refund cancels NOTHING — the purchase is simply reversed. Only
     // a subscription refund ends a subscription, and saying otherwise on a
@@ -250,9 +250,8 @@ function populateRefundReasons() {
     return;
   }
 
-  const reasons = [...REFUND_REASONS];
-  const other = reasons.pop(); // Remove 'Other' from the end
-  const shuffled = [...shuffleArray(reasons), other]; // Shuffle rest, append 'Other' last
+  // 'Other' stays the last
+  const shuffled = [...shuffle(REFUND_REASONS.slice(0, -1)), REFUND_REASONS[REFUND_REASONS.length - 1]];
 
   $container.innerHTML = shuffled.map((reason, i) => `
     <div class="form-check mb-2">
@@ -260,14 +259,6 @@ function populateRefundReasons() {
       <label class="form-check-label" for="refund-reason-${i}">${omega.utilities.escapeHTML(reason)}</label>
     </div>
   `).join('');
-}
-
-function shuffleArray(arr) {
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [arr[i], arr[j]] = [arr[j], arr[i]];
-  }
-  return arr;
 }
 
 // ─── Tracking ───────────────────────────────────────────────

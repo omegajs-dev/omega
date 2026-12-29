@@ -2,6 +2,7 @@
  * The order summary GET /user/orders and GET /payments/orders answer: the promise about
  * what a browser may see of an order, independent of who is asking.
  */
+const { currencyOf } = require('./money.js');
 const { oneTimeRefundRefusal } = require('./refund-policy.js');
 
 /**
@@ -32,8 +33,8 @@ function summarize(id, order) {
     // Whether the refund route would take this order: decided by the policy
     // module both sides read, never by a rule of this route's own
     refundable: !oneTimeRefundRefusal(order),
-    amount: typeof payment.price === 'number' ? payment.price : null,
-    currency: payment.currency || 'USD',
+    unitAmount: typeof payment.unitAmount === 'number' ? payment.unitAmount : null,
+    currency: currencyOf(payment),
     frequency: payment.frequency || null,
     provider: payment.provider || order.provider || null,
     date: {

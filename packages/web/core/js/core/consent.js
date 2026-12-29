@@ -12,7 +12,7 @@
 
 import { event } from '__main_assets__/js/libs/analytics.js';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
-import { getTrackingConsent, hasTrackingDecision, setTrackingConsent, clearTrackingDecision } from '__main_assets__/js/libs/tracking-consent.js';
+import { getTrackingConsent, hasTrackingDecision, setTrackingConsent } from '__main_assets__/js/libs/tracking-consent.js';
 
 // The panel's placement, config `position` → modifier class.
 const POSITIONS = {
@@ -24,7 +24,7 @@ const POSITIONS = {
 // The optional categories, in the order the panel lists them.
 const CATEGORIES = [
   { key: 'analytics', label: 'Analytics', description: 'How the site is used, so we can improve it.' },
-  { key: 'marketing', label: 'Marketing', description: 'Measuring and personalizing our ads.' },
+  { key: 'marketing', label: 'Marketing', description: 'Showing, measuring and personalizing ads.' },
 ];
 
 // How long the show/hide transition in _consent.scss runs.
@@ -299,8 +299,9 @@ function dismiss(banner, config) {
 }
 
 /**
- * The small tab a settled visitor keeps — the way back into the choice, and in
- * an opt-out region the only surface a first visit ever sees.
+ * The small tab a settled visitor keeps: the way back into the choice, and in
+ * an opt-out region the only surface a first visit ever sees. A press on it is no
+ * answer: the stored one stands until they give another.
  * @param {object} config - the resolved `client.consent.config` blob
  */
 function createTab(config) {
@@ -321,7 +322,6 @@ function createTab(config) {
   tab.addEventListener('click', () => {
     trackPolicyReopened();
     tab.remove();
-    clearTrackingDecision();
     createBanner(config);
   });
 

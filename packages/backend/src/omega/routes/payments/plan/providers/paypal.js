@@ -10,6 +10,7 @@
  */
 const isTrialing = require('../../cancel/_is-trialing.js');
 const { instanceEnv } = require('../../../../libraries/env.js');
+const { brandCurrency } = require('../../../../libraries/payment/money.js');
 const PayPalLib = require('../../../../libraries/payment/providers/paypal.js');
 
 module.exports = {
@@ -32,7 +33,7 @@ module.exports = {
     // its one plan (the trial ends, as the header says it may) instead of a
     // lookup for a plan no manage run will ever mint
     const carryTrial = isTrialing(subscription) && !!product.trial?.days;
-    const planId = await PayPalLib.resolvePlanId(product, frequency, carryTrial, { env });
+    const planId = await PayPalLib.resolvePlanId(product, frequency, carryTrial, { currency: brandCurrency(ctx.omega?.config), env });
 
     await PayPalLib.request(`/v1/billing/subscriptions/${resourceId}/revise`, {
       env,

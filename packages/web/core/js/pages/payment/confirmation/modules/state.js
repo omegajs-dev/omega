@@ -2,6 +2,7 @@
 // Minimal mutable state -- everything else is derived by buildBindingsState()
 
 import { FREQUENCIES, ONE_TIME_FREQUENCY } from '../../checkout/modules/state.js';
+import { moneyText } from '@omega.js/client/modules/price-text.js';
 
 // Minimal mutable state
 export const state = {
@@ -9,7 +10,7 @@ export const state = {
   orderId: '',
   productId: '',
   productName: '',
-  amount: 0,
+  unitAmount: 0,
   currency: 'USD',
   // What was bought, straight off the redirect the intent route builds
   // ('subscription' | 'one-time'): the one thing here that does not have to be
@@ -75,7 +76,7 @@ export function buildBindingsState() {
         // "Plan" is subscription language on a one-time buy
         itemLabel: isOneTime ? 'Item' : 'Plan',
         productName: state.productName || state.productId || 'Product',
-        total: formatCurrency(state.amount),
+        total: moneyText(state.unitAmount, state.currency),
         currency: state.currency,
       },
       subscription: {
@@ -102,10 +103,4 @@ export function buildBindingsState() {
       loaded: state.loaded,
     },
   };
-}
-
-// Format a number as currency, or return placeholder
-function formatCurrency(amount) {
-  if (amount == null || isNaN(amount)) return '$--';
-  return `$${Number(amount).toFixed(2)}`;
 }

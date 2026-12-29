@@ -31,6 +31,31 @@ function runSubscriptionCreated({ authUids, seed = {}, reporting = true }) {
   });
 }
 
+/** A purchase given back after its account was deleted: the order stays, and its owner is null */
+function runLateRefund() {
+  const order = {
+    id: ORDER_ID,
+    type: 'one-time',
+    owner: null,
+    provider: 'test',
+    resourceId: '_test-checkout',
+    unified: { product: { id: 'premium', name: 'Premium' }, status: 'completed', payment: { provider: 'test', orderId: ORDER_ID, resourceId: '_test-checkout', unitAmount: 999, currency: 'USD' } },
+  };
+
+  return runTrigger({
+    uid: UID,
+    orderId: ORDER_ID,
+    resourceId: '_test-refunded-charge',
+    eventId: EVENT_ID,
+    eventType: 'charge.refunded',
+    resourceType: 'charge',
+    category: 'one-time',
+    payload: { id: '_test-refunded-charge', object: 'charge', amount_refunded: 999, currency: 'usd', metadata: { uid: UID, orderId: ORDER_ID } },
+    authUids: [],
+    seed: { [`payments-orders/${ORDER_ID}`]: order },
+  });
+}
+
 /** The user doc of a subscriber who already exists: what an UPDATE lands on */
 function existingUser() {
   return {
@@ -105,6 +130,18 @@ describe('A payment webhook never creates a user doc for a uid with no auth user
     assert.strictEqual(store.get(`users/${UID}`)?.auth?.email, `${UID}@example.com`, 'the rest of the doc is untouched');
     assert.ok(!store.get(`payments-webhooks/${EVENT_ID}`)?.refusal, 'an update is refused nothing');
     assert.strictEqual(store.get(`payments-orders/${ORDER_ID}`)?.owner, UID, 'the order is written as before');
+  });
+
+  test('an event of an account that is deleted, whose order stays without it, is refused with no alarm and leaves no trace of the person', async () => {
+    const { store, captures } = await runLateRefund();
+    const { raw, ...event } = store.get(`payments-webhooks/${EVENT_ID}`);
+
+    assert.deepStrictEqual([event.refusal?.reason, event.status, event.owner], ['account-deleted', 'completed', null]);
+    assert.strictEqual(raw, undefined, 'the payment service\'s answer names the person');
+    assert.strictEqual(JSON.stringify(event).includes(UID), false, 'and so does the id');
+    assert.deepStrictEqual(captures, []);
+    assert.strictEqual(store.get(`payments-orders/${ORDER_ID}`).owner, null);
+    assert.ok(!store.get(`users/${UID}`), 'nor is a user doc made');
   });
 
   test('a uid WITH an auth user still gets its subscription written', async () => {

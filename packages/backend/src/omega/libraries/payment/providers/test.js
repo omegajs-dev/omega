@@ -138,18 +138,33 @@ const Test = {
   },
 
   /**
+   * The billing unit of a stored subscription, so an event about it never moves it to another
+   * cadence. A record that names no frequency has none here either.
+   */
+  intervalOf(frequency) {
+    return frequency ? intervalFor(frequency) : null;
+  },
+
+  /**
    * The `items` of a subscription this provider makes up, in the stated Stripe version's
    * shape: the period (unix seconds) and the price live on the one item, never on the
-   * subscription. `product` may be the `_test_<id>` sentinel.
+   * subscription. `product` may be the `_test_<id>` sentinel. `unitAmount` and `currency`
+   * are what the subscription charges, or null for a persona whose record names neither.
    */
-  subscriptionItems({ product, interval, periodStart, periodEnd }) {
+  subscriptionItems({ product, interval, periodStart, periodEnd, unitAmount, currency }) {
     return {
       object: 'list',
       data: [{
         object: 'subscription_item',
         current_period_start: periodStart,
         current_period_end: periodEnd,
-        price: { product: product, recurring: { interval: interval } },
+        price: {
+          product: product,
+          recurring: { interval: interval },
+          // Firestore refuses an undefined field, and the event is stored whole
+          unit_amount: unitAmount ?? null,
+          currency: currency?.toLowerCase() ?? null,
+        },
       }],
     };
   },
@@ -202,7 +217,6 @@ function buildStripeSubscriptionFromUnified(unified, resourceId, eventType, conf
 
   // Resolve the Stripe product ID from config
   // This is needed for resolveProduct() in toUnifiedSubscription() to match the correct product
-  const frequency = unified.payment?.frequency;
   const productId = unified.product?.id;
   const stripeProductId = resolveStripeProductId(productId, config);
 
@@ -213,9 +227,11 @@ function buildStripeSubscriptionFromUnified(unified, resourceId, eventType, conf
     metadata: { orderId: unified.payment?.orderId || null, uid: ownerUid || null },
     items: Test.subscriptionItems({
       product: stripeProductId,
-      interval: intervalFor(frequency),
+      interval: Test.intervalOf(unified.payment?.frequency),
       periodStart: unified.payment?.startDate?.timestampUNIX || 0,
       periodEnd: unified.expires?.timestampUNIX || 0,
+      unitAmount: unified.payment?.unitAmount,
+      currency: unified.payment?.currency,
     }),
     start_date: unified.payment?.startDate?.timestampUNIX || 0,
     cancel_at_period_end: unified.cancellation?.pending || false,

@@ -40,6 +40,15 @@ validation forever.
 **Credentials**: `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET`, on the Google sign-in
 shared by every brand of the company ([cloud.md](cloud.md#config)).
 
+## Ads for visitors from Europe
+
+- A website asks Google for ads only once the visitor allows marketing ([web/ads-system.md](../web/ads-system.md#googles-ads-wait-for-a-yes)).
+- Google asks the same of a site: without that yes ["you should not call Google's ad tag"](https://support.google.com/adsense/answer/9804260), and a site that does not follow [may get "limited" ads alone](https://www.google.com/about/company/user-consent-policy-help/).
+- **omega's banner is enough for Google's ads that are not personal, and not for personal ones.**
+  - To visitors from the EU, Iceland, Liechtenstein, Norway, the UK and Switzerland Google shows personal ads only behind a banner on [its own list](https://support.google.com/adsense/answer/13554116), and omega's is not on it.
+  - So a brand earns less from those visitors' ads, and as much as before from everybody else's.
+- omega does not tell Google which kind to show: Google picks it by itself. A brand that adds a banner of that list gets personal ads again with no change in omega.
+
 ## Gotcha
 
 AdSense lists sites at the APEX only, so an apex entry covers every subdomain of it

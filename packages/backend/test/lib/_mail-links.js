@@ -1,9 +1,14 @@
 /**
- * The links of a drawn mail, read as the mail app of whoever clicks one reads them.
- * `_`-prefixed: a helper, never a suite.
+ * The words of a drawn mail as its reader sees them, and its links, read as the mail app
+ * of whoever clicks one reads them. `_`-prefixed: a helper, never a suite.
  */
 const cheerio = require('cheerio');
 const assert = require('node:assert/strict');
+
+/** The words on the mail's page, one space between any two, those of two cells of a table too. */
+function textOf(html) {
+  return cheerio.load(html.replaceAll('<', ' <'))('body').text().replace(/\s+/g, ' ');
+}
 
 /** The address of the mail's one link whose text holds these words. It throws unless there is one. */
 function hrefOf(html, words) {
@@ -54,4 +59,4 @@ function webLinksOf(html) {
   return cheerio.load(html)('a[href^="http"]').toArray().map((node) => partsOf(node.attribs.href));
 }
 
-module.exports = { hrefOf, valuesOf, linkOf, webLinksOf };
+module.exports = { textOf, hrefOf, valuesOf, linkOf, webLinksOf };

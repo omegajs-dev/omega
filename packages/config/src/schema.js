@@ -23,22 +23,18 @@ const { LISTING_RULES } = require('./schema-listings.js');
 const { MARKETING_RULES } = require('./schema-marketing.js');
 const { NODE_RULES } = require('./schema-node.js');
 const { OVERRIDE_RULES } = require('./schema-overrides.js');
+const { PAYMENT_RULES, WINBACK_DURATIONS } = require('./schema-payment.js');
+const { RECORD_RULES } = require('./schema-records.js');
 const { STARTUP_RULES } = require('./schema-startup.js');
 const { TRANSLATION_RULES, TRANSLATION_INCLUDE_DEFAULT } = require('./schema-translation.js');
 const { USAGE_RULES } = require('./schema-usage.js');
 const { WINDOWS_SIGNING_STRATEGIES, WINDOWS_CLOUD_PROVIDERS } = require('./windows-signing.js');
 const { TARGET_TYPE_ROWS, assertTargetType } = require('./target-types.js');
 
-// The durations a winback coupon can be built for on every provider that supports the
-// offer. Stripe's 'repeating' needs a duration_in_months nothing here asks for. It lives
-// HERE, with the rule that enumerates it, so winback.js can derive from this schema
-// without a require cycle; winback.js re-exports it.
-const WINBACK_DURATIONS = ['once', 'forever'];
-
 // Where a brand hosts its SOURCE, and where a web target is SERVED from. A second
 // provider is a new entry here plus that provider's own helper, never a reshape of the
-// config. They live HERE to avoid a require cycle (the WINBACK_DURATIONS pattern above);
-// repo.js re-exports both, and every reader takes them there.
+// config. They live HERE to avoid a require cycle; repo.js re-exports both, and every
+// reader takes them there.
 const REPO_PROVIDERS = ['github'];
 const HOSTING_PROVIDERS = ['github'];
 
@@ -355,84 +351,8 @@ const SHARED_SCHEMA = [
     description: "The feature catalog: every feature DEFINED once, keyed by id, in the order every surface renders it. An entry carries name, icon (the full Font Awesome class string) and definition, plus, when the feature is METERED, a `usage` block ({ pace: 'daily' | false, mirror: ['<doc kind>'] }); an entry without one is a perk. Products name only the VALUE (payment.products[].features). Key order is row order on the pricing page and the account's usage cards.",
   },
 
-  // ── payment (role: billing; provider-discriminated) ──────────────────────
-  {
-    path:        'payment.currency',
-    type:        'string',
-    required:    false,
-    default:     'USD',
-    description: "The ISO 4217 code every price in payment.products is quoted in. One currency per brand, named wherever a price is shown or recorded: the pricing page's JSON-LD, the checkout, and the backend's order history (GET /user/orders). Defaults to 'USD'.",
-  },
-  {
-    path:        'payment.providers.stripe.publishableKey',
-    type:        'string',
-    required:    false,
-    match:       /^pk_(test|live)_/,
-    description: 'Stripe publishable key. Lives in config (not secret); the secret key stays in env.',
-  },
-  {
-    path:        'payment.providers.paypal.clientId',
-    type:        'string',
-    required:    false,
-    description: 'PayPal client ID. Lives in config; secret stays in env.',
-  },
-  {
-    path:        'payment.providers.chargebee.site',
-    type:        'string',
-    required:    false,
-    description: 'Chargebee site slug.',
-  },
-  {
-    path:        'payment.providers.coinbase.enabled',
-    type:        'boolean',
-    required:    false,
-    default:     false,
-    description: 'Coinbase Commerce (crypto) checkout, one-time purchases only. Its ONLY credential is a secret (COINBASE_COMMERCE_API_KEY), so there is no public datum to gate on: this is the switch, default OFF, because an accidental ON shows a Crypto button no key can complete.',
-  },
-  {
-    path:        'payment.products',
-    type:        'array',
-    required:    false,
-    description: 'Product catalog (@omega.js/backend-shaped: id, name, type, prices, per-provider IDs), referenceable from every target and the ONLY pricing-page source. Optional presentation fields: tagline, popular, enterprise (the talk-to-us tier: its own full-width row, never a card), hidden (still created on every provider and purchasable by id, as QA tiers and grandfathered plans are, but never rendered on the pricing page), url, and features { <catalog id>: value }, a number on a counted feature (the MONTHLY limit, -1 unlimited) or true/false/a string on a perk.',
-  },
-  {
-    path:        'payment.winback.enabled',
-    type:        'boolean',
-    required:    false,
-    default:     true,
-    description: 'The cancel-flow save offer, shown before the cancellation questionnaire. Defaults ON; false is the whole off switch, and the cancel flow goes straight to the questionnaire.',
-  },
-  {
-    path:        'payment.winback.percent',
-    type:        'integer',
-    required:    false,
-    min:         1,
-    max:         100,
-    default:     50,
-    description: 'Whole percentage off the next cycle the save offer pitches. Defaults to 50. Mutually exclusive with payment.winback.amount.',
-  },
-  {
-    path:        'payment.winback.amount',
-    type:        'number',
-    required:    false,
-    min:         0.01,
-    description: "Flat amount off the next cycle (payment.currency's major unit, e.g. 10 = $10), instead of a percentage. Mutually exclusive with payment.winback.percent.",
-  },
-  {
-    path:        'payment.winback.duration',
-    type:        'string',
-    required:    false,
-    enum:        WINBACK_DURATIONS,
-    default:     'once',
-    description: "How long the accepted offer lasts: 'once' (the next cycle only, the default) or 'forever' (a permanent price cut).",
-  },
-  {
-    path:        'payment.cartReminders.enabled',
-    type:        'boolean',
-    required:    false,
-    default:     true,
-    description: 'The five reminders for a cart left behind at the checkout. Defaults ON; false mails none, and a cart whose reminder falls due is closed, so turning it on again mails nobody about an old cart.',
-  },
+  // ── payment (role: billing; provider-discriminated): its own file ────────
+  ...PAYMENT_RULES,
 
   // ── monitoring (role: error monitoring; provider-keyed) ──────────────────
   {
@@ -483,7 +403,7 @@ const SHARED_SCHEMA = [
     required:    false,
     min:         0,
     max:         1,
-    description: 'Browser only: fraction of SESSIONS recorded as a replay, 0..1. Defaults to 0, because replay costs bandwidth and captures the DOM, so it is strictly opt-in; any value above 0 loads the replay integration.',
+    description: 'Browser only: fraction of SESSIONS recorded as a replay, 0..1. Defaults to 0.01, one visit in a hundred on purpose, with every text and picture hidden; 0 turns it off.',
   },
   {
     path:        'monitoring.providers.sentry.replaysOnErrorSampleRate',
@@ -491,7 +411,7 @@ const SHARED_SCHEMA = [
     required:    false,
     min:         0,
     max:         1,
-    description: 'Browser only: fraction of ERRORING sessions recorded as a replay, 0..1. Defaults to 0 (same opt-in gate as replaysSessionSampleRate).',
+    description: 'Browser only: fraction of ERRORING sessions recorded as a replay, 0..1. Defaults to 0.01, one such visit in a hundred on purpose; 0 turns it off.',
   },
   {
     path:        'monitoring.providers.sentry.scrubEmail',
@@ -824,7 +744,7 @@ const SHARED_SCHEMA = [
   },
 
   // ── reviews ──────────────────────────────────────────────────────────────
-  // reviews … dataRequest are brand-level sections the manager reads UNFOLDED: a
+  // reviews, marketing and blog are brand-level sections the manager reads UNFOLDED: a
   // website-only brand has no targets.backend to hold them, and adding one as a config
   // home would falsely enable the target. A targets.backend block still overrides any.
   {
@@ -850,14 +770,6 @@ const SHARED_SCHEMA = [
     type:        'object',
     required:    false,
     description: 'AI blog-content settings (Ghostii pipeline).',
-  },
-
-  // ── dataRequest ──────────────────────────────────────────────────────────
-  {
-    path:        'dataRequest',
-    type:        'object',
-    required:    false,
-    description: 'GDPR/CCPA data-request query definitions.',
   },
 
   // ── directory ────────────────────────────────────────────────────────────
@@ -1062,8 +974,8 @@ const TARGET_SCHEMAS = {
 
   // Seeded from the sandbox brand's real @omega.js/backend config.
   backend: [
-    ...OVERRIDE_RULES.backend, ...NODE_RULES.backend,
-    // reviews, marketing, blog and dataRequest live in SHARED_SCHEMA; a
+    ...OVERRIDE_RULES.backend, ...NODE_RULES.backend, ...AUTH_RULES.backend, ...USAGE_RULES, ...RECORD_RULES,
+    // reviews, marketing and blog live in SHARED_SCHEMA; a
     // targets.backend block still overrides them through the merge chain.
     {
       path:        'projectType',
@@ -1072,7 +984,6 @@ const TARGET_SCHEMAS = {
       enum:        BACKEND_PROJECT_TYPES,
       description: "How this backend RUNS and deploys. 'firebase' (default) exports Cloud Functions; 'custom' runs the same app as an Express server on `PORT` for a container host (Render & co), with no Functions deploy, no emulator lane, and the target's own `deploy` script as the publish lane. Everything else (the auth middleware, the routes, the schemas, every helper) is identical in both modes.",
     },
-    ...AUTH_RULES.backend, ...USAGE_RULES,
   ],
 
   // The per-OS key is `platforms` (avoids targets.desktop.targets).

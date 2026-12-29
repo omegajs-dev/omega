@@ -10,6 +10,7 @@
 const _ = require('lodash');
 const format = require('./anthropic-format.js');
 const { DEFAULT_MODEL, MODEL_TABLE, resolveModel } = require('../claude-models.js');
+const { createParts } = require('../parts.js');
 const { emptyTokens, buildTokens, addTokens } = require('../tokens.js');
 const env = require('../../env.js');
 const { redactTextForLog } = require('../../../helpers/log-redaction.js');
@@ -41,22 +42,25 @@ Anthropic.prototype.request = async function (options) {
     throw new Error('Anthropic API key not configured (set ANTHROPIC_API_KEY)');
   }
 
+  const timeout = options.timeout || format.DEFAULT_TIMEOUT;
+
   // The SDK is heavy, so it loads on the first Anthropic request alone
   const SDK = require('@anthropic-ai/sdk');
   const client = new SDK({
     apiKey: self.key,
     // Left undefined, the SDK reads ANTHROPIC_AUTH_TOKEN by itself and sends that login too
     authToken: null,
-    timeout: options.timeout || format.DEFAULT_TIMEOUT,
+    timeout,
   });
 
   const model = resolveModel(options, ctx);
   const requestBody = format.buildRequestBody(options, model, 'anthropic');
+  const parts = options.onPart ? createParts(options) : null;
 
   let raw;
 
   try {
-    raw = await client.messages.create(requestBody);
+    raw = await format.sendMessage(client, requestBody, { onText: parts?.text, timeout }, 'anthropic');
   } catch (e) {
     ctx?.error?.('Anthropic request failed:', redactTextForLog(e));
     throw e;
@@ -68,7 +72,10 @@ Anthropic.prototype.request = async function (options) {
 
   addTokens(self.tokens, tokens);
 
-  return { ...format.readReply(raw, { model: model.name, response: options.response }, 'anthropic'), tokens };
+  const reply = format.readReply(raw, { model: model.name, response: options.response }, 'anthropic');
+  parts?.end(reply.content);
+
+  return { ...reply, tokens };
 };
 
 // The model a request with none set asks for

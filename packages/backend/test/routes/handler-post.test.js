@@ -22,9 +22,10 @@ const SUBSCRIBER = subscribers(['handler-post-token']);
  * @param {string} [options.websiteUrl] - The instance's website address
  * @param {object} [options.images] - The brand's pictures; without it the brand writes none
  * @param {Function} [options.google] - Google's answer to a batch (_own-push.js)
+ * @param {object} [options.post] - More of the post, over POST
  * @returns {Promise<{ sent: object, batches: object[][], logs: string[] }>} The answer, what Google was handed, and the log
  */
-async function announce({ websiteUrl = 'https://acme.example', images, google } = {}) {
+async function announce({ websiteUrl = 'https://acme.example', images, google, post } = {}) {
   const res = recordingResponse();
   const { omega, ctx, logs, batches } = await ownPush({
     docs: SUBSCRIBER,
@@ -38,7 +39,7 @@ async function announce({ websiteUrl = 'https://acme.example', images, google } 
     ctx,
     omega,
     user: { authenticated: true, roles: { admin: true } },
-    data: { ...POST, invoiceNote: '', sendNotification: true },
+    data: { ...POST, invoiceNote: '', sendNotification: true, ...post },
     analytics: ctx.analytics,
   });
 
@@ -105,4 +106,19 @@ describe('POST /handler/post: the push that announces a guest post', () => {
     assert.strictEqual(batches.length, 0, 'nothing was sent');
     assert.ok(logs.some((line) => line.includes('Failed to send notification')), `the failure is logged: ${logs.join('\n')}`);
   });
+});
+
+describe('POST /handler/post: an invoice amount that is no whole number', () => {
+  for (const [named, post] of [
+    ['with-an-address-to-bill', { invoiceEmail: 'writer@example.com', invoiceUnitAmount: 70.5 }],
+    ['with-nobody-to-bill', { invoiceUnitAmount: 70.5 }],
+  ]) {
+    test(`${named}-is-a-400-before-anything-is-sent`, async () => {
+      const { sent, batches } = await announce({ post });
+
+      assert.strictEqual(sent.code, 400);
+      assert.match(sent.body, /^invoiceUnitAmount must be a whole number/);
+      assert.strictEqual(batches.length, 0, 'no push went out');
+    });
+  }
 });

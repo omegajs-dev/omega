@@ -1,5 +1,6 @@
 import _ from 'lodash';
 import powertools from 'node-powertools';
+import { toJson } from '../../../../helpers/firestore-json.js';
 import { requireAdmin } from '../../../../helpers/guards.js';
 import { errorWithCode } from '@omega.js/client/modules/error-with-code.js';
 
@@ -67,7 +68,7 @@ export default async ({ ctx, omega, user, data }) => {
       if (!exists && checkFilter(doc.data(), query.filter)) {
         docs.push({
           path: doc.ref.path,
-          data: doc.data(),
+          data: toJson(doc.data()),
         });
       }
     });

@@ -317,34 +317,29 @@ describe('ensureTarget(): the verbs scaffold the target, once, then quietly', ()
   });
 
   test('a-rule-of-the-brands-own-under-a-name-of-omegas-block-is-left-alone-and-said', async () => {
-    const contents = rulesFile({ after: '"gatherings": { ".read": false }' });
+    const contents = rulesFile({ after: '"sessions": { ".read": false }' });
 
     const { rules, warned } = await runWithRules(contents);
 
     assert.strictEqual(warned.length, 1, `one warning, got ${JSON.stringify(warned)}`);
-    assert.ok(warned[0].includes(heldTwice('gatherings')), `it names the rule, got ${warned[0]}`);
+    assert.ok(warned[0].includes(heldTwice('sessions')), `it names the rule, got ${warned[0]}`);
     assert.strictEqual(rules, contents, 'the file is byte for byte as before');
   });
 
-  test('both-names-of-omegas-block-are-said-when-both-stand-twice-on-either-side-of-it', async () => {
+  test('one-before-omegas-block-is-said-too-behind-a-rule-that-quotes-a-lone-quote', async () => {
     // The lone \" ends no string: read as one that does, it turns every quote after it the wrong way round
-    const { warned } = await runWithRules(rulesFile({
-      before: `"notes": { ".validate": "!newData.val().contains('\\"')" },\n    "sessions": { ".read": false },`,
-      after: '"gatherings": { ".read": false }',
-    }));
-    const said = warned.join('\n');
+    const { warned } = await runWithRules(rulesFile({ before: `"notes": { ".validate": "!newData.val().contains('\\"')" },\n    "sessions": { ".read": false },` }));
 
-    assert.ok(said.includes(heldTwice('sessions')), `the one before the block, got ${said}`);
-    assert.ok(said.includes(heldTwice('gatherings')), `the one after it, got ${said}`);
+    assert.ok(warned.join('\n').includes(heldTwice('sessions')), `it names the rule, got ${JSON.stringify(warned)}`);
   });
 
   test('a-name-of-omegas-block-that-is-no-second-rule-beside-it-is-not-said', async () => {
     for (const [what, after] of [
       ['a rule under another name', '"clubs": { ".read": true }'],
-      ['the name deeper down', '"clubs": { "gatherings": { ".read": true } }'],
-      ['the name in a comment', '// "gatherings": { ".read": true },\n    /* "gatherings": { ".read": true } */'],
-      ['the name in a string with a \\" before it', '".validate": "newData.child(auth.uid == \\"\\" ? \\"gatherings\\" : \\"clubs\\").exists()"'],
-      ['the name deeper down, after a string that quotes a bracket', '"clubs": { ".validate": "newData.val() != \\"}\\"", "gatherings": { ".read": true } }'],
+      ['the name deeper down', '"clubs": { "sessions": { ".read": true } }'],
+      ['the name in a comment', '// "sessions": { ".read": true },\n    /* "sessions": { ".read": true } */'],
+      ['the name in a string with a \\" before it', '".validate": "newData.child(auth.uid == \\"\\" ? \\"sessions\\" : \\"clubs\\").exists()"'],
+      ['the name deeper down, after a string that quotes a bracket', '"clubs": { ".validate": "newData.val() != \\"}\\"", "sessions": { ".read": true } }'],
     ]) {
       const { warned } = await runWithRules(rulesFile({ after }));
 
@@ -353,13 +348,13 @@ describe('ensureTarget(): the verbs scaffold the target, once, then quietly', ()
   });
 
   test('a-block-brought-up-to-date-over-a-rule-of-the-brands-own-is-said-by-the-same-run', async () => {
-    const after = '"gatherings": { ".read": false }';
-    const older = '// ========== OMEGA Rules (v1.0.0) ==========\n    "sessions": { ".write": true },\n    // ========== End OMEGA Rules ==========';
+    const after = '"sessions": { ".read": false }';
+    const older = '// ========== OMEGA Rules (v1.0.0) ==========\n    "visits": { ".write": true },\n    // ========== End OMEGA Rules ==========';
 
     const { rules, warned } = await runWithRules(rulesFile({ block: older, after }));
 
     assert.strictEqual(rules, rulesFile({ after }), 'the block is today\'s, and the brand\'s own rule stays beside it');
-    assert.ok(warned.join('\n').includes(heldTwice('gatherings')), `the run names the rule that now stands twice, got ${JSON.stringify(warned)}`);
+    assert.ok(warned.join('\n').includes(heldTwice('sessions')), `the run names the rule that now stands twice, got ${JSON.stringify(warned)}`);
   });
 
   test('the-standard-scripts-sync-to-their-defaults-on-every-run', async () => {
@@ -620,6 +615,17 @@ describe('ensureTarget(): the verbs scaffold the target, once, then quietly', ()
     } finally {
       jetpack.remove(dir);
     }
+  });
+
+  test('a-route-that-calls-a-function-by-its-raw-address-is-named-with-its-line-and-the-scaffold-goes-on', async () => {
+    const dir = seedTarget();
+    const route = path.join('src', 'routes', 'essays', 'get.js');
+    jetpack.write(path.join(dir, route), "\nfetch('https://us-central1-acme.cloudfunctions.net/essays');\n");
+
+    const { warnings, written } = await run(dir);
+
+    assert.ok(warnings.some((line) => line.includes(`${route}:2: `)), `no warning names the call: ${warnings.join(' | ')}`);
+    assert.ok(written.length > 0, 'the defaults tree is written');
   });
 
   test('every-verb-aligns-the-backends-peer-dependencies', async () => {

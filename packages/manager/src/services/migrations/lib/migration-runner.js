@@ -6,8 +6,8 @@
  * A fix gets (data, doc, db): the plain document, mutated in place as fixes
  * apply; its { id, createTime, updateTime }; { getDoc }, which reads another
  * document, and whose failure ends the migration. It returns a dot-notation update
- * map (with an optional `__logs__` array of log lines), null for a no-op, or
- * { __delete__: true, reason } to delete the document.
+ * map, null for a no-op, or { __delete__: true, reason } to delete the document. The map
+ * may hold `__logs__`, log lines, and `__notices__`, texts for a person to act on.
  */
 const { join } = require('node:path');
 const chalk = require('chalk').default;
@@ -160,15 +160,16 @@ function buildPatch(mergedUpdates) {
  *
  * @param {{ id: string, data: Object }} doc - The document as read; its data is mutated
  * @param {Object} migration - `{ firestore, fixes, validate, snapshotDir }`
- * @returns {Promise<Object>} `{ doc, before, notes, errors, deleted, patch, validation }`: `patch`
- *   null with nothing to write, `errors` what a fix could not judge, `notes` a line each, or
- *   `{ fix }` and `{ remove }`, whose words wait for the outcome. `{ doc, unread }` alone, the
- *   error, when a fix could not read another document
+ * @returns {Promise<Object>} `{ doc, before, notes, notices, errors, deleted, patch, validation }`:
+ *   `patch` null with nothing to write, `errors` what a fix could not judge, `notices` what a person
+ *   has to act on, `notes` a line each, or `{ notice }`, or `{ fix }` and `{ remove }`, whose words wait
+ *   for the outcome. `{ doc, unread }` alone, the error, when a fix could not read another document
  */
 async function judgeDocument(doc, { firestore, fixes, validate, snapshotDir }) {
   const { data } = doc;
   const before = JSON.parse(JSON.stringify(data));
   const notes = [];
+  const notices = [];
   const errors = [];
   const updates = {};
   let deleted = false;
@@ -196,8 +197,9 @@ async function judgeDocument(doc, { firestore, fixes, validate, snapshotDir }) {
         break;
       }
 
-      const { __logs__: lines, ...fields } = found;
-      notes.push(...(lines || []));
+      const { __logs__: lines, __notices__: told, ...fields } = found;
+      notes.push(...(lines || []), ...(told || []).map((notice) => ({ notice })));
+      notices.push(...(told || []));
 
       const names = Object.keys(fields);
       if (names.length === 0) {
@@ -209,6 +211,10 @@ async function judgeDocument(doc, { firestore, fixes, validate, snapshotDir }) {
           ...names.filter((name) => fields[name] === DELETE).map((name) => `-${name}`),
         ].join(', '),
       });
+      // A field set whole holds what an earlier fix wrote inside it, so that one is out of date
+      for (const older of Object.keys(updates).filter((key) => names.some((name) => key.startsWith(`${name}.`)))) {
+        delete updates[older];
+      }
       Object.assign(updates, fields);
       applyUpdates(data, fields);
     } catch (error) {
@@ -221,7 +227,7 @@ async function judgeDocument(doc, { firestore, fixes, validate, snapshotDir }) {
   const snapshot = (value) => writeJson(join(snapshotDir, `${doc.id}.json`), { before, ...value });
   if (deleted) {
     snapshot({ after: null, deleted: true });
-    return { doc, before, notes, errors, deleted, patch: null, validation: null };
+    return { doc, before, notes, notices, errors, deleted, patch: null, validation: null };
   }
 
   mergeOverlaps(updates);
@@ -229,7 +235,7 @@ async function judgeDocument(doc, { firestore, fixes, validate, snapshotDir }) {
   const validation = validate ? await validate(data, doc.id) : null;
   snapshot({ after: data, fixed, valid: validation ? validation.valid : null });
 
-  return { doc, before, notes, errors, deleted, patch: fixed ? buildPatch(updates) : null, validation };
+  return { doc, before, notes, notices, errors, deleted, patch: fixed ? buildPatch(updates) : null, validation };
 }
 
 /**
@@ -286,6 +292,9 @@ function documentLines({ notes, refusal, validation }, execute) {
   const lines = notes.map((note) => {
     if (typeof note === 'string') {
       return note;
+    }
+    if (note.notice) {
+      return `          ${chalk.yellow('⚠')} ${chalk.yellow(note.notice)}`;
     }
     const act = note.remove ? `${words.remove} (${chalk.cyan(note.remove)})` : `${words.fix} (${chalk.cyan(note.fix)})`;
     return `        ${words.color(words.mark)} ${words.color(act)}`;
@@ -346,6 +355,7 @@ async function runMigration(context, options) {
     errors: 0,
     invalidDocIds: [],
     errorDocIds: [],
+    noticeDocIds: [],
   };
   let unjudged = 0;
 
@@ -379,7 +389,7 @@ async function runMigration(context, options) {
 
     // Flush logs and update stats
     for (const entry of entries) {
-      const { doc, before, deleted, patch, refusal, validation } = entry;
+      const { doc, before, notices, deleted, patch, refusal, validation } = entry;
       const errors = [...entry.errors, ...(refusal ? [`Write failed: ${refusal.message}`] : [])];
       stats.totalDocs++;
 
@@ -398,6 +408,10 @@ async function runMigration(context, options) {
       stats.errors += errors.length;
       if (errors.length > 0) {
         stats.errorDocIds.push({ id: doc.id, errors });
+      }
+      // Nothing came of a refused document, and the run that does it names it then
+      if (notices.length > 0 && !refusal) {
+        stats.noticeDocIds.push({ id: doc.id, notices });
       }
       if (deleted && !refusal) {
         stats.docsDeleted++;
@@ -427,6 +441,7 @@ async function runMigration(context, options) {
   const named = {
     errorDocIds: stats.errorDocIds.length > 0 ? stats.errorDocIds : undefined,
     invalidDocIds: stats.invalidDocIds.length > 0 ? stats.invalidDocIds : undefined,
+    noticeDocIds: stats.noticeDocIds.length > 0 ? stats.noticeDocIds : undefined,
   };
 
   // Save summary.json
@@ -474,6 +489,10 @@ async function runMigration(context, options) {
     const invalidIds = stats.invalidDocIds.join(',');
     console.log(`    ${chalk.yellow('Review invalid:')} --ids=${invalidIds}`);
   }
+  if (stats.noticeDocIds.length > 0) {
+    const noticeIds = stats.noticeDocIds.map(({ id }) => id).join(',');
+    console.log(`    ${chalk.yellow('Settle by hand:')} --ids=${noticeIds}`);
+  }
   console.log('');
 
   const output = { [collection]: { ...counts, ...named } };
@@ -488,4 +507,39 @@ async function runMigration(context, options) {
   return { output };
 }
 
-module.exports = { runMigration, isExecute, FieldValue };
+/**
+ * Run one migration over several collections, one after another. A read that failed is
+ * credentials or permissions, which every collection after it would hit too, so it ends the
+ * run. A refused document stops none of them.
+ *
+ * @param {Object} context - Handler context, as runMigration takes it
+ * @param {Array<Object>} migrations - runMigration's options, one per collection
+ * @param {Object} [options]
+ * @param {string} [options.prefix] - Goes before each collection's name in the output, for a
+ *   collection that another migration of the same walk takes too: all outputs land in one flat map
+ * @returns {Object} As runMigration, `output` with one stats block per collection
+ */
+async function runMigrations(context, migrations, { prefix = '' } = {}) {
+  const output = {};
+  const warnings = [];
+
+  for (const migration of migrations) {
+    const result = await runMigration(context, migration);
+
+    for (const [name, stats] of Object.entries(result.output)) {
+      output[`${prefix}${name}`] = stats;
+    }
+
+    if (result.status === 'error') {
+      return { ...result, output };
+    }
+
+    if (result.status === 'warned') {
+      warnings.push(`${migration.collection}: ${result.reason}`);
+    }
+  }
+
+  return warnings.length > 0 ? { output, status: 'warned', reason: warnings.join('; ') } : { output };
+}
+
+module.exports = { runMigration, runMigrations, isExecute, FieldValue };

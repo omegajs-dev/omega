@@ -43,6 +43,11 @@ describe('filters', () => {
     assert.strictEqual(filters.omegaJsonEscape('back\\slash'), 'back\\\\slash');
   });
 
+  test('a missing value is `null` to omega_jsonify and nothing to omega_json_escape', async () => {
+    assert.strictEqual(await render('[{{ missing | omega_jsonify }}]["{{ missing | omega_json_escape }}"]'), '[null][""]');
+    assert.strictEqual(await render('"{{ cleared | omega_json_escape }}"', { cleared: null }), '""');
+  });
+
   test('omegaHash matches Ruby full-hexdigest BigInt semantics', () => {
     assert.strictEqual(filters.omegaHash('hello', 1000), 994);
     assert.strictEqual(filters.omegaHash('somiibo', 360), 305);
@@ -111,6 +116,24 @@ describe('filters', () => {
     assert.strictEqual(filters.omegaCommaify(''), '');
     assert.strictEqual(filters.omegaCommaify(null), null);
     assert.strictEqual(filters.omegaCommaify(123), '123');
+  });
+
+  test('omega_price writes a price with the cents it has, and nothing for a missing one', async () => {
+    const source = '{{ 750 | omega_price: currency }} {{ 199000 | omega_price: currency }} [{{ missing | omega_price: currency }}]';
+
+    assert.strictEqual(await render(source, { currency: 'USD' }), '7.50 1,990 []');
+    assert.strictEqual(await render('{{ 1000 | omega_price: currency }}', { currency: 'JPY' }), '1,000');
+  });
+
+  test('omega_money writes a price card\'s price in a currency, and omega_currency_sign its sign alone', async () => {
+    const written = await render('{{ 950 | omega_money: currency }} {{ 1000 | omega_money: currency }} {{ currency | omega_currency_sign }}', { currency: 'EUR' });
+
+    assert.strictEqual(written, '€9.50 €10 €');
+  });
+
+  test('omega_decimal writes a price as search engines read one: bare, with every digit its currency has', async () => {
+    assert.strictEqual(await render('{{ 750 | omega_decimal: currency }} {{ 199000 | omega_decimal: currency }}', { currency: 'USD' }), '7.50 1990.00');
+    assert.strictEqual(await render('{{ 1000 | omega_decimal: currency }}', { currency: 'JPY' }), '1000');
   });
 
   test('createIncrementReturn accumulates per registers object', () => {

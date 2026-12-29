@@ -5,7 +5,7 @@
  * relative to the repo ROOT lands outside the site and never builds.
  *
  * These run the real handlers and read the request Octokit would have sent: the
- * tree the create route commits, the file the repo-content route writes, what the
+ * tree a create and an edit commit, the file the repo-content route writes, what the
  * delete route takes away, and the workflow each dispatches. One case runs a sandbox brand
  * shaped like the monorepo's own, built in a temp dir so the suite resolves
  * inside a published install too.
@@ -19,6 +19,7 @@ const {
   ONE_WEBSITE,
   TWO_WEBSITES,
   EXISTING_POST,
+  POST_SETTINGS,
   answerOf,
   answeredAs,
   cmsOmega,
@@ -28,9 +29,10 @@ const {
   createAgainst,
   editAgainst,
   writeAgainst,
+  runAgainst,
   deleteAgainst,
 } = require('../../../lib/_cms-target-harness.js');
-const { githubRepo, headOf, isBuild, isWrite, refuse } = require('../../../lib/_github-repo.js');
+const { githubRepo, headOf, isBuild, isRepo, isWrite, refuse } = require('../../../lib/_github-repo.js');
 const { LIVE_BRAND_ID } = require('../../../lib/_live-repo.js');
 const { SNAPSHOT_REF } = require('../../../../dist/vendor/devkit/deploy.js');
 const assert = require('node:assert/strict');
@@ -39,7 +41,7 @@ const { describe, test, mkTmp, ownEnv, applyEnv } = require('@omega.js/backend/t
 // New Year's Day in UTC, still New Year's Eve in Los Angeles
 const NEW_YEAR = '2026-01-01T03:00:00.000Z';
 
-/** The tree the create route committed: `[{ path }]`. */
+/** The tree a create or an edit committed: `[{ path }]`. */
 function committedTree(calls) {
   const tree = calls.find((call) => call.url.endsWith('/git/trees'));
 
@@ -121,7 +123,7 @@ describe('CMS routes: every commit lands inside the web target', () => {
     const { sent, calls } = await editAgainst(EXISTING_POST);
 
     assert.strictEqual(sent.code, 200, `the edit should succeed, got ${sent.code}: ${JSON.stringify(sent.body)}`);
-    assert.strictEqual(writtenPath(calls), EXISTING_POST, 'its own year and folder, whatever today is');
+    assert.deepStrictEqual(committedTree(calls).map((item) => item.path), [EXISTING_POST], 'its own year and folder, whatever today is');
   });
 
   test('repo-content-writes-the-site-relative-path-inside-the-target', async () => {
@@ -243,15 +245,50 @@ describe('CMS routes: the address names the one post that is written', () => {
   }
 });
 
-describe('CMS routes: a create commits to main only when there is no master', () => {
-  test('a look for master that GitHub refuses is a 500 with the reason, and nothing is written, though there is a main', async () => {
-    const github = answeredAs(githubDouble(), headOf('master'), refuse(401, 'Bad credentials'));
-    const { sent, calls } = await createAgainst(ONE_WEBSITE, {}, { github });
+describe('CMS routes: the default branch is the one GitHub names', () => {
+  const POST = 'targets/web/src/_posts/2026/guest/2026-01-14-a-post.md';
+  const REST = { 'README.md': 'The brand.' };
 
-    assert.strictEqual(sent.code, 500, JSON.stringify(sent.body));
-    assert.ok(sent.body.includes('Bad credentials'), sent.body);
-    assert.deepStrictEqual(calls.filter(isWrite), []);
-  });
+  for (const [named, branch, beside] of [
+    ['main, with an old master beside it', 'main', 'master'],
+    ['master, with a main beside it', 'master', 'main'],
+    ['one of another name', 'trunk', null],
+  ]) {
+    test(`${named}: a post is made, read, edited and deleted there, and on the deploy branch`, async () => {
+      const github = githubRepo({ [branch]: REST, ...(beside && { [beside]: REST }), [SNAPSHOT_REF]: REST });
+      const head = beside && github.head(beside);
+      const ask = async (file, data) => {
+        const { code, body } = answerOf(await runAgainst(file, ONE_WEBSITE, data, { github }));
+        assert.strictEqual(code, 200, `${file}: ${JSON.stringify(body)}`);
+
+        return body;
+      };
+      const holds = () => [branch, SNAPSHOT_REF].map((name) => github.files(name)[POST]?.split('---\n').pop().trim());
+
+      await ask('admin/posts/post.js', POST_SETTINGS);
+      assert.deepStrictEqual(holds(), Array(2).fill('The body of the post.'));
+
+      const url = 'https://acme.com/blog/a-post';
+      await ask('admin/posts/put.js', { url, body: 'The new words.' });
+      assert.deepStrictEqual(holds(), Array(2).fill('The new words.'));
+      assert.strictEqual((await ask('content/posts/get.js', { url })).body, 'The new words.');
+
+      assert.strictEqual((await ask('admin/posts/delete.js', { path: POST })).deleted, true);
+      assert.deepStrictEqual([branch, SNAPSHOT_REF].map(github.files), [REST, REST]);
+      assert.strictEqual(beside && github.head(beside), head, 'the other branch is no part of it');
+    });
+  }
+
+  for (const [named, matches] of [['name', isRepo], ['head', headOf('main')]]) {
+    test(`its ${named}, which GitHub refuses to say, is a 500 with the reason, and nothing is written`, async () => {
+      const github = answeredAs(githubDouble(), matches, refuse(401, 'Bad credentials'));
+      const { sent, calls } = await createAgainst(ONE_WEBSITE, {}, { github });
+
+      assert.strictEqual(sent.code, 500, JSON.stringify(sent.body));
+      assert.ok(sent.body.includes('Bad credentials'), sent.body);
+      assert.deepStrictEqual(calls.filter(isWrite), []);
+    });
+  }
 });
 
 describe('CMS routes: the file a create writes', () => {
@@ -297,6 +334,15 @@ describe('CMS routes: the file a create writes', () => {
     // A delete finds the post's pictures by the id, which one unreadable word would hide
     assert.deepStrictEqual({ title, description, author, source, id }, { ...words, id: 1234 });
   });
+
+  for (const field of ['title', 'description']) {
+    test(`a ${field} of blanks alone is none: a 400, and nothing is written`, async () => {
+      const { sent, calls } = await createAgainst(ONE_WEBSITE, { [field]: ' \t ' });
+
+      assert.strictEqual(sent.code, 400, JSON.stringify(sent.body));
+      assert.deepStrictEqual(calls.filter(isWrite), []);
+    });
+  }
 });
 
 describe('CMS routes: only a "# <title>" heading line of its own leaves the body', () => {
@@ -310,8 +356,8 @@ describe('CMS routes: only a "# <title>" heading line of its own leaves the body
     ['a title holding regex characters is matched as written', ['create', 'edit'], 'What (is', '# What (is\n\nThe body.', 'The body.'],
     ['a heading that only starts with the title stays', ['create', 'edit'], 'A Post', '# A Post Mortem\n\nThe body.', '# A Post Mortem\n\nThe body.'],
     ['a section heading repeating the title stays', ['create', 'edit'], 'Intro', '## Intro\n\nThe body.', '## Intro\n\nThe body.'],
-    // A title left out resolves to '', and a create without one is refused
-    ['no title strips nothing', ['edit'], '', '## Intro\n\nThe body.', '## Intro\n\nThe body.'],
+    // A create without one is refused. The edited post is named "A Post"
+    ['no title strips nothing', ['edit'], undefined, '# A Post\n\nThe body.', '# A Post\n\nThe body.'],
   ]) {
     for (const route of routes) {
       test(`${route}: ${named}`, async () => {

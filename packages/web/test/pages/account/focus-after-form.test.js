@@ -1,12 +1,15 @@
 /**
  * Where the keyboard goes on once a form of the account page has taken itself away: a data
  * request sent or withdrawn, an account disconnected. The words that took the form's place get
- * the focus, or a keyboard starts again at the top of the page.
+ * the focus, or a keyboard starts again at the top of the page. And the one form that has the
+ * browser save a file instead, the download of a person's data.
  *
  * The real sections over their own markup, the backend's answers on the routes.
  */
 const assert = require('node:assert/strict');
-const { describe, test, SPAWN_TIMEOUT } = require('@omega.js/web/test');
+const path = require('node:path');
+const jetpack = require('fs-jetpack');
+const { describe, test, happensWithin, mkTmp, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const { accountPage, connectionsPage, sectionModule } = require('../../lib/account-page.js');
 const { accountSection } = require('../../lib/account-markup.js');
 
@@ -17,8 +20,8 @@ const HIDES = { content: '.d-none { display: none !important; }' };
 
 const PENDING = { id: 'r1', status: 'pending', metadata: { created: { timestamp: '2026-03-05T12:00:00.000Z' } } };
 
-/** The data request section of a person with this request, open; one that is sent is answered once `arrived` is. */
-async function dataRequest(request, arrived = Promise.resolve()) {
+/** The data request section of a person with this request, open; one that is sent is answered once `arrived` is, and `routes` are answers beside those. */
+async function dataRequest(request, { arrived = Promise.resolve(), routes = {} } = {}) {
   const opened = await accountPage({
     html: await accountSection('data-request'),
     modules: { section: sectionModule('data-request') },
@@ -26,6 +29,7 @@ async function dataRequest(request, arrived = Promise.resolve()) {
       'GET /omega/user/data-request': { json: { request } },
       'POST /omega/user/data-request': async () => { await arrived; return { json: { request: PENDING } }; },
       'DELETE /omega/user/data-request': { json: { success: true } },
+      ...routes,
     },
   });
   await opened.page.addStyleTag(HIDES);
@@ -66,7 +70,7 @@ describe('account-focus-after-form', () => {
 
   test('a data request that was sent, by a person who went on to something else meanwhile: the focus stays there', async () => {
     const { promise: arrived, resolve: arrive } = Promise.withResolvers();
-    const { page } = await dataRequest(null, arrived);
+    const { page } = await dataRequest(null, { arrived });
     await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<a href="#" id="elsewhere">Elsewhere</a>'));
 
     await send(page);
@@ -100,5 +104,45 @@ describe('account-focus-after-form', () => {
 
     await page.waitForSelector('#connection-google-sub-alpha', { hidden: true, ...wait });
     await focusIsOn(t, page, 'google-connection-description');
+  });
+});
+
+describe('the download of a person\'s data', () => {
+  const READY = { ...PENDING, id: 'r2', status: 'completed' };
+  const DOWNLOAD = 'GET /omega/user/data-request/download';
+  const FORM = '#data-request-download-form';
+  const FILE = 'https://storage.test/ada/r2.json';
+  const ANSWER = { json: { request: READY, url: `${FILE}?signature=of-the-case` } };
+
+  // The file as the storage hands it out: to be saved, under a name of its own
+  const NAME = 'my-data-2026-03-05.json';
+  const DATA = JSON.stringify({ essays: [{ id: 'a', title: 'Bees' }] });
+  const stored = { [`GET ${FILE}`]: { body: DATA, headers: { 'Content-Type': 'application/json', 'Content-Disposition': `attachment; filename="${NAME}"` } } };
+
+  test('has the browser save the file behind the link, and the form says that it is done', async (t) => {
+    const folder = mkTmp('omega-data-');
+    const { page, requests } = await dataRequest(READY, { routes: { [DOWNLOAD]: ANSWER, ...stored } });
+    const chrome = await page.createCDPSession();
+    await chrome.send('Browser.setDownloadBehavior', { behavior: 'allow', browserContextId: page.browserContext().id, downloadPath: folder });
+
+    await press(page, FORM);
+
+    await t.waitFor(() => assert.strictEqual(requests(DOWNLOAD).length, 1), wait);
+    await page.waitForSelector(`${FORM}:not([data-form-state="submitting"])`, wait);
+    assert.strictEqual(await page.$eval(`${FORM} .button-text`, ($text) => $text.textContent), 'Downloaded!');
+    await t.waitFor(() => assert.strictEqual(jetpack.read(path.join(folder, NAME)), DATA), wait);
+  });
+
+  test('opens nothing when somebody else has signed in before the link came', async (t) => {
+    const { promise: arrived, resolve: arrive } = Promise.withResolvers();
+    const { page, call, requests } = await dataRequest(READY, { routes: { [DOWNLOAD]: async () => { await arrived; return ANSWER; }, ...stored } });
+
+    await press(page, FORM);
+    await t.waitFor(() => assert.strictEqual(requests(DOWNLOAD).length, 1), wait);
+    await call(({ account }) => { account.signedIn({}, { uid: 'u2' }); });
+    arrive();
+    await page.waitForSelector(`${FORM}:not([data-form-state="submitting"])`, wait);
+
+    assert.strictEqual(await happensWithin(t, () => assert.notDeepStrictEqual(requests(`GET ${FILE}`), []), { timeout: 750, interval: 50 }), false);
   });
 });

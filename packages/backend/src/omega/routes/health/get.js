@@ -22,7 +22,7 @@ export default async ({ ctx, omega, user }) => {
   // the value as it is now.
   try {
     const projectDir = path.dirname(omega.cwd);
-    const data = readTestMode(projectDir);
+    const data = readTestMode(projectDir, { env });
     applyEnvFromFile(data, { env });
   } catch (e) {
     // Non-fatal: if the file can't be read, fall through to whatever

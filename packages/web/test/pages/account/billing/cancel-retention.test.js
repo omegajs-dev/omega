@@ -21,7 +21,7 @@ const NO_OFFER = { payment: paymentConfig({ enabled: false }) };
 
 // A paid cancel the save offer cannot be made to: no provider details for the
 // apply route to reach. Paid, active, cancellable, and never met with silence.
-const UNREACHABLE = paidAccount({ payment: { frequency: 'monthly', price: 10 } });
+const UNREACHABLE = paidAccount({ payment: { frequency: 'monthly', unitAmount: 1000, currency: 'USD' } });
 
 // Which of the three dialogs the state says is owed. The gates are mutually
 // exclusive by construction, so this reads as a list and every assertion below

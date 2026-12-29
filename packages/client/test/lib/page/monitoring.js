@@ -33,6 +33,12 @@ export async function rejectUncaught(message) {
   await heard;
 }
 
+/** Whether the visit is being recorded, and whether the tab still holds the mark Sentry knows a recorded one by. */
+export const recording = (omega) => ({
+  runs: omega.sentry.Sentry.getReplay()?.getRecordingMode() !== undefined,
+  marked: sessionStorage.getItem('sentryReplaySession') !== null,
+});
+
 /** The page's early-error buffer: its length, null when there is none. */
 export const buffered = () => window.__OMEGA_EARLY_ERRORS?.length ?? null;
 

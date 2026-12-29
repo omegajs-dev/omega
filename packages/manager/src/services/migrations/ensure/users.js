@@ -1,11 +1,12 @@
 /**
  * Users collection migration: converges every user document to the
  * @omega.js/account user schema, whose record, validation shape and null
- * defaults lib/user-schema.js derives. Fix order is load-bearing: the moves and
- * the consent/attribution backfills run ahead of the defaults backfill, which
- * would otherwise write the empty values they read; dynamic values
- * (affiliate.code, api.*) are minted per document after it. One company's
- * historical damage repairs stay in omega-manager: this converges the schema.
+ * defaults lib/user-schema.js derives. It converts the record whole, its payment
+ * service included. Fix order is load-bearing: the moves and the
+ * consent/attribution backfills run ahead of the defaults backfill, which would
+ * otherwise write the empty values they read; dynamic values (affiliate.code,
+ * api.*) are minted per document after it. One company's historical damage
+ * repairs stay in omega-manager: this converges the schema.
  */
 const { randomUUID, randomBytes } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
@@ -13,11 +14,13 @@ const { isDeepStrictEqual } = require('node:util');
 const chalk = require('chalk').default;
 const { OVERRIDES_KEY } = require('@omega.js/account/features');
 const { stamp } = require('@omega.js/account/stamp');
-const { upperFirst } = require('@omega.js/client/modules/text-case.js');
 const { getAtPath } = require('@omega.js/config');
 const { deepMerge, isPlainObject } = require('@omega.js/config/merge');
 
 const { runMigration, isExecute, FieldValue } = require('../lib/migration-runner.js');
+const { accountFaults } = require('../lib/account-faults.js');
+const { createSubscriptionFixes } = require('../lib/subscription-fixes.js');
+const { createUnitAmountFix } = require('../lib/unit-amount.js');
 const { createMetadataFix } = require('../lib/ensure-metadata.js');
 const { validateDocument } = require('../lib/schema-validator.js');
 const { createSanitizeFix } = require('../lib/sanitize-strings.js');
@@ -57,6 +60,11 @@ function isOneLevelConnection(entry) {
   return typeof entry.type === 'string' && !!entry.token && typeof entry.token === 'object';
 }
 
+/** Whether one provider's `connections` entry holds a token, its own or that of an account keyed in it. */
+function holdsToken(entry) {
+  return Boolean(entry?.token) || Object.values(entry ?? {}).some((account) => account?.token);
+}
+
 // The fields an old one-level record holds at the provider's own top level. An
 // account connected before the migration ran sits keyed BESIDE them
 const ONE_LEVEL_FIELDS = ['type', 'token', 'identity', 'updated', 'refreshing'];
@@ -92,6 +100,7 @@ function isSigningUp(data) {
  */
 module.exports = async function ensureUsers(context) {
   const { brandId, brandConfig, authAdmin } = context;
+  const products = brandConfig.payment?.products;
 
   // Cache auth lookups to avoid redundant API calls within a single migration run
   const authCache = new Map();
@@ -145,61 +154,21 @@ module.exports = async function ensureUsers(context) {
         }
       },
 
-      // Fix 1: plan → subscription
-      (data) => {
-        if (data.plan === undefined) {
-          return null;
-        }
+      // Fixes 1 to 3: the subscription whole, `plan` and its payment service included
+      ...createSubscriptionFixes({ catalog: brandConfig.features, products }),
 
-        const updates = { plan: FieldValue.delete() };
-
-        // Merge plan into subscription (subscription takes precedence if both exist)
-        if (data.subscription === undefined) {
-          updates.subscription = data.plan;
-        }
-
-        return updates;
-      },
-
-      // Fix 2: subscription.id (flat string) → subscription.product (object)
-      (data) => {
-        if (!data.subscription || typeof data.subscription.id !== 'string') {
-          return null;
-        }
-
-        const id = data.subscription.id;
-        const name = (typeof data.subscription.name === 'string')
-          ? data.subscription.name
-          : upperFirst(id);
-
-        const updates = {
-          'subscription.product': { id, name },
-          'subscription.id': FieldValue.delete(),
-        };
-
-        if (typeof data.subscription.name === 'string') {
-          updates['subscription.name'] = FieldValue.delete();
-        }
-
-        return updates;
-      },
-
-      // Fix 3: trial.activated → trial.claimed
-      (data) => {
-        if (data.subscription?.trial?.activated === undefined) {
-          return null;
-        }
-        return {
-          'subscription.trial.claimed': data.subscription.trial.activated,
-          'subscription.trial.activated': FieldValue.delete(),
-        };
-      },
+      // Fix 3b: the amounts of that subscription → unitAmount. Runs before the defaults
+      // backfill, which would write a 0 under the new name beside the real price
+      createUnitAmountFix([
+        { legacy: 'subscription.payment.price', current: 'subscription.payment.unitAmount', currency: 'subscription.payment.currency' },
+        { legacy: 'subscription.discount.amount', current: 'subscription.discount.unitAmount', currency: 'subscription.payment.currency' },
+      ]),
 
       // Fix 4: oauth2 → connections, each record stamped with its KIND and given
       // the `identity.id` the connections route matches on. With both keys
       // present `connections` wins, as the newer. The id BACKFILL covers an
       // existing `connections` map too: a doc moved earlier never gained one.
-      (data) => {
+      (data, doc) => {
         const hasLegacy = data.oauth2 !== undefined;
         const existing = (data.connections && typeof data.connections === 'object') ? data.connections : {};
 
@@ -209,23 +178,36 @@ module.exports = async function ensureUsers(context) {
 
         const legacy = (data.oauth2 && typeof data.oauth2 === 'object') ? data.oauth2 : {};
         const moved = { ...existing };
+        const notices = [];
 
         for (const [provider, record] of Object.entries(legacy)) {
-          if (provider in moved) {
+          // A disconnected service left an empty record, and the date of it as a sibling
+          if (!(record?.token || record?.identity)) {
             continue;
           }
 
-          moved[provider] = (record && typeof record === 'object')
-            ? { ...record, type: 'oauth2' }
-            : record;
+          if (!(provider in moved)) {
+            moved[provider] = { ...record, type: 'oauth2' };
+          } else if (record.token && !holdsToken(moved[provider])) {
+            // The empty newer one can be the person's own disconnect, so it stands
+            notices.push(`connections.${provider} of ${data.auth?.uid || doc.id}: the newer record holds no token, and the older one that did goes. This person has to connect ${provider} again`);
+          }
+        }
+
+        let changed = hasLegacy;
+
+        // The old record's sign-in code is used up, and no shape keeps it: not the moved
+        // record, nor one that an earlier move left beside its keyed account
+        const coded = Object.entries(moved).filter(([, record]) => record?.code !== undefined);
+        for (const [provider, { code, ...record }] of coded) {
+          moved[provider] = record;
+          changed = true;
         }
 
         // A record written before the id existed carries whatever its provider
         // answered: Google's `sub`, Kick's numeric `user_id`. The id is filled
-        // in beside them — as a STRING, which is what the query compares — and
+        // in beside them, as a STRING, which is what the query compares, and
         // nothing is deleted: the identity is stored as the provider gave it.
-        let backfilled = false;
-
         for (const [provider, record] of Object.entries(moved)) {
           if (!record || typeof record !== 'object') {
             continue;
@@ -245,14 +227,12 @@ module.exports = async function ensureUsers(context) {
 
           // A COPY, never a mutation of the document data this audit is reading
           moved[provider] = { ...record, identity: { ...identity, id: `${stableId}` } };
-          backfilled = true;
+          changed = true;
         }
 
-        if (!hasLegacy) {
-          return backfilled ? { connections: moved } : null;
-        }
-
-        return { connections: moved, oauth2: FieldValue.delete() };
+        return changed
+          ? { connections: moved, ...(hasLegacy ? { oauth2: FieldValue.delete() } : {}), __notices__: notices }
+          : null;
       },
 
       // Fix 4b: one record per provider → a map keyed by identity id, so a user
@@ -263,15 +243,11 @@ module.exports = async function ensureUsers(context) {
         const existing = (data.connections && typeof data.connections === 'object') ? data.connections : {};
         const keyed = { ...existing };
         const logs = [];
+        const notices = [];
         let changed = false;
 
-        const logDrop = (provider, reason) => {
-          const what = `connections.${provider} of ${data.auth?.uid || doc.id}: ${reason}`;
-
-          logs.push(isExecute(context)
-            ? `          ${chalk.red('🗑')} ${chalk.red(`Dropped ${what}`)}`
-            : `          ${chalk.yellow('~')} ${chalk.yellow(`Would drop ${what}`)}`);
-        };
+        const execute = isExecute(context);
+        const dropped = (provider, reason) => `${execute ? 'Dropped' : 'Would drop'} connections.${provider} of ${data.auth?.uid || doc.id}: ${reason}`;
 
         for (const [provider, record] of Object.entries(existing)) {
           if (!record || typeof record !== 'object' || !isOneLevelConnection(record)) {
@@ -286,9 +262,10 @@ module.exports = async function ensureUsers(context) {
           // missing has nothing to key it under and no route could address it.
           // A record already keyed under the same id is the user's reconnect: it wins
           if (typeof id !== 'string' || !id) {
-            logDrop(provider, 'no identity.id to key it under');
+            notices.push(`${dropped(provider, 'no identity.id to key it under')}. This person has to connect ${provider} again`);
           } else if (reconnected) {
-            logDrop(provider, `a newer record already sits under ${id}`);
+            const color = execute ? chalk.red : chalk.yellow;
+            logs.push(`          ${color(`${execute ? '🗑' : '~'} ${dropped(provider, `a newer record already sits under ${id}`)}`)}`);
           } else {
             beside[id] = old;
           }
@@ -302,46 +279,11 @@ module.exports = async function ensureUsers(context) {
           changed = true;
         }
 
-        return changed ? { connections: keyed, __logs__: logs } : null;
+        return changed ? { connections: keyed, __logs__: logs, __notices__: notices } : null;
       },
 
-      // Fix 5: Remove deprecated fields
-      (data) => {
-        const updates = {};
-        let hasUpdates = false;
-
-        if (data.subscription?.payment?.active !== undefined) {
-          updates['subscription.payment.active'] = FieldValue.delete();
-          hasUpdates = true;
-        }
-
-        if (data.subscription?.limits !== undefined) {
-          updates['subscription.limits'] = FieldValue.delete();
-          hasUpdates = true;
-        }
-
-        if (data.subscription?.payment?.ignoreUntil !== undefined) {
-          updates['subscription.payment.ignoreUntil'] = FieldValue.delete();
-          hasUpdates = true;
-        }
-
-        if (data.subscription?.payment?.method !== undefined) {
-          updates['subscription.payment.method'] = FieldValue.delete();
-          hasUpdates = true;
-        }
-
-        if (data.subscription?.trial?.date !== undefined) {
-          updates['subscription.trial.date'] = FieldValue.delete();
-          hasUpdates = true;
-        }
-
-        if (data.affiliate?.referredBy !== undefined) {
-          updates['affiliate.referredBy'] = FieldValue.delete();
-          hasUpdates = true;
-        }
-
-        return hasUpdates ? updates : null;
-      },
+      // Fix 5: Remove the deprecated affiliate.referredBy
+      (data) => (data.affiliate?.referredBy === undefined ? null : { 'affiliate.referredBy': FieldValue.delete() }),
 
       // Fix 6: Fix affiliate.referrals from object to array,
       // and migrate affiliate.referrer → attribution.affiliate.code
@@ -398,9 +340,10 @@ module.exports = async function ensureUsers(context) {
         return { 'metadata.created': created };
       },
 
-      // Fix 9: Backfill auth.uid and auth.email when missing, from Fix 0's cached
-      // Firebase Auth record. A user can reach Firestore without the signup
-      // trigger ever running: it was dropped, or middleware alone built the doc.
+      // Fix 9: Backfill auth.uid and auth.email when missing, from Fix 0's cached Firebase Auth
+      // record: the signup trigger can be dropped, or middleware alone built the doc. `owner`
+      // is the id the record stands under, whatever it says now, and `auth.disabled` what Auth
+      // says: its own console turns somebody off too.
       (data, doc) => {
         const uid = data.auth?.uid || doc.id;
         const userRecord = authCache.get(uid);
@@ -409,11 +352,17 @@ module.exports = async function ensureUsers(context) {
         }
 
         const updates = {};
+        if (data.owner !== doc.id) {
+          updates.owner = doc.id;
+        }
         if (!data.auth?.uid) {
           updates['auth.uid'] = uid;
         }
         if (!data.auth?.email && userRecord.email) {
           updates['auth.email'] = userRecord.email;
+        }
+        if (data.auth?.disabled !== userRecord.disabled) {
+          updates['auth.disabled'] = userRecord.disabled;
         }
 
         return Object.keys(updates).length > 0 ? updates : null;
@@ -624,14 +573,15 @@ module.exports = async function ensureUsers(context) {
         return hasUpdates ? updates : null;
       },
 
-      // Fix 20: Delete any usage key where total == 0 (unused placeholder)
-      // @omega.js/backend creates usage keys on first use — no need for zero-total placeholders.
+      // Fix 20: Delete any usage key whose three counts are all 0 (unused placeholder):
+      // @omega.js/backend creates usage keys on first use. A count that was only ever set
+      // has no total, and stays.
       (data) => {
         const updates = {};
         let hasUpdates = false;
 
         for (const [key, values] of usageCounters(data.usage)) {
-          if ((values.total || 0) === 0) {
+          if (!values.monthly && !values.daily && !values.total) {
             updates[`usage.${key}`] = FieldValue.delete();
             hasUpdates = true;
           }
@@ -642,7 +592,9 @@ module.exports = async function ensureUsers(context) {
     ],
 
     validate: (data) => {
-      return validateDocument(data, USER_VALIDATION);
+      const errors = [...validateDocument(data, USER_VALIDATION).errors, ...accountFaults(data, { products })];
+
+      return { valid: errors.length === 0, errors };
     },
   });
 };

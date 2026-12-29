@@ -20,6 +20,23 @@ API keys: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` (process.env or config).
 - On OpenAI it reads `openai: <model> refused the request (reason: <reason>)`, the reason being the model's own sentence.
 - A reply that names no category or reason reads `none given`. The tokens count only on the provider's own total.
 
+- **OpenAI's `retries` sends the first request again**, unchanged, after an error or an answer that cannot be read. One that OpenAI refuses as invalid is not tried again, and carries OpenAI's own words.
+
+## Who a request is for
+
+- OpenAI is told who a request is for, a text and a picture alike, so it can stop one abuser without stopping the whole brand. It goes out as `safety_identifier`, a code that names nobody:
+
+| Who asked | What OpenAI gets |
+|---|---|
+| A signed-in person | The account's id |
+| A visitor | A code made from their network with `OMEGA_ADMIN_KEY`, the same one each time. One home's devices are one visitor, as [the usage counter](usage-rate-limiting.md#anonymous-counting-is-explicit) takes them |
+| A visitor's [background job](background-jobs.md) | The job's id |
+| Nobody: a daily job, a script | Nothing |
+
+- **An address never leaves the backend.** A backend with no `OMEGA_ADMIN_KEY` sends nothing for a visitor.
+- For another account than the caller's, hand its `User` over: `ctx.ai.request({ user })`, and `ctx.ai.image({ user })` alike.
+- The check of a text before it is sent (moderation) and the two Claude providers get no such code.
+
 ## Claude models
 
 - Both Claude providers read one list, `src/omega/libraries/ai/claude-models.js`: each model's price, whether it takes a `temperature`, and whether it thinks before it answers.
@@ -39,6 +56,25 @@ API keys: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` (process.env or config).
 - The error names the provider and what was wrong: `<provider> sent no readable JSON: <reason>`. The reply itself is on the error as `reply`, which no log line shows, since it can hold a person's name.
 - On OpenAI a bad reply is a `parse` failure, so `retries` asks again. The log names the response's id and status, never the whole response.
 
+## A reply in parts
+
+- `onPart` hands the reply over while it is written, on every provider:
+
+```js
+const { content } = await ctx.ai.request({
+  message: { content: 'Explain photosynthesis' },
+  onPart: (part) => show(part),   // 'Plants', 'Plants use light', ...
+});
+```
+
+- A part is what `content` will be, as far as it goes, whole from its first word. No part comes twice, and the last one is `content` itself.
+- **With `response: 'json'` a part is the object or list so far.** All in it is whole but for the text that is still being written. So use a short code by which a page decides, such as `kind`, only once the next field is there.
+- The answer is the same as without it: content, tokens, tool calls, errors. Without `onPart` a request asks for no stream.
+- A model that thinks first hands nothing over until it has thought.
+- **`timeout` covers the reply to its last word**, 2 minutes on OpenAI and 10 on Claude unless given. A late one is an error, `<provider>: the reply was not whole after <n> seconds`. One of OpenAI's that breaks off is one too, `openai: the reply ended before it was whole`.
+- A reply that is declined after some text ends as an error, whatever parts were heard. A second try of `retries` begins its answer anew.
+- A background job stores the parts and a page writes them out: [background-jobs.md](background-jobs.md).
+
 ## Prompt forms: one internal shape
 
 `normalizeOptions()` runs once at the top of `ai.request()` and collapses every prompt/message form into ONE internal shape before any provider sees it:
@@ -47,6 +83,10 @@ API keys: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` (process.env or config).
 - `options.message` becomes `{ content }`: already resolved, with its `path` consumed.
 
 **Every `{ path }` is read and templated at that one point**, so the openai, anthropic and claude-code formatters all receive the same text. Neither the injections nor a prompt file can go missing on one provider and not another.
+
+- **A placeholder is filled once, in the template alone.** What a person wrote goes to the AI to the letter, a `{message}` or a `{constructor}` in it too.
+- A prompt or a message with no `settings` is no template: its text is sent as written, braces and all.
+- A provider built directly reads no `path` and fills no placeholder. Only `ai.request()` does.
 
 The two accepted prompt forms:
 
@@ -164,7 +204,8 @@ URL citations live in the returned `output` (message content) as `annotations` o
 
 Directives form a sequence consumed across loop turns (call N executes directive N-1, indexed by ctx turns after the last user turn). Directive values must not contain `]]` internally (a trailing JSON `]` is fine).
 
-The directive source is resolved in order: the last `messages[]` user turn → `message.content` → **`message.settings` values** (flattened raw). That last fallback makes path-based routes (`message: { path, settings }` — the idiomatic @omega.js/backend prompt-template style) scriptable as-is: embed the directive in whatever request field gets interpolated into the template (e.g. a chat's `message`, a quiz's `topic`).
+- The directives are read from the last user turn of `messages[]`, else from the message, its file read and its placeholders filled.
+- So a route with a prompt file, `message: { path, settings }`, is scriptable as it is: put the directive in a request field that the template shows, such as a chat's `message` or a quiz's `topic`.
 
 | Directive | Behavior |
 |---|---|
@@ -172,6 +213,7 @@ The directive source is resolved in order: the last `messages[]` user turn → `
 | `[[tools:[{"name":"a","arguments":{}}, ...]]]` | Emit parallel tool calls this step. A list or arguments that cannot be read throw, naming `test` and the tool |
 | `[[reply:{json}]]` | Final reply. Under `response: 'json'` it is read as any provider's is, so a plain-text one throws |
 | `[[delay:ms]]` | Modifier — delay the NEXT step (max 30s) |
+| `[[pace:ms]]` | Modifier for the next reply: with [`onPart`](#a-reply-in-parts) its words come that far apart, 30 seconds in all at most. Without it they come word by word all at once |
 | `[[error:msg]]` | Throw at this step |
 | *(none / exhausted)* | Echo reply: `Echo: <message>` (`{ message }` in json mode) |
 
@@ -192,11 +234,15 @@ Mint the token with `claude setup-token` (valid ~1 year). When it expires, reque
 | File | Purpose |
 |---|---|
 | `src/omega/libraries/ai/index.js` | Unified `AI` class (dispatches by provider; the one normalize point: prompt/message forms, prompt-file loading, universal injections, ambiguity guards; structured-messages detection) |
-| `src/omega/libraries/ai/prompt.js` | Shared prompt-segment normalization + content/prompt-file loading, called by the normalize point (and again, idempotently, by a directly constructed provider) |
+| `src/omega/libraries/ai/prompt.js` | The two prompt forms as segments, and the reading of a prompt file with its placeholders, which the normalize point alone calls |
+| `src/omega/libraries/ai/parts.js` | The parts of a reply that is still being written, and its time limit, for every provider |
+| `src/omega/libraries/ai/read-part.js` | `readPart(json)`: the value of a JSON text that may break off anywhere, for a part with `response: 'json'` |
 | `src/omega/libraries/ai/tokens.js` | Token accounting helpers (per-call report, running counters) |
 | `src/omega/libraries/ai/claude-models.js` | The one list of Claude models, their prices and what each takes, for both Claude providers |
 | `src/omega/libraries/ai/tool-arguments.js` | The one reader of a tool call's arguments, for every provider |
 | `src/omega/libraries/ai/providers/openai.js` | OpenAI provider (Responses API; direct-messages mode + tool envelopes) |
+| `src/omega/libraries/ai/providers/openai-stream.js` | A reply of OpenAI's as it is written |
+| `src/omega/libraries/ai/providers/openai-attachment.js` | One attachment of a message, as OpenAI takes it |
 | `src/omega/libraries/ai/providers/anthropic.js` | Anthropic provider (Claude Messages API, x-api-key, API credits, native tool_use) |
 | `src/omega/libraries/ai/providers/claude-code.js` | claude-code provider (Claude Messages API, OAuth Bearer, subscription billing, native tool_use) |
 | `src/omega/libraries/ai/providers/anthropic-format.js` | What both Claude providers share: tool defs, message building, the request body and the reading of a reply |

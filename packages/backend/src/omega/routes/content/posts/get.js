@@ -5,7 +5,8 @@
 import path from 'node:path/posix';
 import { cmsContext } from '../../../helpers/web-target.js';
 import { failureCode } from '../../../helpers/site-files/index.js';
-import { postsFolder, postNameOf, readPostFile } from '../../../helpers/post-files.js';
+import { postsAt, sharedAddress } from '../../../helpers/post-address.js';
+import { postsFolder, readPostFile } from '../../../helpers/post-files.js';
 import { postPicture } from '@omega.js/devkit/post-picture';
 
 // The full address of a post's main picture, null for a post with `image: false`. Only a
@@ -40,8 +41,7 @@ export default async ({ ctx, data, analytics }) => {
   }
 
   // Every miss answers the same, whatever it missed on
-  const postsPath = postsFolder(target);
-  const notFound = () => ctx.respond(`Post not found in ${postsPath}`, { code: 404 });
+  const notFound = () => ctx.respond(`Post not found in ${postsFolder(target)}`, { code: 404 });
 
   // The last part of the address, as a person reads it, is the post's name
   let slug;
@@ -52,23 +52,24 @@ export default async ({ ctx, data, analytics }) => {
     return notFound();
   }
 
-  // Every file under the target's posts folder, where the edit writes first
-  const list = await files.list(postsPath).catch(e => e);
+  // The posts that have it, where the edit writes first
+  const posts = await postsAt(files, target, slug).catch(e => e);
 
-  // Check for errors. A site with no post has no posts folder, so its list is empty
-  if (list instanceof Error) {
-    return ctx.respond(`Error listing posts: ${list}`, { code: failureCode(list) });
+  // Check for errors. A site with no post has no posts folder, and that is a miss
+  if (posts instanceof Error) {
+    return ctx.respond(`Error listing posts: ${posts}`, { code: failureCode(posts) });
   }
 
-  const { truncated } = list;
+  ctx.log(`Found ${posts.length} posts at ${slug}`);
 
-  ctx.log(`Listed ${list.files.length} files in ${postsPath}`, { slug, truncated });
-
-  const file = list.files.find((item) => postNameOf(item.path)?.slug === slug);
+  const [file] = posts;
   if (!file) {
-    return truncated
-      ? ctx.respond(`Error listing posts: GitHub cut the list of ${postsPath} short, and the post is not in the part it sent`, { code: 500 })
-      : notFound();
+    return notFound();
+  }
+
+  // Which of them is meant nobody can tell, and an edit asks here too
+  if (posts.length > 1) {
+    return ctx.respond(sharedAddress(slug, posts), { code: 409 });
   }
 
   // Fetch the content of the post

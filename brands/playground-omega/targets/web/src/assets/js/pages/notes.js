@@ -6,8 +6,9 @@
  * against the backend's /notes routes (GET, POST, DELETE, its own function),
  * omega.auth.listen() to load the list once a user lands and to follow the counter
  * the backend's notes/on-create event keeps on the user document
- * (users/{uid}.notes.created), and omega.bindings to publish that counter into
- * the section's data-omega-bind.
+ * (users/{uid}.notes.created), omega.bindings to publish that counter into the
+ * section's data-omega-bind, and omega.jobs.watch() for the export, a background job
+ * of the backend's (src/jobs/notes-export.js) that a reload finds again.
  */
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
 
@@ -18,6 +19,8 @@ export default async ({ omega }) => {
     $form: document.getElementById('notes-form'),
     $list: document.getElementById('notes-list'),
     $empty: document.getElementById('notes-empty'),
+    $export: document.getElementById('notes-export'),
+    $exportText: document.getElementById('notes-export-text'),
   };
 
   // What could not be done, told in the corner of the page
@@ -52,6 +55,26 @@ export default async ({ omega }) => {
     await loadNotes({ omega, ...elements }).catch(tell);
   });
 
+  // The export as the backend writes it, the one from before a reload included
+  const notesExport = omega.jobs.watch('notes-export', (job) => {
+    drawExport({ ...elements, job });
+
+    if (job.status === 'failed') {
+      tell({ message: job.error });
+    }
+  }, tell);
+
+  elements.$export.addEventListener('click', async () => {
+    elements.$export.disabled = true;
+
+    try {
+      await notesExport.start();
+    } catch (error) {
+      elements.$export.disabled = false;
+      tell(error);
+    }
+  });
+
   // Every sign-in, sign-out and change of the account. The counter is a brand key on
   // the user document, bumped by the on-create trigger a moment after each POST, and
   // the account is followed live, so it arrives here by itself.
@@ -66,6 +89,11 @@ export default async ({ omega }) => {
     // The last person's list goes at once. That there are no notes is for an answer to say
     elements.$list.replaceChildren();
     elements.$empty.hidden = true;
+
+    // Their export too. Before the first one is known, it is the export of whoever is here
+    if (last) {
+      drawExport({ ...elements, job: { status: 'failed', progress: null, result: null } });
+    }
 
     // The auth policy already keeps a signed-out visitor off this page
     if (!user.authenticated) {
@@ -118,4 +146,20 @@ export function renderNotes({ omega, $list, $empty, notes }) {
   `).join('');
 
   $empty.hidden = notes.length > 0;
+}
+
+/**
+ * Draw an export as far as it is written, with a caret behind it. A screen reader reads it
+ * once it is whole.
+ * @param {object} options - { $export, $exportText, job }: the button, the text, and how the job stands
+ */
+export function drawExport({ $export, $exportText, job: { status, progress, result } }) {
+  const isWritten = !['completed', 'failed'].includes(status);
+  const text = result ?? progress ?? '';
+
+  $export.disabled = isWritten;
+  $exportText.setAttribute('aria-busy', String(isWritten));
+  $exportText.classList.toggle('omega-caret', isWritten);
+  $exportText.textContent = text;
+  $exportText.hidden = text === '';
 }

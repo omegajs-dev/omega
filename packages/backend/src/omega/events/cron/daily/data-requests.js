@@ -1,60 +1,62 @@
 import { stamp } from '@omega.js/client/modules/stamp.js';
+import { updateExisting } from '../../../libraries/existing-doc.js';
+import { dropCopy } from '../../../libraries/person/files.js';
+
+// What the account page and the privacy page of every brand promise
+const READY_AFTER_DAYS = 14;
+const KEEP_DAYS = 30;
+
+const DAY_SECONDS = 24 * 60 * 60;
 
 /**
- * Data requests cron job
- *
- * Processes data request status transitions:
- * - pending → completed: 14 days after creation
- * - completed → expired: 30 days after becoming completed (44 days after creation)
- *
- * Scans the entire collection (no index required) since data-requests is small.
+ * Data requests cron job: a request that has waited READY_AFTER_DAYS gets its copy from the
+ * background job `data-copy`, which completes it. KEEP_DAYS after that its file is deleted and
+ * it is `expired`. A request is met again each night until both are done, however old it is.
  */
-export default async ({ ctx: jobCtx, omega, context }) => {
-  const admin = omega.firebase.admin;
-  const nowUNIX = stamp().timestampUNIX;
+export default async ({ ctx, omega }) => {
+  const started = await eachDue({ ctx, omega, status: 'pending', since: 'created', days: READY_AFTER_DAYS }, async ({ own, doc }) => {
+    await own.jobs.start('data-copy', { requestId: doc.id });
+    own.log(`Data request ${doc.id}: its copy is being made`);
+  });
 
-  const FOURTEEN_DAYS = 14 * 24 * 60 * 60;
-  const FORTY_FOUR_DAYS = 44 * 24 * 60 * 60;
+  const expired = await eachDue({ ctx, omega, status: 'completed', since: 'completed', days: KEEP_DAYS }, async ({ own, doc }) => {
+    await dropCopy({ omega, uid: own.uid, requestId: doc.id });
+    await updateExisting(doc.ref, { status: 'expired', 'metadata.updated': stamp() });
+    own.log(`Data request ${doc.id} is expired: its copy is deleted`);
+  });
 
-  jobCtx.log('Starting...');
-
-  // Only fetch requests created within the last 45 days (single-field filter, no composite index needed)
-  const snapshot = await admin.firestore()
-    .collection('data-requests')
-    .where('metadata.created.timestampUNIX', '>', nowUNIX - FORTY_FOUR_DAYS - 86400)
-    .get();
-
-  jobCtx.log(`Found ${snapshot.size} total data requests`);
-
-  let completed = 0;
-  let expired = 0;
-
-  for (const doc of snapshot.docs) {
-    const data = doc.data();
-    const ctx = jobCtx.forUser(data.owner);
-    const createdUNIX = data.metadata?.created?.timestampUNIX || 0;
-    const age = nowUNIX - createdUNIX;
-
-    if (data.status === 'pending' && age >= FOURTEEN_DAYS) {
-      await doc.ref.update({ status: 'completed' })
-        .then(() => {
-          completed++;
-          ctx.log(`Completed request ${doc.id} (age: ${Math.round(age / 86400)}d)`);
-        })
-        .catch((e) => {
-          ctx.error(`Failed to complete request ${doc.id}: ${e.message}`);
-        });
-    } else if (data.status === 'completed' && age >= FORTY_FOUR_DAYS) {
-      await doc.ref.update({ status: 'expired' })
-        .then(() => {
-          expired++;
-          ctx.log(`Expired request ${doc.id} (age: ${Math.round(age / 86400)}d)`);
-        })
-        .catch((e) => {
-          ctx.error(`Failed to expire request ${doc.id}: ${e.message}`);
-        });
-    }
-  }
-
-  jobCtx.log(`Completed! (${completed} completed, ${expired} expired)`);
+  ctx.log(`Completed! (${started} started, ${expired} expired)`);
 };
+
+/**
+ * Do one thing for every request of a status that has had its days. One that fails stops no other.
+ * @param {object} options
+ * @param {object} options.ctx - The nightly job's own Context
+ * @param {object} options.omega - The Omega instance
+ * @param {string} options.status
+ * @param {'created'|'completed'} options.since - The moment its days count from
+ * @param {number} options.days
+ * @param {function({ own: object, doc: object }): Promise<void>} work - `own` is the Context of its owner
+ * @returns {Promise<number>} For how many it was done
+ */
+async function eachDue({ ctx, omega, status, since, days }, work) {
+  const latest = stamp().timestampUNIX - (days * DAY_SECONDS);
+  // One that names no such moment has had its days, so none stays as it is for good
+  const isDue = (doc) => (doc.get(`metadata.${since}.timestampUNIX`) ?? 0) <= latest;
+  let done = 0;
+
+  await omega.utilities.iterateCollection(async ({ docs }) => {
+    for (const doc of docs.filter(isDue)) {
+      const own = ctx.forUser(doc.get('owner'));
+
+      try {
+        await work({ own, doc });
+        done += 1;
+      } catch (e) {
+        own.error(`Data request ${doc.id} stays ${status} until the next night: ${e.message}`);
+      }
+    }
+  }, { collection: 'data-requests', where: [{ field: 'status', operator: '==', value: status }] });
+
+  return done;
+}

@@ -367,8 +367,10 @@ describe('ports', () => {
     const { ports } = await resolvePorts({ wanted: { website: port } });
     assert.strictEqual(ports.website, port);
 
-    // What firebase-tools asks about a port on macOS, with the two flags that keep lsof off a stalled network mount.
-    const listed = (number) => run('lsof', ['-b', '-w', '-nP', '-i', `:${number}`, '-sTCP:LISTEN']).stdout;
+    // Every socket on the number, so nothing listed is nothing for firebase-tools' macOS check, which adds `-sTCP:LISTEN`.
+    // That filter is left out: it keeps a UDP socket in the list on macOS and drops it on Linux.
+    // The two flags in front keep lsof off a stalled network mount.
+    const listed = (number) => run('lsof', ['-b', '-w', '-nP', '-i', `:${number}`]).stdout;
     assert.match(listed(signOf(port)), new RegExp(`\\b${process.pid}\\b`), 'the sign of this run is up, and lsof lists it at its own number');
     assert.strictEqual(listed(port), '');
     assert.strictEqual(await isPortFree(port), true);

@@ -1,6 +1,7 @@
 import path from 'path';
 import { redactTextForLog } from '../../../helpers/log-redaction.js';
 import loadProvider from '../../../libraries/load-provider.js';
+import { brandCurrency, currencyOf } from '../../../libraries/payment/money.js';
 
 /**
  * POST /payments/plan
@@ -66,7 +67,7 @@ export default async ({ ctx, omega, user, data }) => {
   // The target has to be a plan the brand actually sells at that frequency —
   // catching it here keeps a client-fault input from surfacing as a 500 out of
   // the provider's price lookup
-  if (!product.prices?.[frequency]) {
+  if (!product.unitAmount?.[frequency]) {
     ctx.log(`Plan change rejected: uid=${uid}, no ${frequency} price for product=${productId}`);
     return ctx.respond(`Product '${productId}' is not sold ${frequency}`, { code: 400 });
   }
@@ -91,6 +92,18 @@ export default async ({ ctx, omega, user, data }) => {
   if (!provider || !resourceId) {
     ctx.log(`Plan change rejected: uid=${uid}, missing provider=${provider} or resourceId=${resourceId}`);
     return ctx.respond('Subscription payment details not found', { code: 400 });
+  }
+
+  // Stripe and Chargebee never move a running plan into another currency
+  const billedIn = currencyOf(subscription.payment);
+  const soldIn = brandCurrency(omega.config);
+
+  if (billedIn !== soldIn) {
+    ctx.log(`Plan change rejected: uid=${uid}, the plan is billed in ${billedIn} and the brand sells in ${soldIn}`);
+    return ctx.respond(`Your plan is billed in ${billedIn}, and our plans are sold in ${soldIn} now. Cancel your plan, and choose a new one when it has ended.`, {
+      code: 400,
+      additional: { code: 'currency-changed' },
+    });
   }
 
   // Load the provider module

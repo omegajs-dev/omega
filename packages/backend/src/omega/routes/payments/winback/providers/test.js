@@ -9,6 +9,8 @@
  *
  * Only available in non-production environments.
  */
+const { brandCurrency, moneyOf } = require('../../../../libraries/payment/money.js');
+
 module.exports = {
   /**
    * Apply the save offer to a test subscription
@@ -25,7 +27,9 @@ module.exports = {
       throw new Error('Test provider is not available in production');
     }
 
-    const off = discount.amount > 0 ? `${discount.amount} off` : `${discount.percent}%`;
+    const off = discount.unitAmount > 0
+      ? `${moneyOf({ unitAmount: discount.unitAmount, currency: brandCurrency(ctx.omega.config) })} off`
+      : `${discount.percent}%`;
 
     ctx.log(`Test winback provider: applied ${discount.code} (${off}, ${discount.duration}) to sub=${resourceId}, uid=${uid}`);
   },

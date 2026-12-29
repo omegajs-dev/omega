@@ -42,6 +42,7 @@ const frameworkTarget = (type, source) => ({
   [`node_modules/@omega.js/${type}/package.json`]: JSON.stringify({ name: `@omega.js/${type}`, version: '0.0.0', bin: { omega: './bin.js' } }),
   [`node_modules/@omega.js/${type}/bin.js`]: source,
   [`node_modules/@omega.js/${type}/ensure-target.js`]: 'exports.ensureTarget = async () => ({ written: [], merged: [], changed: [] });\n',
+  ...(type === 'web' && { [`node_modules/@omega.js/${type}/deploy.js`]: 'exports.refuseSharedAddresses = () => {};\n' }),
 });
 
 // Per verb its brand, the targets in the order it runs them.

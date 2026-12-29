@@ -165,6 +165,14 @@ describe('bare-requires: the framework flag and the nudge', () => {
     ]);
   });
 
+  test('a name that begins with omega: is the framework\'s own, never a package to install', async () => {
+    const root = project("import coreMain from 'omega:main';\nimport real from 'real-pkg';\n", {}, 'src/assets/js/main.js');
+
+    const findings = collectBareRequires(root);
+
+    assert.deepStrictEqual(findings.map((finding) => `${finding.line} ${finding.module}`), ['2 real-pkg']);
+  });
+
   test('a package named only inside a comment is not listed, and a later line keeps its number', async () => {
     const root = project([
       "// const old = require('line-comment-pkg');",

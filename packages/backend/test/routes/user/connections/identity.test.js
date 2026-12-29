@@ -48,6 +48,7 @@ function providerSource({ identity = `{ id: '${IDENTITY_ID}', name: 'Fixture Use
 /** One tokenize leg against the fixture provider, beside the user documents in `users`. */
 async function tokenize({ source = providerSource(), users = {} } = {}) {
   const lane = await connectionsLane({
+    people: [OWNER_UID],
     providers: { [PROVIDER_ID]: source },
     docs: {
       [`usage/${OWNER_UID}`]: { connections: { [PROVIDER_ID]: { csrf: 'csrf-793', verifier: null, createdAt: Date.now() } } },

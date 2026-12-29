@@ -17,6 +17,7 @@ const { aroundReads } = require('../lib/_firestore-faults.js');
 
 const UID = 'ada';
 const RECORD = `users/${UID}`;
+const DELETION = `users-deletions/${UID}`;
 const READS_ACCOUNT = { route: 'omega/user/subscription', method: 'GET' };
 const HOUR = 60 * 60 * 1000;
 
@@ -46,7 +47,7 @@ describe('a record that is missing is made', () => {
 
     assert.strictEqual(status, 200, 'the request that made the record goes through too');
     const record = await lane.record(UID);
-    assert.deepStrictEqual([record.auth.uid, record.auth.email], [UID, `${UID}@example.com`]);
+    assert.deepStrictEqual([record.owner, record.auth.uid, record.auth.email], [UID, UID, `${UID}@example.com`]);
     assert.ok(record.api.privateKey);
     assert.deepStrictEqual(record.metadata.created, CREATED, 'as old as the account');
     assert.strictEqual(record.metadata.tag, 'auth:first-request');
@@ -78,13 +79,31 @@ describe('a record that is missing is made', () => {
     assert.deepStrictEqual(await written(lane), [RECORD]);
   });
 
-  test('the name Google gave is on the record from the start', async (t) => {
+  test('a sign-up\'s record has its person as owner and the name Google gave from the start', async (t) => {
     const lane = await signupLane(t, { people: [person(UID, { displayName: 'Ada Lovelace' })] });
 
     await lane.created(UID);
 
-    const { name } = (await lane.record(UID)).personal;
-    assert.deepStrictEqual([name.first, name.last], ['Ada', 'Lovelace']);
+    const { owner, personal: { name } } = await lane.record(UID);
+    assert.deepStrictEqual([owner, name.first, name.last], [UID, 'Ada', 'Lovelace']);
+  });
+
+  test('an account that is turned off gets a record that says so', async (t) => {
+    const lane = await signupLane(t, { people: [{ ...person(UID), disabled: true }] });
+
+    await ensure(lane, UID);
+
+    assert.strictEqual((await lane.record(UID)).auth.disabled, true);
+  });
+
+  test('and so does one that was turned off before Google told the backend that it exists', async (t) => {
+    const lane = await signupLane(t);
+    const whenMade = await lane.admin.auth().getUser(UID);
+    await lane.admin.auth().updateUser(UID, { disabled: true });
+
+    await lane.created(UID, whenMade);
+
+    assert.strictEqual((await lane.record(UID)).auth.disabled, true);
   });
 });
 
@@ -128,7 +147,7 @@ describe('a record that is there stays', () => {
 });
 
 describe('nobody\'s record is never made', () => {
-  test('an account deleted while its record is being written leaves none behind', async (t) => {
+  test('an account deleted while its record is being written has the job that removes it', async (t) => {
     const lane = await signupLane(t);
     let deleted = false;
     aroundReads(lane.admin, {
@@ -142,10 +161,10 @@ describe('nobody\'s record is never made', () => {
     await lane.created(UID);
 
     assert.strictEqual(deleted, true, 'the account went in between');
-    assert.deepStrictEqual(await written(lane), []);
+    assert.strictEqual((await lane.read(DELETION))?.status, 'pending');
   });
 
-  test('nor does one deleted while its browser\'s request makes the record, and no job stays', async (t) => {
+  test('one deleted while its browser\'s request looks for the record gets none, and no job stays', async (t) => {
     const lane = await signupLane(t);
     let deleted = false;
     aroundReads(lane.admin, {

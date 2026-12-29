@@ -7,7 +7,8 @@
  * is a SEPARATE lane, so one request can be admin-authenticated AND target a
  * user. Credentials are logged presence + last-4 only. The default call settles
  * ONCE per request, and a later `ctx.usage` resolve reads that same answer.
- * A credential that is not good is a visitor; one that could not be looked up is a 503.
+ * A credential that is not good is a visitor; one that could not be looked up is a 503;
+ * one of an account that is turned off is a 401, unless the admin key is beside it.
  */
 
 const { jwtDecode } = require('jwt-decode');
@@ -15,7 +16,7 @@ const safeCompare = require('../helpers/safe-compare.js');
 const redactSecret = require('../helpers/redact-secret.js');
 const { projectUserForLog } = require('../helpers/log-redaction.js');
 const { User } = require('../helpers/account.js');
-const { ensureUserDoc, isUserDoc } = require('../libraries/user-doc.js');
+const { ensureUserDoc, isUserDoc, disabledAccountError } = require('../libraries/user-doc.js');
 const { readIdToken } = require('../libraries/auth-user.js');
 const { lookUp } = require('../libraries/look-up.js');
 
@@ -39,7 +40,7 @@ const methods = {
  * @param {object} self - the Context.
  * @param {object} options - { resolve, debug, adminKey, authenticationToken, apiKey }
  * @returns {Promise<User|object>} ctx.user when resolving, else the raw caller.
- * @throws {Error} 503 when a token or a key could not be looked up.
+ * @throws {Error} 503 when a token or a key could not be looked up, 401 when its account is turned off.
  */
 async function resolveCaller(self, options) {
   // Shortcuts
@@ -70,6 +71,8 @@ async function resolveCaller(self, options) {
     // Resolve the properties
     user = user || {};
 
+    const refusal = disabledAccountError(user);
+
     // Validate OMEGA_ADMIN_KEY (constant-time — a plain === leaks match length via timing)
     if (safeCompare(adminKey, OMEGA_ADMIN_KEY)) {
       // Update roles
@@ -78,6 +81,11 @@ async function resolveCaller(self, options) {
 
       // Set authenticated
       authenticated = true;
+    } else if (refusal) {
+      // Only the admin key acts on an account that is turned off, to mend it or to delete it.
+      // The lines from here on name the account
+      self._uid = refusal.uid;
+      throw refusal;
     }
 
     // Resolve the user

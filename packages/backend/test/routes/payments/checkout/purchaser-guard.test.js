@@ -42,7 +42,7 @@ function checkout(omega, uid, { productId }) {
 
 /** The brand's first paid product: the one a real checkout would name */
 function paidProductId(t, config) {
-  const product = (config.payment?.products || []).find(p => p.id !== 'basic' && p.prices);
+  const product = (config.payment?.products || []).find(p => p.id !== 'basic' && p.unitAmount);
 
   if (!product) {
     t.skip('No paid product configured in this brand');

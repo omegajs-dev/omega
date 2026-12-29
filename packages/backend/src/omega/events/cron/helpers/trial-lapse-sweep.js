@@ -6,6 +6,7 @@
 // The payment webhook's analytics module owns what "still inside the trial" means;
 // this sweep reports the outcomes that webhook never sees, so both read one predicate
 const { isInsideTrial } = require('../../firestore/payments-webhooks/analytics.js');
+const { currencyOf, decimalOf } = require('../../../libraries/payment/money.js');
 
 /**
  * Has a subscription write landed since this sweep read its candidates?
@@ -31,10 +32,9 @@ function isNewerThanSweep(freshStampUNIX, sweepReadUNIX) {
  *
  * @param {object} sub - The subscription as it stood before this sweep wrote
  * @param {string} outcome - 'converted' | 'lapsed'
- * @param {string} currency - The brand's payment currency
  * @returns {{ event: string, eventId: string, params: object }|null}
  */
-function resolveTrialOutcomeConversion(sub, outcome, currency) {
+function resolveTrialOutcomeConversion(sub, outcome) {
   if (!isInsideTrial(sub)) {
     return null;
   }
@@ -42,7 +42,7 @@ function resolveTrialOutcomeConversion(sub, outcome, currency) {
   const event = outcome === 'converted' ? 'trial_convert' : 'trial_lapse';
   // The full price: a conversion the provider made without telling us leaves no
   // invoice here to read a discount off
-  const price = parseFloat(sub.payment?.price || 0);
+  const price = decimalOf(sub.payment);
 
   return {
     event: event,
@@ -50,7 +50,7 @@ function resolveTrialOutcomeConversion(sub, outcome, currency) {
     params: {
       transaction_id: sub.payment?.resourceId,
       value: price,
-      currency: currency,
+      currency: currencyOf(sub.payment),
       items: [{
         item_id: sub.product?.id,
         item_name: sub.product?.name,

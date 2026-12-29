@@ -1297,47 +1297,53 @@ describe('analytics', () => {
     }
   });
 
-  test('property-flow: create-new property calls the Admin API with config time zone + currency', async () => {
-    const created = [];
-    const api = {
-      listProperties: async () => [],
-      createProperty: async (accountId, body) => {
-        created.push({ accountId, body });
-        return { name: 'properties/424242' };
-      },
-    };
-    const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
-    const context = {
-      brandId: 'fixture-brand',
-      brandRoot,
-      options: {},
-      brandConfig: {
-        brand: { id: 'fixture-brand', name: 'Fixture Brand', url: `https://${DOMAIN}` },
-        analytics: { providers: { google: { accountId: ACCOUNT, propertyId: null, timeZone: 'America/Los_Angeles', currency: 'USD' } } },
-      },
-      // The runner's list for the setup
-      changes: [],
-    };
-    const tty = openTtyPrompt();
+  for (const [what, setting, currencyCode] of [
+    ['the currency the brand sells in', {}, 'EUR'],
+    ['the currency its own setting names', { currency: 'GBP' }, 'GBP'],
+  ]) {
+    test(`property-flow: create-new property calls the Admin API with config time zone + ${what}`, async () => {
+      const created = [];
+      const api = {
+        listProperties: async () => [],
+        createProperty: async (accountId, body) => {
+          created.push({ accountId, body });
+          return { name: 'properties/424242' };
+        },
+      };
+      const brandRoot = makeBrandRoot(FIXTURE_CONFIG);
+      const context = {
+        brandId: 'fixture-brand',
+        brandRoot,
+        options: {},
+        brandConfig: {
+          brand: { id: 'fixture-brand', name: 'Fixture Brand', url: `https://${DOMAIN}` },
+          payment: { currency: 'EUR' },
+          analytics: { providers: { google: { accountId: ACCOUNT, propertyId: null, timeZone: 'America/Los_Angeles', ...setting } } },
+        },
+        // The runner's list for the setup
+        changes: [],
+      };
+      const tty = openTtyPrompt();
 
-    try {
-      const run = resolveGoogleProperty(context, api);
-      // account is pre-configured → the property step carries the gate
-      await tty.answer('Set up now?', '\r');
-      await tty.answer('Select GA4 property:', '\r'); // "+ Create new property" is the only choice
-      const propertyId = await run;
+      try {
+        const run = resolveGoogleProperty(context, api);
+        // account is pre-configured → the property step carries the gate
+        await tty.answer('Set up now?', '\r');
+        await tty.answer('Select GA4 property:', '\r'); // "+ Create new property" is the only choice
+        const propertyId = await run;
 
-      assert.strictEqual(propertyId, '424242');
-      assert.deepStrictEqual(created, [{
-        accountId: ACCOUNT,
-        body: { displayName: `Fixture Brand (${DOMAIN})`, timeZone: 'America/Los_Angeles', currencyCode: 'USD' },
-      }]);
-      assert.deepStrictEqual(ended(context), ['made']);
-      assert.ok(readConfigSource(brandRoot).includes('propertyId: "424242"'));
-    } finally {
-      tty.close();
-    }
-  });
+        assert.strictEqual(propertyId, '424242');
+        assert.deepStrictEqual(created, [{
+          accountId: ACCOUNT,
+          body: { displayName: `Fixture Brand (${DOMAIN})`, timeZone: 'America/Los_Angeles', currencyCode },
+        }]);
+        assert.deepStrictEqual(ended(context), ['made']);
+        assert.ok(readConfigSource(brandRoot).includes('propertyId: "424242"'));
+      } finally {
+        tty.close();
+      }
+    });
+  }
 
   test('property-flow: a property Google refuses to make fails the service under `setup`: nothing is saved, no step runs, and the run may go on', async (t) => {
     captureConsole(t, ['log', 'warn', 'error']);

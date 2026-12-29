@@ -1,4 +1,5 @@
 import { FieldValue } from 'firebase-admin/firestore';
+import { mergeExisting } from '../../../libraries/existing-doc.js';
 import { buildContext, resolveConnection } from './_context.js';
 import { buildGrantContext, runStep, REVOKE_UNSUPPORTED } from './_grant.js';
 
@@ -54,10 +55,10 @@ export default async ({ ctx, user, data }) => {
   // Delete that one account's record; the provider's other accounts stay. With
   // no record stored there is nothing to delete, and the answer is the same
   if (connection.id) {
-    await admin.firestore().doc(`users/${targetUid}`).set({
+    await mergeExisting(admin.firestore().doc(`users/${targetUid}`), {
       connections: { [data.provider]: { [connection.id]: FieldValue.delete() } },
       metadata: ctx.metadata({ tag: 'user/connections' }),
-    }, { merge: true });
+    });
   }
 
   return ctx.respond({ success: true });

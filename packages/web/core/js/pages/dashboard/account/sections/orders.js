@@ -9,6 +9,7 @@
 
 // Libraries
 import omega from '@omega.js/web/runtime';
+import { moneyText } from '@omega.js/client/modules/price-text.js';
 import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
 import { fetchOrders, requestRefundFor } from '../modules/orders.js';
 
@@ -113,7 +114,7 @@ function row(order) {
           </div>
         </div>
         <div class="text-end">
-          <div>${escape(formatCurrency(order.amount, order.currency))}</div>
+          <div>${escape(moneyText(order.unitAmount, order.currency))}</div>
           <span class="${status.badgeClass}"><span class="${status.dotClass}"></span>${escape(status.label)}</span>
         </div>
       </div>
@@ -158,12 +159,4 @@ function formatDate(timestampUNIX) {
   }
 
   return new Date(timestampUNIX * 1000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-}
-
-function formatCurrency(amount, currency) {
-  if (typeof amount !== 'number') {
-    return '';
-  }
-
-  return new Intl.NumberFormat('en-US', { style: 'currency', currency: (currency || 'USD').toUpperCase() }).format(amount);
 }

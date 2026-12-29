@@ -19,7 +19,7 @@ read step is cached to `.omega/cache/cloudflare/{op}.json` as a debugging aid.
 | `rules-redirect` | The `http_request_dynamic_redirect` ruleset — the ONE home for a brand's templated redirects ([#466](https://github.com/omegajs-dev/omega/issues/466), below). |
 | `rules-configuration` | The `http_config_settings` ruleset. |
 | `rules-response-headers` | The `http_response_headers_transform` ruleset. |
-| `rules-request-headers` | One rule of omega's own in `http_request_late_transform`, which sends the brand's edge key and the visitor's address to `api.<domain>`. Every other rule of that phase stays: [The edge key](#the-edge-key). |
+| `rules-request-headers` | One rule of omega's own in `http_request_late_transform`, which sends the brand's edge key and the visitor's address to `api.<domain>`, once that is behind Cloudflare. Every other rule of that phase stays: [The edge key](#the-edge-key). |
 | `rules-security` | Custom firewall rules in `http_request_firewall_custom`. |
 | `speed-scheduled-tests` | The homepage's Speed Test schedule (a create-or-replace POST on the custom Speed API endpoint). Cloudflare takes none for a zone that is not active yet: the step then warns, with the command that finishes it. |
 | `web-analytics` | Cloudflare Web Analytics, the beacon Cloudflare injects at the edge. It is ACCOUNT-level: the operation lists the account's RUM sites, finds the one for this zone, and makes its `enabled` match `webAnalytics` (on unless it is `false`, or its `enabled` is; a missing site is created with automatic install only when it is on). |
@@ -48,7 +48,10 @@ read step is cached to `.omega/cache/cloudflare/{op}.json` as a debugging aid.
 ### The edge key
 
 - The edge key, `OMEGA_EDGE_KEY`, is what the brand's zone and its backend share. The zone sends it, and the visitor's address, with every request to `api.<domain>`, and the backend reads both.
+- **A deployed backend that holds the key turns away every request that does not bring it.** So the API answers at `api.<domain>` alone ([what the caller gets](../backend/routes.md#the-api-answers-at-one-address)).
 - **Which brand gets one**: a brand with a backend at a real cloud project of its own (no demo one, and `cloud.shared` is not `true`), an address of its own and this service on. Every other brand passes the step over with one line.
+- **No brand gets one before Cloudflare stands in front of its API**: the zone is in charge of the domain and not paused, and the DNS record of `api.<domain>` is proxied. Until then the step says so and writes nothing.
+- **One walk looks for that twice**: this step, and [`edge-key`](cloud.md#what-it-reconciles) of the cloud service, right after the step that puts the record behind Cloudflare. So a new brand takes one `omega manage` and one `omega deploy`.
 - **The rule** is named `omega: key of api.<domain>`. It stands behind every rule that is not omega's, and leaves all others as they are. The rules of two brands in one zone may stand in either order.
 - **The key is made with the rule**, and saved in the brand's `.env` once the rule is there. A `.env` without the key takes the rule's, so a second computer makes no other.
 - **The step asks the live backend first**, with one request to `/omega/health` as an admin:
@@ -56,10 +59,13 @@ read step is cached to `.omega/cache/cloudflare/{op}.json` as a debugging aid.
 | What the live backend answers | What the step does |
 |---|---|
 | It is new enough for the rule | Makes or corrects the rule |
+| It turns the request away for want of the key: the API is closed | The same, which opens the API again |
 | Nothing is live: a 404, or an address that does not exist | The same |
+| It works, and does not hold the key the rule would send | Writes nothing, and says how to bring the two together |
 | It is older than the rule | Writes nothing, and names the command: `npx omega deploy --target=backend`, then `npx omega manage` |
 | Anything else | Writes nothing, names the answer and asks for another run |
 
+- So an API that is open never gets a rule whose key its live backend does not hold. A server of the brand's own (`projectType: 'custom'`) turns nobody away, and is not asked about that.
 - After a new key the step says when the backend still has to be deployed.
 - So a brand that is live already runs three commands, in this order. Each names the next:
 
@@ -69,10 +75,28 @@ npx omega manage
 npx omega deploy --target=backend
 ```
 
+- **When Cloudflare no longer sends the key, the API is closed to everybody** until `npx omega manage` has run again. The backend's log names that command, and so does the [health check](testing.md#what-it-checks).
+- **A `.env` that holds a key while Cloudflare does not stand in front of the API gets a warning**, since the next deploy would close the API:
+
+| What stands in the way | What to do |
+|---|---|
+| The domain's nameservers are not at Cloudflare yet | Set them at the registrar, then run `npx omega manage`. No command helps before that |
+| Cloudflare is paused for the domain | End the pause in its dashboard, then run `npx omega manage` |
+| The DNS record of `api.<domain>` is not proxied | `npx omega manage --service=cloud` |
+| No certificate at Cloudflare reaches the name, or the token may not see one ([a subdomain](#gotcha-a-subdomain-projects-api-host-stays-dns-only-so-it-gets-no-cloudflare-geo-headers)) | Take the key away |
+
+- A brand with a server of its own (`projectType: 'custom'`) gets no such warning, since that server turns nobody away. The step tells it what a brand without a key is told.
+
 - **To change the key**:
   1. put a new value before the old one, `OMEGA_EDGE_KEY="<new>,<old>"`: the backend takes both, and the zone sends the first;
-  2. run `npx omega deploy --target=backend`, then `npx omega manage`;
-  3. take the old value out and deploy the backend again.
+  2. put that line in the `.env` of every computer that runs omega for this brand, before the next `manage` or `deploy` there;
+  3. run `npx omega deploy --target=backend`, then `npx omega manage`;
+  4. take the old value out and deploy the backend again.
+- **To take the key away**, for a brand that is to have none:
+  1. take the line out of the `.env`;
+  2. delete the copy GitHub keeps for the deploys, since a deploy takes no secret away: `gh secret delete OMEGA_EDGE_KEY --repo <owner>/<brand.id>-omega`;
+  3. run `npx omega deploy --target=backend`.
+- What a deploy asks before it takes the key along: [deploys.md](../shared/deploys.md#a-deploy-that-would-close-the-api).
 - The key is on no line of a run and in no error. The step's read on disk holds `***` for every header value of this phase.
 - The backend takes the key and the address off a request as it reads them, so no route, schema, hook or log line holds the key.
 - The [testing service](testing.md) checks that both sides hold the same key.
@@ -282,7 +306,8 @@ nothing is missing, the name is simply outside the certificate.
   Manager / Total TLS on the zone. The gate already recognizes it: the hosting ensure asks the
   zone for its ACTUAL coverage (`/acm/total_tls`, then active certificate packs) and proxies
   the name the moment a certificate covers it, printing which coverage let it through.
-  - A lookup Cloudflare refuses (a 403, say) counts as not covered: a DNS-only record works on every plan, a wrongly proxied one never does.
+  - A lookup Cloudflare refuses because the zone has no such add-on counts as not covered: a DNS-only record works on every plan, a wrongly proxied one never does.
+  - A token that lacks `Zone > SSL and Certificates > Edit` may not look. A proxied record then stays as it is, and the step warns and names the permission. Only a brand on a subdomain needs it.
   - A 429, a 5xx or no answer says nothing about the zone, so the hosting step stops and the record stays as it is.
 - **The log line names it either way**: verified-but-uncovered prints "Universal SSL stops at
   `*.<zone>`; no Total TLS or deeper cert pack on this zone — CNAME stays DNS-only, Firebase

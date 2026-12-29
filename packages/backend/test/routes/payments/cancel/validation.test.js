@@ -1,11 +1,40 @@
 /**
  * Test: POST /payments/cancel - Validation errors
- * Tests rejection cases before any provider call is made.
+ * Tests rejection cases before any provider call is made, and what a cancel leaves of an order that is gone.
  * See test/events/payments/cancel/journey-cancel-endpoint.test.js for the full end-to-end journey.
  */
 
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
+const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
+const { ownFirestore } = require('../../../lib/_own-firestore.js');
+const { ownOmega } = require('../../../lib/_own-omega.js');
+const { buildUser, callHandler } = require('../../../lib/_route-harness.js');
+
+const cancel = loadHandler(require.resolve('../../../../dist/omega/routes/payments/cancel/post.js'));
+
+describe('Payment cancel endpoint: an order that is gone', () => {
+  test('the-reason-is-kept-on-a-record-that-names-its-person', async () => {
+    const own = await ownFirestore({ authUids: ['ada'] });
+    const user = buildUser({
+      auth: { uid: 'ada', email: 'ada@example.com' },
+      subscription: { product: { id: 'premium', name: 'Premium' }, status: 'active', payment: { provider: 'test', resourceId: 'sub_1', orderId: 'order-gone' } },
+    });
+
+    const sent = await callHandler({
+      omega: ownOmega({ admin: own.admin }),
+      handler: cancel,
+      functionName: 'payments-cancel',
+      user,
+      data: { confirmed: true, skipGuards: true, reason: 'Too expensive', feedback: null },
+    });
+
+    assert.strictEqual(sent.code, 200, `${JSON.stringify(sent.body)}`);
+    const { owner, requests } = await own.read('payments-orders/order-gone');
+    assert.deepStrictEqual([owner, requests.cancellation.reason], ['ada', 'Too expensive']);
+  });
+});
+
 describe('Payment cancel endpoint: validation errors', () => {
   test('rejects-unauthenticated', async () => {
     const { http } = await emulator();
@@ -98,7 +127,7 @@ describe('Payment cancel endpoint: validation errors', () => {
   test('succeeds-with-test-provider', async (t) => {
     const { http, accounts, firestore, config } = await emulator();
     const uid = accounts['route-cancel-success'].uid;
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices?.monthly);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount?.monthly);
     if (!paidProduct) {
       return t.skip('No paid product with monthly price configured in this brand');
     }

@@ -15,6 +15,7 @@ const { findBrandRoot, localContentDir } = require('@omega.js/config');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
 const { isInside, realPath } = require('@omega.js/devkit/typed-path');
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
+const { assertUnchanged } = require('./changed-meanwhile.js');
 
 // What a website's folder holds and its repo never does: the secrets of a `.env`, and omega's
 // own two folders, `.temp/` with the key of the local HTTPS certificate in it. A deployed
@@ -148,23 +149,48 @@ function localFiles(ctx, { target }) {
     return found;
   };
 
-  const write = async (files) => {
-    // Every path is checked before the first file is written
-    const writes = files.map(({ path: repoPath, bytes }) => ({ copy: placesOf(repoPath).copy, bytes }));
+  // The one place a `pick` is asked of
+  const here = { name: 'this computer', list, texts };
+
+  // Take the copies of these files away, and each folder that leaves empty
+  const removeCopies = (paths) => {
+    for (const { copy } of paths.map(placesOf)) {
+      jetpack.remove(copy);
+
+      const folder = path.dirname(copy);
+      if (jetpack.list(folder)?.length === 0) jetpack.remove(folder);
+    }
+  };
+
+  const write = async (files, message, { pick = () => [] } = {}) => {
+    // Everything is checked before the first file is written. One with no bytes is here already
+    const fresh = files.filter((file) => file.bytes);
+    const writes = fresh.map(({ path: repoPath, bytes }) => ({ copy: placesOf(repoPath).copy, bytes }));
 
     if (writes.some(({ copy }) => isIgnoreFile(copy))) {
       throw errorWithCode('Not written: a local run needs the .gitignore of its copies to stay as it is', 400);
     }
 
+    const gone = await pick(here);
+
+    for (const { path: repoPath, sha } of fresh.filter((file) => file.sha)) {
+      assertUnchanged(sha, (await read(repoPath))?.sha);
+    }
+
+    if (gone === null) {
+      return { local: true };
+    }
+
     jetpack.write(ignoreFile, '*\n');
     writes.forEach(({ copy, bytes }) => jetpack.write(copy, bytes));
-    ctx.log(`siteFiles(): ${files.at(-1).path} written on this computer, in ${copies}`);
+    removeCopies(gone);
+    ctx.log(`siteFiles(): ${files.at(-1).path} written on this computer, in ${copies}, and ${gone.length} copies removed`);
 
     return { local: true };
   };
 
   const remove = async ({ pick }) => {
-    const [named, ...beside] = await pick({ name: 'this computer', list, texts });
+    const [named, ...beside] = await pick(here);
 
     if (!named) {
       return false;
@@ -175,14 +201,7 @@ function localFiles(ctx, { target }) {
     }
 
     jetpack.remove(placesOf(named).copy);
-
-    for (const { copy } of beside.map(placesOf)) {
-      jetpack.remove(copy);
-
-      const folder = path.dirname(copy);
-      if (jetpack.list(folder)?.length === 0) jetpack.remove(folder);
-    }
-
+    removeCopies(beside);
     ctx.log(`siteFiles(): ${named} and ${beside.length} files beside it removed from ${copies}`);
 
     return true;

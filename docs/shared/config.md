@@ -38,8 +38,8 @@ JSON5: comments, trailing commas, unquoted keys, single quotes all allowed.
                     email: { providers: { replyify: { enabled, agentId, templateAgentId, updateAgentInfo, plan, discount } } } },
   analytics:      { enabled, providers: { google: { id, propertyId, accountId }, meta: { id, accountId }, tiktok: { id, accountId, appId } } },   // #524: the pixel/measurement id is the RUNTIME value; propertyId/accountId are the platform ids the manager reconciles against (never secrets: tokens stay in .env). tiktok.appId: the DEVELOPER APP the token mint authorizes through (#448/#635): public config; the app secret is pasted once and never saved
   advertising:    { providers: { adsense: { client, displaySlot, inArticleSlot, inFeedSlot, multiplexSlot }, inhouse: { source } }, fallback, tags: [] },   // C4 cp105; inhouse source: 'self' | 'company' | full URL (ads spec). #527: `client` is the ONE adsense switch — its presence drives the managed account, the ad units and the ads.txt record together (no `units`, no `enabled`). Role-level: `fallback: 'inhouse'` is the lane a provider miss falls through to (false/absent ends at the built-in promo), `tags` are the brand's contextual targeting tags
-  payment:        { currency, providers: { stripe: { publishableKey }, paypal: { clientId }, chargebee: { site }, coinbase: { enabled } }, products: […], winback: { enabled, percent, amount, duration }, cartReminders: { enabled } },   // currency: the ISO 4217 code every price in `products` is quoted in, default `USD` (#850). One currency per brand, named by the pricing page's JSON-LD, the checkout and the backend's order history alike; the successor to the retired `targets.web.currency`. #642: coinbase (Coinbase Commerce, crypto, one-time purchases only) is the one provider switched by an explicit `enabled`, default OFF: its whole credential is the secret COINBASE_COMMERCE_API_KEY, so there is no public datum to gate on. winback = the cancel-flow save offer (#268), on by default at 50% off the next cycle; see below. cartReminders = the five mails for a cart left behind, on by default (docs/backend/payment-system.md § Abandoned cart reminders)
-  monitoring:     { enabled, providers: { sentry: { org, dsn, environment, sampleRate, tracesSampleRate, replaysSessionSampleRate, replaysOnErrorSampleRate, scrubEmail, attachScreenshot, bundlePatterns: [] } } },   // #425: the monitor is a KEY under `providers`. dsn presence IS the runtime enable signal; environment unset = the host's gate names it; scrubEmail defaults true (email OFF), attachScreenshot is desktop-only, bundlePatterns + the two replay rates browser-only (replay defaults to 0 — opt-in, #485). docs/shared/monitoring.md
+  payment:        { currency, providers: { stripe: { publishableKey }, paypal: { clientId }, chargebee: { site }, coinbase: { enabled } }, products: […], winback: { enabled, percent, unitAmount, duration }, cartReminders: { enabled } },   // currency: the ISO 4217 code the brand sells in, three capital letters, default `USD` (#850). One currency per brand (see "The currency" below); the successor to the retired `targets.web.currency`. #642: coinbase (Coinbase Commerce, crypto, one-time purchases only) is the one provider switched by an explicit `enabled`, default OFF: its whole credential is the secret COINBASE_COMMERCE_API_KEY, so there is no public datum to gate on. winback = the cancel-flow save offer (#268), on by default at 50% off the next cycle; see below. cartReminders = the five mails for a cart left behind, on by default (docs/backend/payment-system.md § Abandoned cart reminders)
+  monitoring:     { enabled, providers: { sentry: { org, dsn, environment, sampleRate, tracesSampleRate, replaysSessionSampleRate, replaysOnErrorSampleRate, scrubEmail, attachScreenshot, bundlePatterns: [] } } },   // #425: the monitor is a KEY under `providers`. dsn presence IS the runtime enable signal; environment unset = the host's gate names it; scrubEmail defaults true (email OFF), attachScreenshot is desktop-only, bundlePatterns + the two replay rates browser-only (0.01 each on purpose, one visit in a hundred; 0 turns one off). docs/shared/monitoring.md
   auth:           { providers: { google | facebook | twitter | github: { enabled, id, name, logo } } },   // the ways to sign in beside an email and a password. Google is on, the other three are off. See "Sign-in providers" below
   connections:    { <provider>: { enabled, max, scope: [], name, logo, description } },   // #771/#788: per-provider USER-CONNECTION settings, keyed by provider name; public values only (the credentials are the CONNECTIONS_<PROVIDER>_CLIENT_ID/_SECRET env pair). The provider set is OPEN — a brand ships its own as `targets/backend/src/connections/<name>.js` — so the section stays free-form. See below
   theme:          { id, appearance },            // id: the theme every target is built with, default 'classy' (themes are per framework, so a target that ships another set names its own in `targets.<name>.theme.id`). appearance: the look a page starts in, 'system' (default, follows the OS) | 'light' | 'dark'. A new brand's file names neither
@@ -58,7 +58,6 @@ JSON5: comments, trailing commas, unquoted keys, single quotes all allowed.
   blog:           { /* AI blog-content settings (Ghostii pipeline) */ },
   devlog:         { enabled, providers: { ghostii: { orgs, lookbackDays, … } } },   // commit-digest devlog (#553): `enabled: true` PUBLISHES AI-written posts to the live site, so it is case 3: the literal true is the only ON, and absence is off
   seo:            { github: { content: [] } },   // the manager's parasite-SEO content repos; big blocks may live in the `config/seo.json5` sidecar, which the loader reads as this section (same merge, same checks). The site-wide SEARCH POSTURE is NOT here: it is `targets.web.meta.index`, the same name a page writes (#564)
-  dataRequest:    { /* GDPR/CCPA data-request query definitions */ },   // the person's own record goes out without its secrets, a query of your own for `users/{uid}` included
   directory:      { enabled },                   // opt in to the manager's directory PUSH: this brand's entry into the COMPANY's brands collection (#246/#677); default off, public facts only. docs/manager/directory.md
   sponsorships:   { acceptable: [], unacceptable: [], prices: { 'guest-post': 70, 'link-insertion': 50 } },   // sponsorship terms — the first directory BLOCK; `prices` is an open placement→USD map, not an enum
   node:           { toolchain: 24 },   // the Node major every machine and every target runs on (see "The Node versions" below)
@@ -71,7 +70,7 @@ JSON5: comments, trailing commas, unquoted keys, single quotes all allowed.
   // target is a sibling key with `type: 'web'` (see Targets below).
   targets: {
     web:       { type: 'web', hosting: { provider: 'github' }, meta: { index }, imagemin, collections, client: { consent, … }, dev: { limitCollections } },   // `hosting` says who SERVES this target's built site (#883): web targets only, `github` by default, which publishes it to the target's own `<brand.id>-<name>` repo and serves it from Pages at the target's url. `meta` holds SITE-WIDE defaults for page-meta values, spelled exactly as a page spells them (#564; `index` is the only key today). No `redirects` key: #466 retired it; a TEMPLATED redirect is a Cloudflare redirect rule (edge.providers.cloudflare.rules.redirect), an enumerable one is a redirect PAGE (docs/web/index.md). client: the @omega.js/client runtime blob (auth, sentry, exitPopup, …): a settings bag the client normalizes, an OPEN object; only the keys a BRAND authors are typed: `consent` (see "Consent" below), plus `auth.config.policy` ('authenticated' | 'unauthenticated' | 'disabled'; absent = no policy; the auth/admin layouts set theirs), `exitPopup.enabled`, `pushNotifications.enabled` and `serviceWorker.enabled` (all default true) ([#650](https://github.com/omegajs-dev/omega/issues/650)). collections: the brand's OWN content collections: name → { field, size, title, description, permalink }; documents live in `_<name>/` and the engine generates the listing + one page per category of `field` (#207). dev.limitCollections: dev-only collection sampling: collection name → max documents ({ posts: 50 }) plus `randomize: true`; development builds only, production always ships the whole site (#190)
-    backend:   { type: 'backend', projectType, node: { runtime: 24 }, auth: { signup: { maxPerIpPerDay } }, usage: { signedOut: { maxPerDay } } },   // node.runtime: the Node major Google runs the uploaded functions on (see "The Node versions" below). projectType: 'firebase' (default: Cloud Functions) | 'custom' (the same backend as its own server on PORT, for a container host: no Functions deploy, no emulator lane; see "Backend project type" below). auth.signup.maxPerIpPerDay: signups allowed per client network per day, positive integer, default 2 (the schema's own `default:`; the backend's signup guard reads the resolved value). Raise it for audiences behind shared egress (NAT/CGNAT, VPNs, offices). usage.signedOut.maxPerDay: the uses all visitors who are not signed in have together in one day (docs/backend/usage-rate-limiting.md)
+    backend:   { type: 'backend', projectType, node: { runtime: 24 }, auth: { signup: { maxPerIpPerDay } }, usage: { signedOut: { maxPerDay } }, records: { <collection>: { owner, keep, remove: [], download, reason } } },   // node.runtime: the Node major Google runs the uploaded functions on (see "The Node versions" below). projectType: 'firebase' (default: Cloud Functions) | 'custom' (the same backend as its own server on PORT, for a container host: no Functions deploy, no emulator lane; see "Backend project type" below). auth.signup.maxPerIpPerDay: signups allowed per client network per day, positive integer, default 2 (the schema's own `default:`; the backend's signup guard reads the resolved value). Raise it for audiences behind shared egress (NAT/CGNAT, VPNs, offices). usage.signedOut.maxPerDay: the uses all visitors who are not signed in have together in one day (docs/backend/usage-rate-limiting.md). records: the collections that are an exception, each with its reason. `owner: false` belongs to nobody (docs/backend/firestore.md); `keep`, `remove` and `download` say what a deleted account leaves and what a person's copy leaves out (docs/backend/personal-data.md). Every other collection needs no line
     desktop:   { type: 'desktop', omega: { authPersistence }, app: { appId, productName, copyright, category, languages, darkModeSupport },
                  platforms: { mac, windows, linux },
                  autoUpdate: { enabled, autoDownload, startupDelayMs, feedCheckIntervalMs, idleEvalIntervalMs, maxAgeMs },
@@ -181,6 +180,7 @@ schema defaults ← framework defaults ← company ← company.<environment> ←
 
 - Every object omega builds from levels (a framework default, then each more specific level) is merged by ONE rule with ONE home, `@omega.js/config/merge` ([#1405](https://github.com/omegajs-dev/omega/issues/1405)). The more specific level wins.
 - Plain objects merge key by key. Every other value (an array, a scalar, `null`, a class instance such as a Date or a Firestore timestamp) REPLACES, kept as the value it is: a later `payment.products` array wins whole, and a `null` clears the value below it.
+  - The save offer goes further: a level that names one of its two shapes empties the other ([the save offer](#the-cancel-flow-save-offer-paymentwinback--268)).
 - An `undefined` value is skipped, so the level below shows through.
 - **The names the more specific level writes come last, in the order it writes them**, at every depth: `{ a, b, c }` under `{ b, d }` reads `a, c, b, d`. A name both levels write moves to the more specific level's place, and an `undefined` one moves nothing.
   - So the last provider a brand names is the one picked ([One provider per role](#one-provider-per-role)), and a list a page shows follows the brand's own order: the footer's social links, the account page's connections, the pricing page's features.
@@ -444,8 +444,9 @@ targets: {
 - **Its verbs are its own package.json scripts**: `start`, `build`, `test`, `deploy`, `clean`.
   The manager runs each through `npm run <verb>` when the script is present and skips it
   loudly when it is absent — nothing is inferred or defaulted.
-- **No framework service reconciles it.** The only manage op that sees a custom target is the
-  workspace service (structure, agent docs, settings).
+- **No framework service reconciles it.** Three manage services see a custom target: `workspace`
+  (structure, agent docs, settings), `analytics` and `monitoring`.
+  - It gets a stream in Google Analytics and a project in Sentry, each under its own name. The project's DSN lands in `targets.<name>.monitoring.providers.sentry.dsn`, for its own code to read ([manager/monitoring.md](../manager/monitoring.md#one-team-per-brand-one-project-per-target)).
 - **It starts with the brand's keys.** It holds no `@omega.js/config` to walk the cascade, so the brand root folds it for each script it starts (`omega dev`, `deploy`, `build`, `test`, `clean`): every company and brand key, under its own name, unfiltered ([§ The .env cascade](#the-env-cascade-secrets--d15)).
   - Nothing is written to a `.env` of its own, so a script run by hand inside the target dir has the shell's keys alone.
 - Full contract: [docs/manager/index.md](../manager/index.md) § Custom targets.
@@ -550,9 +551,10 @@ company: { id: 'self' },                 // the company brand itself, kept visib
   - A leftover `brands` (the discovery roots of an earlier company design) is such a key, and `omega migrate` in the company brand deletes it ([#1375](https://github.com/omegajs-dev/omega/issues/1375)).
 - **WHERE that repo is on this machine is a cache, never configuration**: `~/.omega/brands.json` (`OMEGA_HOME` moves it), keyed by `brand.id`. A `loadConfig()` keeps its own brand's line right, and nobody maintains the file.
   - A dry run of a manager verb, and a bare `omega bump`, leave the list as it is. One of `omega deploy` does not.
-  - A line keeps its folder while that folder still holds the brand. A run in a copy of a brand warns, naming both folders, and writes nothing. A folder in the temp folder gives its line up to one outside, and a folder of a framework package never gets one ([company.md](../manager/company.md#a-brand-in-two-folders)).
+  - A line keeps its folder while that folder still holds the brand. A run in a copy of a brand warns, naming both folders, and takes no line ([company.md](../manager/company.md#a-brand-in-two-folders)).
+  - A folder in the computer's temp folder, or inside one of omega's own packages, never gets a line, and the first load of a process takes out a line that names one. A list that lies in the temp folder itself, as every test's own does, takes them all.
   - A company that has never been loaded here prints ONE line per run (`Company <id> is not on this machine: inheritance off…`), and one whose folder is gone or holds no config prints `Company <id> is no longer at <folder>: …`. The run continues with no company layer.
-  - A write prunes only the lines whose root is missing on disk, lands as one atomic rename, and never rewrites a registry file it cannot parse. `OMEGA_DEBUG` prints each write's caller and its kept and pruned ids ([#941](https://github.com/omegajs-dev/omega/issues/941)).
+  - A write prunes the lines whose root is missing on disk and those of a folder that never gets one, lands as one atomic rename, and never rewrites a registry file it cannot parse. `OMEGA_DEBUG` prints each write's caller and its kept and pruned ids ([#941](https://github.com/omegajs-dev/omega/issues/941)).
 - **Off-laptop, nothing ever reads `company/`**: the machine that dispatches a deploy resolves it, and the mirror push carries the answer and then removes it.
   - `config/company-resolved.json5` beside the brand config is `{ config, company }`, `company` the resolved section, `cloud` included. The loader reads it back whole when the registry has no line.
   - `config/company-resolved/` holds the shared files a build reads, the company's `themes/` and `assets/logo/brandmark.svg`. There it is the company tree every lookup asks.
@@ -1078,6 +1080,7 @@ own list derives from it, so a new key is **one entry**, never four edits.
 | `on` | A pattern that finds it from the call that was refused, `<METHOD> <address> <body>`. One only the backend or a deploy uses has none |
 | `unchecked` | `true`: the check ahead does not judge it, and only a refused call names it |
 | `marketing` | `true`: only marketing email needs it |
+| `optional` | `true`: most brands work without it, so only the step that misses it tells of it |
 | `services` | On Google's: the services of `omega manage` that need it |
 
 - What a run says of a missing one: [manager/index.md](../manager/index.md#when-a-key-or-a-sign-in-lacks-a-permission). `GITHUB_TOKEN` counts as `GH_TOKEN` in a line.
@@ -1315,7 +1318,8 @@ on them.
   `omega dev` leg trusts that certificate through `NODE_EXTRA_CA_CERTS` ([#795](https://github.com/omegajs-dev/omega/issues/795)).
   - A run on test ports has a file of its own, `<projectDir>/.temp/ports-test.json`, so it never writes, reads or removes the one of `npm start`. `OMEGA_TEST_PORTS` in the environment of whoever writes or reads says which: every function here, the two sibling reads included, takes it as `{ env }`, `process.env` unless given.
   - `clearPortsFile` removes only a file its own process wrote.
-  - `readRunningPorts(projectDir)` answers the map of whatever stack runs in the target, the one of `npm start` first: `omega test` joins it, and a website's `omega build` stays out of its way.
+  - `readRunningPorts(projectDir)` answers the map of whatever stack runs in the target, the one of `npm start` first. A website's `omega build` stays out of its way, and the `firestore:` and `auth:` commands reach it, after the `OMEGA_<NAME>_PORT` they were started with.
+  - `omega test` reads the file of `npm start` alone, and joins that stack. Of [two test runs at once](../backend/test-framework.md#two-runs-at-once) the first one writes `ports-test.json`, and the second leaves it as it is.
 - **Sibling map** — `readSiblingPorts(targetDir)` merges every OTHER target's live ports file
   in the same brand (a running backend's emulator map) for the target that asks;
   `readSiblingOrigin(targetDir)` reads the published dev website origin the same way. Read
@@ -1423,7 +1427,7 @@ on them.
   resolving) and boots firebase-tools with `--config`; the committed firebase.json never
   changes. It names every port of the run's map, firebase-tools' own five included, so
   firebase-tools picks none of them by itself. Gitignored. A run on
-  test ports has `firebase.resolved-test.json` instead, so neither run touches the other's.
+  test ports has `firebase.resolved-test-<hub port>.json` instead, so no run touches another's.
   - It stays on disk when the stack has ended, with the text of `firebase.json` again, so nobody reads the ports of a stack that is gone.
   - A second hosting site is in no map: firebase-tools serves it on a number it picks itself, hosting's + 5, or the next free one from there. It has no sign.
 
@@ -1483,6 +1487,8 @@ A key the code reads owes a rule; a key nothing reads is dead and goes. What sta
   `targets.desktop.platforms`, `releases`) is CLOSED, so a retired path or a typo inside it
   fails. `cloud.config` types every key the Firebase web SDK takes.
   - Four sections are open beside typed keys on purpose, marked `open: true` on their rule: the @omega.js/client `client` settings bag, the manager's `edge.providers.cloudflare` engine data, `reviews` and `targets.web.imagemin`.
+  - `targets.backend.records` takes any collection's name, and each entry is checked: `config.records.<collection> needs a reason: one sentence that says why`, and a line for a key nobody knows ([what it is for](../backend/firestore.md#a-collection-that-belongs-to-nobody)).
+  - `keep` and `owner` are `true` or `false`, `download` can only be `false`, and `remove` is a list of fields that needs `keep: true` beside it ([what they do](../backend/personal-data.md#an-exception)).
 - **The documented override blocks** a brand hands a framework verbatim, each an open rule:
   `targets.desktop.electronBuilder` (merged over the generated electron-builder config),
   `targets.desktop.windows` (per-window BrowserWindow options), `targets.desktop.cdp`,
@@ -1513,37 +1519,65 @@ host is what keeps redirect sign-in working under browser storage partitioning; 
 build emits those helper files), and any other mismatch fails naming both values. Absent
 passes, and `demo-*` (emulator-only) projects are exempt.
 
-**A product price is a bare NUMBER** ([#674](https://github.com/omegajs-dev/omega/issues/674)):
-every entry of `payment.products[].prices` must be a number — `once: 49.99`, never
-`once: { amount: 49.99 }` — and the object shape is a config ERROR naming the product and
-the key. The two sides did not read it the same: the checkout page's resolver unwrapped
-`{ amount: N }` while the backend's confirmation URL and all three provider libraries took
-the bare number, so an object-shaped price rendered a correct order summary and reached
-the confirmation URL as `[object Object]`. There is no shared resolver to settle it in —
-the browser bundle cannot reach a build-time package, and the deployed backend runtime
-carries none either — so the SHAPE is settled here, in the one place both sides' catalog
-comes from.
+### The price of a product
+
+- **A price is a whole number in the smallest unit of `payment.currency`** ([why](#amounts-of-money)): `unitAmount: { monthly: 999 }` is $9.99 a month. Every reader takes it as it stands, so it is settled here, in the one place every side's catalog comes from.
+  - `9.99`, a text, an object and a number below 0 fail the load as `config.payment.products[<i>] (<id>) unitAmount "<key>" must be a whole number in the smallest unit of USD: 999 is $9.99`.
+  - **An amount above 0 and under 50 loads with a warning**, since somebody may have typed whole dollars: `10` says `is $0.10. Amounts are whole numbers in the smallest unit: write 1000 for $10.00`.
+    - It covers the save offer's `payment.winback.unitAmount` too. A currency without cents gets none.
+- **The keys of a product are a closed list**, `PAYMENT_RULES` in `packages/config/src/schema-payment.js`. Any other, a misspelled one say, fails the load with its path and `npx omega migrate`, like every key the schema does not declare.
 
 **A one-time price is `once`, and only `once`** ([#849](https://github.com/omegajs-dev/omega/issues/849)):
-a one-time product writes `prices: { once: 49.99 }` and a subscription names its cadence.
+a one-time product writes `unitAmount: { once: 4999 }` and a subscription names its cadence.
 
 - Every product, the free tier included, names its `type`: `subscription` or `one-time`. Every reader takes `product.type` as written, with no default.
   - A product with none fails as `config.payment.products[<i>] (<id>) has no type: a product is "subscription" or "one-time"`, and its price checks are skipped.
   - Another value fails as `config.payment.products[<i>] (<id>) type "<value>" is not a product type: a product is "subscription" or "one-time"`.
 - A product's prices name only the keys its type sells: a subscription its cadences (`SUBSCRIPTION_CADENCES`, the one list: `daily`, `weekly`, `monthly`, `annually`), a one-time product `once`.
-- Any other key fails as `config.payment.products[<i>] (<id>) price "<key>" is not a <type> price key: a <type> product prices <allowed keys>`, so a misspelled cadence (`monthy`), a legacy `amount`, a cadence on a one-time product and `once` on a subscription all fail the load.
-- A one-time product with no `prices.once`, and a subscription whose `prices` names no cadence, fail as `config.payment.products[<i>] (<id>) has no <type> price`. A subscription with no `prices` at all is the free tier and passes.
+- Any other key fails as `config.payment.products[<i>] (<id>) price "<key>" is not a <type> price key: a <type> product prices <allowed keys>`, so a misspelled cadence (`monthy`), an `amount`, a cadence on a one-time product and `once` on a subscription all fail the load.
+- A one-time product with no `unitAmount.once`, and a subscription whose `unitAmount` names no cadence, fail as `config.payment.products[<i>] (<id>) has no <type> price`. A subscription with no `unitAmount` at all is the free tier and passes.
 - The months each cadence spans live once beside that list, `MONTHS_PER_CADENCE` (`daily: 1 / 30`, `weekly: 1 / 4`, `monthly: 1`, `annually: 12`), in `@omega.js/config/payment-cadences`.
   - So do the days one billing period runs, read through `daysFor(cadence)` (`daily` 1, `weekly` 7, `monthly` 30, `annually` 365): the checkout's renewal date, the backend test provider's period end and a seeded persona's term all count them. A year stays 12 months in `MONTHS_PER_CADENCE`, never 365 / 30.
+  - So does what a price comes to per month, `pricePerMonth(unitAmount, cadence)`, rounded UP to the smallest unit so a page never names less than is paid: 9000 a year is 750 and 7900 is 659. The price cards, the hidden search data and the checkout all ask it.
+  - So does what a yearly price saves over twelve monthly ones, `annualSavingsPercent(unitAmount)`, in whole per cent and `0` for a plan that does not sell both. The pricing page, the checkout and the account page's plan switcher all ask it.
   - So does the billing unit each cadence renews on, `INTERVAL_PER_CADENCE` (`daily: 'day'`, `weekly: 'week'`, `monthly: 'month'`, `annually: 'year'`). Stripe's prices and Chargebee's legacy plans use these names, and so does the account billing card's "/ month" label.
   - `cadenceFor(unit)` reads that table back (`month` to `monthly`), throwing `Unknown billing unit "<unit>"` on a unit the table lacks, case-strict: Stripe, Chargebee and PayPal read a subscription's cadence through it.
   - PayPal's units (`MONTH`) are the same table in upper case, through one pair: `paypalIntervalFor(cadence)` names a cadence's PayPal unit (`monthly` to `MONTH`), and `intervalFromPaypal(unit)` reads one back (`MONTH` to `month`), throwing `Unknown billing unit "<unit>"` on any other.
   - The tables are read through `intervalFor(cadence)` (the billing unit) and `daysFor(cadence)` (the days), each of which throws `Unknown cadence "<cadence>"` on a cadence the table lacks, so nothing bills monthly by default.
   - `addInterval(date, unit, count)` moves a date by whole billing units in UTC, the same instant on every machine, and throws `Unknown billing unit "<unit>"` on any other unit. A month past a short month's end rolls over, so Jan 31 plus one month is Mar 3 (Mar 2 in a leap year).
-  - So does the one rule for which cadences a plan sells, `soldCadences(prices)`: each cadence it prices above 0, in `SUBSCRIPTION_CADENCES` order, none when it has no prices. The pricing page, the checkout, the account billing card and the admin dashboard all ask it.
+  - So does the one rule for which cadences a plan sells, `soldCadences(unitAmount)`: each cadence it prices above 0, in `SUBSCRIPTION_CADENCES` order, none when it has no prices. The pricing page, the checkout, the account billing card and the admin dashboard all ask it.
   - A browser bundle reaches each through `@omega.js/client/modules/payment-cadences.js`, `daysFor` included: the checkout's `FREQUENCIES` is that `SUBSCRIPTION_CADENCES`, its renewal date counts `daysFor`, and the admin dashboard's revenue sum divides by `MONTHS_PER_CADENCE`.
-- In the browser every price is read through `productPrice(product, key)` in `core/js/libs/payment-config.js`: it answers the number, 0 included, and throws `Product "<id>" has no "<key>" price` when there is none, so a missing price never reads as free.
-- `npx omega migrate --execute` moves an `amount` to `once` inside its own product; a cadence key on a one-time product is renamed by hand ([breaking-changes.md](breaking-changes.md)).
+- In the browser every price is read through `productAmount(product, key)` in `core/js/libs/payment-config.js`: it answers the number, 0 included, and throws `Product "<id>" has no "<key>" price` when there is none, so a missing price never reads as free.
+- `npx omega migrate` converts a product's old decimal prices ([how](#an-amount-of-money-changes-its-key-and-its-unit)); a cadence key on a one-time product is renamed by hand ([breaking-changes.md](breaking-changes.md)).
+- How a page's own text reads the plans, their prices, limits and trials: [web/frontmatter.md § Your plans in your own text](../web/frontmatter.md#your-plans-in-your-own-text).
+
+### Amounts of money
+
+- **Every sum of money is a `unitAmount`: a whole number in the smallest unit of its currency**, 999 for $9.99 and 1000 for 1,000 yen. That counts in the config, in the database, in what a route takes and answers, and in the code. A whole number adds up exactly, where a decimal does not always.
+- Its `currency` stands beside it, an ISO 4217 code in capital letters. A price in the config is in `payment.currency`.
+- **`@omega.js/config/amounts` is the one home of the sums**, and the browser reads it through `@omega.js/client` ([each function](../client/modules.md#amounts-of-money-amountsjs)). 15 currencies have no smaller unit, JPY and KRW among them, as Stripe lists them. Every other counts two digits.
+- **It becomes something else only for whoever wants that**, and only there:
+
+| Who reads it | What they get |
+|---|---|
+| Stripe, Chargebee | the number as it is |
+| PayPal, Coinbase | a text with decimals, `9.99` |
+| Google Analytics, Meta, TikTok | a number with decimals beside its currency ([analytics.md](analytics.md#the-unit-of-money)) |
+| SendGrid, Beehiiv | the field "Payment Price", a number with decimals |
+| A person: a page, a mail, a log line, the chat assistant | a text with its sign, `$9.99` |
+| Search engines, in a page's hidden data | a text with decimals |
+
+- **Three things stay decimals, on purpose**: `sponsorships.prices`, which omega charges nobody; what a call to an AI model cost; and `price` under a page's `schema.product` and `schema.software_application`, written as search engines want it.
+
+### The currency
+
+- **`payment.currency` is what the brand sells in**: an ISO 4217 code in three capital letters, `USD` unless the brand names one. omega makes, charges, refunds, stores, shows and reports every price in it.
+- Anything else, `eur`, an empty text and `null` too, fails the load. So do nine that the payment services count in different ways: BHD, IQD, JOD, KWD, LYD, OMR, TND, ISK and UGX.
+- A payment service can lack one too: PayPal takes 22. `omega manage` says so before it makes anything ([manager/payment.md](../manager/payment.md#the-currency)).
+- Every page that shows one of the brand's prices writes that currency's sign: the pricing page, the home page's price cards, the checkout and the page after it, and the revenue on the admin page.
+- The hidden search data of the pricing page, the address after a purchase and the shop events of [analytics](analytics.md#the-placement-rule) name the same code. So does a new Google Analytics property, unless `analytics.providers.google.currency` says another.
+- **A brand that changes it writes every `unitAmount` anew**, since omega never exchanges a number ([the steps](../manager/payment.md#to-change-the-currency)).
+  - A plan somebody has, a past order and a refund keep the currency the sale was in ([what that means for a plan](../backend/payment-system.md#a-plan-in-another-currency-than-the-brands)).
 
 ## The features catalog (`features`) and a product's values — #647
 
@@ -1719,7 +1753,7 @@ and the backend refuses a second one) or a refusal no retry fixes ends it.
 An accepted offer is recorded in TWO places, on purpose (#325). `payments-orders/{orderId}`
 `.requests.winback` is the offer's MEMORY — what a second accept is refused against — and
 the account carries the discount ITSELF at `subscription.discount`, shaped like every other
-discount in the payment stack (`{ valid, code, percent | amount, duration }`) plus a
+discount in the payment stack (`{ valid, code, percent | unitAmount, duration }`) plus a
 `source`. That is what the billing card renders on a later visit; without it the saving
 disappeared on the next page load. `source` is the whole reason it is safe to read as a
 claim: today only the winback claim writes this node, and `source` is what keeps the
@@ -1747,13 +1781,14 @@ the next cycle, that cycle only.
 | Key | Type | Default | What it does |
 |-----|------|---------|--------------|
 | `payment.winback.enabled` | boolean | `true` | The whole off switch, and `payment.winback: false` is its short form. Off, the pitch is skipped and the cancel meets the data-retention warning instead (#341), and the backend refuses an accept with `offer-disabled` |
-| `payment.winback.percent` | integer 1-100 | `50` | Whole percentage off. Mutually exclusive with `amount` |
-| `payment.winback.amount` | number > 0 | — | Flat amount off in `payment.currency`'s major unit (`10` = $10). Mutually exclusive with `percent` |
+| `payment.winback.percent` | integer 1-100 | `50` | Whole percentage off. One file names this or `unitAmount` |
+| `payment.winback.unitAmount` | integer > 0 | none | Flat [amount](#amounts-of-money) off, in the smallest unit of `payment.currency` (`1000` = $10.00), in place of the default `percent` |
 | `payment.winback.duration` | `'once'` \| `'forever'` | `'once'` | `once` discounts the next cycle only; `forever` is a permanent price cut |
 
-Setting **both** `percent` and `amount` is a validation error: a coupon is one shape or
-the other everywhere in the payment stack, and two shapes on one offer has no honest
-reading.
+- **The more specific level wins with its shape, and empties the other one** (`packages/config/src/offer-shape.js`): a brand's `unitAmount` takes away the `percent` of its company and of omega, and a `percent` takes away a `unitAmount`.
+  - An environment's overlay and a target's entry are each a level of their own there. `enabled` and `duration` merge one by one, like any other key.
+- **One file that names both fails the load**, also when a more specific one names a single shape over it: a coupon is one shape or the other everywhere in the payment stack.
+- A person whose plan is billed in another currency gets an offer in per cent, never a flat one ([why](../backend/payment-system.md#a-plan-in-another-currency-than-the-brands)).
 
 `resolveWinbackOffer(payment)` is the ONE home of these defaults. The backend's
 `POST /payments/winback` route resolves the brand's section through it, and the web
@@ -1812,6 +1847,7 @@ Two things are deliberately NOT config:
 
 - `client.consent: false` is the short form of `enabled: false` in it.
 - Off is legal only for a site that loads no analytics or marketing provider at all: the gate and the banner are the same switch.
+- **A text of your own names what the yes is for**: measuring, and personal ads where the site shows Google's or a pixel runs. A yes counts only for what was asked ([what each category covers](analytics.md#consent)).
 
 ## Feature gating polarity (#527)
 
@@ -2163,7 +2199,7 @@ can carry:
   lists an owner fills (`payment.products`, `domain.email.forwarding`). None has a framework
   answer, which is the rule above.
 - **Settings under a vendor key whose presence picks that vendor**: Stripe's `updateAccountInfo`
-  and Radar rules, GA4's `timeZone`, `currency` and `enhancedMeasurement`, the Ghostii devlog
+  and Radar rules, GA4's `timeZone` and `enhancedMeasurement`, the Ghostii devlog
   writer's settings, and the Apple capability, profile and certificate sets. A schema default
   resolves in every target of every brand, so it would name that vendor for all of them; under `certificates.providers.apple` it would also make the `APPLE_API_*` keys
   required everywhere, through their `requiredWhen`.
@@ -2299,12 +2335,13 @@ below is still by hand, EXCEPT where a row carries a converter
 - **What converts.** Every row whose value lands unchanged at a declared key shares one converter (`unchanged`), so the value moves to the key its line names:
   - the nine devlog settings into `devlog.providers.ghostii`, the eight Sentry settings into `monitoring.providers.sentry`;
   - `marketing.campaigns.listId` and `marketing.newsletter.publicationId` into their provider blocks, `targets.web.currency` to `payment.currency`;
-  - an `org` written directly under `repo`, a seo item's `org`, `payment.products[].prices.amount`, `platforms.win` and `payment.processors`.
+  - an `org` written directly under `repo`, a seo item's `org`, `platforms.win` and `payment.processors`.
   - `seo.index` moves as it is to the `meta.index` of every web target it applied to, written in the file it sits in:
     - inside an entry (a framework entry in any file, or the root of a target's own file), that entry's `meta.index` when the entry is a web target;
     - at the root of any other file, `targets.<name>.meta.index` for every name the file's types give `web` (an overlay's or a company file's brand types, else the file's own typed entries), one write each;
     - refused in the `config/seo.json5` sidecar (it holds the `seo` section only) and wherever no web target reads it, so no write declares a target.
   - The old repo block converts whole (§ The one repo block), and so do a product's `limits` and old features list ([§ The features catalog](#the-features-catalog-features-and-a-products-values--647)).
+  - An old decimal amount of money is turned into a whole number ([its rows](#an-amount-of-money-changes-its-key-and-its-unit)).
 - **A converter may write several keys.** A row's `convert(value, at)` answers its list of writes, `[{ path, value, from? }]`; `at` is the parsed file, the finding's path and its destination, and the file's kind: `target`, `name`, `types` and `section`.
   - `from` names the old keys a write replaces, and a write with none is an addition (`added features.credits = {…}`).
   - A row may carry `when(value)`, firing only when it answers true: the products' features row fires on a list, never on a map.
@@ -2504,11 +2541,23 @@ so `omega migrate` names it and `--execute` deletes it.
 | `adsense` (the whole section, `accountId` included) | **`advertising.providers.adsense.client`**: the provider's own `ca-pub-…` id, from which the manager derives the account ([#527](https://github.com/omegajs-dev/omega/issues/527)). Write the id there first if it is not already |
 | `download` (the top-level page map: `mac.universal`, `linux.debian`, …) | **`targets.desktop.releases`**, curated onto `site.targets.desktop.downloads` ([#610](https://github.com/omegajs-dev/omega/issues/610)) |
 
+### An amount of money changes its key and its unit
+
+- Its key changes with its unit, so a `10` that meant dollars is never read as ten cents ([amounts of money](#amounts-of-money)).
+
+| Retired path | New home |
+|---|---|
+| `payment.products[].prices` | **`payment.products[].unitAmount`**: `{ monthly: 9.99 }` becomes `{ monthly: 999 }`, and a one-time product's `amount` becomes `once` |
+| `payment.winback.amount` | **`payment.winback.unitAmount`**: `10` becomes `1000` |
+
+- **`omega migrate` turns each number** by the `payment.currency` its own file names, else as US dollars.
+- A value with more digits than its currency has, `9.999` say, is refused by name and never rounded. So is a product with both `amount` and `once`.
+
 ### electron-manager (`config/electron-manager.json` → `config/omega.json5`) — DONE (checkpoint 18)
 
 | Legacy | New |
 |---|---|
-| `brand`, `analytics`, `payment`, `theme` | top level, unchanged |
+| `brand`, `analytics`, `payment`, `theme` | top level, unchanged but for [the amounts under `payment`](#an-amount-of-money-changes-its-key-and-its-unit) |
 | `firebaseConfig` | **`cloud: { provider: 'firebase', config: {…} }`** (D12) |
 | `sentry` | **`monitoring: { providers: { sentry: { dsn } } }`** ([#425](https://github.com/omegajs-dev/omega/issues/425)) |
 | `app` | `targets.desktop.app` |
@@ -2523,12 +2572,13 @@ so `omega migrate` names it and `--execute` deletes it.
 
 | Legacy | New |
 |---|---|
-| `brand`, `analytics`, `payment` | top level, unchanged |
+| `brand`, `analytics`, `payment` | top level, unchanged but for [the amounts under `payment`](#an-amount-of-money-changes-its-key-and-its-unit) |
 | `oauth2` | **`connections`** — the per-provider block is unchanged ([#788](https://github.com/omegajs-dev/omega/issues/788)); the credentials become the `CONNECTIONS_<PROVIDER>_CLIENT_ID`/`_SECRET` pair |
 | `firebaseConfig` | **`cloud: { provider: 'firebase', config: {…} }`** (D12) |
 | `sentry` | **`monitoring: { providers: { sentry: { dsn } } }`** ([#425](https://github.com/omegajs-dev/omega/issues/425)) |
 | custom keys (`omega`, …) | REFUSED: the schema is strict ([#859](https://github.com/omegajs-dev/omega/issues/859)), so a key no rule declares fails the load. `mcp.authUrl` is the one declared backend override (`targets.backend.mcp.authUrl`); anything else moves to its real home or goes |
-| `github`, `reviews`, `marketing`, `blog`, `dataRequest` | top level, unchanged ([#277](https://github.com/omegajs-dev/omega/issues/277)): shared keys the manager reads brand-level, so a website-only brand has a home for them; `targets.backend.<same key>` still overrides |
+| `dataRequest` | Nothing to move: `npx omega migrate --execute` takes it out. A person's documents are found by their `owner`, and an exception goes into `targets.backend.records` ([the register](breaking-changes.md#2026-12-28-a-deleted-account-takes-the-persons-documents-with-it-1649)) |
+| `github`, `reviews`, `marketing`, `blog` | top level, unchanged ([#277](https://github.com/omegajs-dev/omega/issues/277)): shared keys the manager reads brand-level, so a website-only brand has a home for them; `targets.backend.<same key>` still overrides |
 | `parent` | RETIRED outright ([#677](https://github.com/omegajs-dev/omega/issues/677)): a URL or `'self'` becomes **`company: { id }`**, and `parent: false` becomes **`company: { webhooks: false }`**. The key itself fails the load now, naming its new home |
 
 Notes: `templates/config/omega.json5` in @omega.js/backend is the starter file a backend used alone
@@ -2660,7 +2710,7 @@ const {
   companySection,      // (company) → { id, name, url, images, credit, cloud: { config }, webhooks }: the RESOLVED `company` section a config carries, picked from a resolveCompany() answer
   companyBrandId,      // ({ brand, company }) → the `brand.id` of the brand's company, its own where it has none or is the company itself: the name of what this computer keeps once for a whole company
   companyDir,          // (root) → the abs company/ folder under root when it is a directory | null: the ONE way to find a company tree (resolveCompany and the migrate config pass both find it through here)
-  recordBrand,         // ({ id, root, name, url }, { env }?) → wrote?: the machine registry line a loadConfig keeps right for its own brand, never from a copy of it, but for one it takes back from a copy in the temp folder; none for a folder of a framework package, and none when the load is passed `record: false` (`omega status`, a parent company's read)
+  recordBrand,         // ({ id, root, name, url }, { env }?) → wrote?: the machine registry line a loadConfig keeps right for its own brand, never from a copy of it; none for a folder in the temp folder or in one of omega's packages, true too when only such a line went, and none when the load is passed `record: false` (`omega status`, a parent company's read)
   readRegistry,        // ({ env }?) → { <brand.id>: { root, name, url, updatedAt } }: ~/.omega/brands.json (OMEGA_HOME moves it)
   COMPANY_RESOLVED_FILE, // 'config/company-resolved.json5': the generated layer a deploy hands a runner
   COMPANY_RESOLVED_DIR,  // 'config/company-resolved': the shared files it hands beside it, the runner's company tree
@@ -2703,7 +2753,9 @@ const {
   // `@omega.js/config/map-strings`: mapStrings(value, change) → a copy of a nested value with every text in it changed, at any depth; a list or a plain object is copied, a key is never changed, and anything else comes back as it is
   // `@omega.js/config/apex-domain`: getApexDomain(domain) → the registrable domain by the public suffix list (`www.example.co.uk` → `example.co.uk`), the name as given when it has none (`localhost`): the ONE apex reader, for the web purge and the manager. Its own subpath, so only a package that loads it lists `psl`
   // `@omega.js/config/edge-key`: the key a brand's Cloudflare zone and its backend share (docs/manager/edge.md): canHaveEdgeKey(config) and wantsEdgeKey(config) → which brand gets one; edgeKeys(line) → the values of its `.env` line. Its own subpath, so only a package that calls `wantsEdgeKey` lists `psl`
+  // also there: enforcesEdgeKey(config) → whether its backend turns away a request without the key, which a server of the brand's own never does. WRONG_ADDRESS: the first words of that 403
   // `@omega.js/config/ipv6`: shortIPv6(address) → the one short spelling of an IPv6 address, so two of them compare as texts
+  // `@omega.js/config/records`: FIELDS, COLLECTIONS and PERSON_FIELDS → omega's names of a document's fields, its own exceptions, and the fields that hold a person's id (docs/backend/firestore.md)
   // `@omega.js/config/runtime-logger`: runtimeLogger(package) → that package's `createLogger(module)`, the ONE browser-side logger (docs/shared/logging.md § The two surfaces)
   // The targets map (targets.js: every key is a NAME, #886)
   targetEntries,       // (config) → [{ name, type, …entry }] in config order; throws on a missing/unknown type
@@ -2721,7 +2773,7 @@ const {
   apiAddress,          // (url, projectId, region = FUNCTIONS_REGION) → https://api.<hostname> | the functions address of omega_api on a *.github.io host (the backend passes its project.resourceZone) | '' (no url, or Pages with no project id). Home: `src/api-address.js`, browser-safe, also the `@omega.js/config/api-address` subpath and `@omega.js/client/modules/api-address.js`
   // `@omega.js/config/api-address` alone: functionApiAddress(projectId, region = FUNCTIONS_REGION) → the address of the brand's `omega_api` function | '' with no project id
   runServiceName,      // (functionName) → the name Google's logs use for a deployed function, its Cloud Run service (`omega_api` → `omega-api`)
-  FUNCTIONS_REGION,    // 'us-central1': the region apiAddress, the client's and desktop's getFunctionsUrl and the client's local functions url name (the backend reads its own `project.resourceZone`)
+  FUNCTIONS_REGION,    // 'us-central1': the region apiAddress names (the backend reads its own `project.resourceZone`)
   TARGET_NAME_PATTERN, TARGET_TYPES, // the name slug rule and [web, backend, desktop, extension, mobile, custom]
   TARGET_TYPE_ROWS,    // one frozen row per target type, every per-type rule (target-types.js; see Targets)
   targetType,          // (id) → that type's row | null (`custom`, an unknown id)
@@ -2738,6 +2790,13 @@ const {
   mainConfig,          // (resolved + this build's facts) → the same for a desktop app's main process and preload: a page's cut and MAIN_SECTIONS
   CLIENT_FACT_KEYS,    // the build facts that ride beside the client sections (runtime, environment, version, buildTime, target, url, backend, dev)
   signInProviders,     // (config) → the four sign-in providers, each whole and in the config's order, `enabled` read by its own default (Sign-in providers, above)
+  // Money (Amounts of money, above). `@omega.js/config/amounts` alone holds the first six
+  currencyDigits, toUnitAmount, toDecimal, afterDiscount, // the sums (docs/client/modules.md § Amounts of money)
+  priceText, moneyText, // a sum as a person reads it (docs/client/modules.md § Prices as text)
+  takesCurrency,       // (provider, currency) → whether a payment provider takes a currency omega sells in
+  chargebeeItemPriceId, // (itemId, frequency, currency) → the id of a price at Chargebee: `<itemId>-monthly` in dollars, `<itemId>-monthly-eur` in euros
+  UNNAMED_CURRENCY,    // 'USD': the one currency that stands in no id and no name of a price at Chargebee
+  cadenceOfItemPrice,  // (id) → the cadence read back out of one | null for an id somebody else made
   TARGETS, SHARED_SECTIONS, CLIENT_SECTIONS, MAIN_SECTIONS, SHARED_SCHEMA, TARGET_SCHEMAS,
 } = require('@omega.js/config');
 ```

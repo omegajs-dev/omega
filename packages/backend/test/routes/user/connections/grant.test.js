@@ -18,6 +18,7 @@ applyEnv({
   CONNECTIONS_TWITCH_CLIENT_ID: 'never-read-793',
   // Without its client id the service is refused before the exchange a case makes fail
   CONNECTIONS_FAILING_EXCHANGE_CLIENT_ID: 'client-id-793',
+  CONNECTIONS_LINKING_CLIENT_ID: 'client-id-linking',
 });
 
 // Stand wonderful-fetch in BEFORE the lane is required: `_grant.js` and the
@@ -51,7 +52,9 @@ const {
   REVOKE_UNSUPPORTED,
 } = require('../../../../dist/omega/routes/user/connections/_grant.js');
 const { loadProvider } = require('../../../../dist/omega/routes/user/connections/_providers.js');
+const { dispatch } = require('../../../../dist/omega/router.js');
 const { connectionsLane, brandOmega, laneRequest } = require('../../../lib/_connections-lane.js');
+const { serveOnce } = require('../../../lib/_handler-cases.js');
 
 // The brand with no provider file of its own, and a request on it: what a step called alone is handed
 const BARE_BRAND = brandOmega({});
@@ -514,6 +517,66 @@ describe('Connections grant: brand providers, PKCE, and the overridable steps', 
     assert.strictEqual(response.options.code, 500, 'the exchange failure is still reported');
     assert.strictEqual(response.message.includes('Token exchange failed'), true, `with its own message: ${response.message}`);
     assert.deepStrictEqual([...await all()], [[`usage/${uid}`, { connections: {} }]], 'the one-time session was cleared even though the exchange failed, and nothing was recorded on the user: there was no token to record');
+  });
+
+  const LINKING_UID = 'user-linking';
+  const TURN_OFF = "await context.omega.firebase.admin.firestore().collection('users').doc(context.uid).update({ 'auth.disabled': true });";
+
+  /**
+   * The last call of a connect that was begun. The encrypted state alone names its person, for ten minutes.
+   * @param {object} options
+   * @param {object} [options.record] - The person's record
+   * @param {string[]} [options.people] - Who has an account in Firebase
+   * @param {string} [options.meanwhile] - What happens while the provider answers, as code of its `identity` step
+   * @returns {Promise<{ status: number, text: string, stored: object|undefined }>} The answer, and the record after it
+   */
+  async function lastCall({ record, people = [LINKING_UID], meanwhile = '' }) {
+    const { omega, read } = await connectionsLane({
+      people,
+      providers: {
+        linking: [
+          'export default {',
+          "  provider: 'linking',",
+          "  name: 'Linking',",
+          "  urls: { authorize: 'https://brand.test/a', token: 'https://brand.test/t' },",
+          "  async exchange() { return { access_token: 'access-new', refresh_token: 'refresh-new', token_type: 'Bearer', expires_in: 3600, scope: 'identify' }; },",
+          `  async identity(context) { ${meanwhile} return { id: 'x' }; },`,
+          '};',
+        ].join('\n'),
+      },
+      docs: {
+        ...(record && { [`users/${LINKING_UID}`]: record }),
+        [`usage/${LINKING_UID}`]: { connections: { linking: { csrf: 'csrf-one', verifier: null, createdAt: Date.now() } } },
+      },
+    });
+    const answer = await serveOnce((req, res) => dispatch(omega, req, res), {
+      path: '/omega/user/connections',
+      method: 'POST',
+      body: { code: 'auth-code', encryptedState: encryptState({ provider: 'linking', uid: LINKING_UID, csrf: 'csrf-one', ts: Date.now() }) },
+    });
+
+    return { ...answer, stored: await read(`users/${LINKING_UID}`) };
+  }
+
+  for (const [when, { disabled, meanwhile }] of Object.entries({
+    'before-its-last-call': { disabled: true },
+    'while-the-provider-answers-that-call': { disabled: false, meanwhile: TURN_OFF },
+  })) {
+    test(`a-connect-whose-account-is-turned-off-${when}-is-a-401-and-stores-no-connection`, async () => {
+      const { status, text, stored } = await lastCall({ record: { auth: { uid: LINKING_UID, disabled } }, meanwhile });
+
+      assert.strictEqual(status, 401, text);
+      assert.ok(text.startsWith('This account has been disabled. Please contact support.'), text);
+      assert.deepStrictEqual(stored, { auth: { uid: LINKING_UID, disabled: true } });
+    });
+  }
+
+  test('a-connect-whose-account-is-gone-from-firebase-is-a-404-and-makes-no-record', async () => {
+    const { status, text, stored } = await lastCall({ people: [] });
+
+    assert.strictEqual(status, 404, text);
+    assert.ok(text.startsWith('User not found'), text);
+    assert.strictEqual(stored, undefined);
   });
 
   test('twitch-identifies-against-helix-with-the-client-id-from-the-context', async () => {

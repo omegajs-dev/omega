@@ -17,6 +17,266 @@ gap tables, not this file. Converter TOOLING is
 input, not its implementation. The legacy repos stay read-only reference
 (AGENTS.md HARD RULE 1): nothing here asks you to change them.
 
+## 2026-12-29: amounts are whole numbers, and a brand sells in its own currency ([#1715](https://github.com/omegajs-dev/omega/issues/1715), [#1712](https://github.com/omegajs-dev/omega/issues/1712))
+
+- **Every sum of money is a whole number in the smallest unit of its currency**, 999 for $9.99 ([the rule](config.md#amounts-of-money)). It was a decimal. Each has a new key too, so an old number is never read in the new unit.
+- **`payment.currency` is what omega makes, charges, refunds, stores and reports in** ([what that means](../backend/payment-system.md#selling-in-another-currency)). omega made every price in US dollars, whatever stood there.
+- **By hand, for every brand that sells something, in this order**:
+  1. run `npx omega migrate`, read it, then run it with `--execute`. Until then every other omega command stops on the old key. A comment that stands on an old `prices` or `amount` line goes away with that line;
+  2. give the brand's own pages and code the new names of the table below:
+     - this finds most of the old ones: `grep -rnE "\.prices|payment\??\.price|(discount|refund|winback|alert)\??\.amount|lowestPrice|[pP]roductPrice|invoicePrice|\.shown.*\.(amount|billed)\b" targets`;
+     - it misses each other `price` and `amount`, such as `order.amount`: look those up in the table;
+  3. run `npx omega manage --service=payment --dry-run`. It should want to make and replace no price. One it names is a wrong number, so stop there;
+  4. deploy the backend, then the website;
+  5. right after it run `npx omega manage --migration`, read it, then run it with `--execute` ([what it turns](../manager/migrations.md#an-amount-of-money)). Until it ends, the account page shows no price and the list of orders no sums. Every charge, refund and cancel works meanwhile;
+  6. run `npx omega manage --migration` again. It has nothing to change.
+- The fifth step is one run with the one [that `owner` asks for](#2026-12-28-every-document-names-its-person-as-owner-1685), which also says who runs it on a shared Google project.
+- **By hand, for a brand that wants another currency than US dollars**: do the six steps in dollars, then [change the currency](../manager/payment.md#to-change-the-currency). On Chargebee it has to be switched on first.
+  - By hand, for a brand whose config names another one already: its prices were made in dollars, so the third step names each of them. Write `USD` to go on as you did.
+- By hand, for a brand that names BHD, IQD, JOD, KWD, LYD, OMR, TND, ISK or UGX: choose another. The config no longer loads.
+
+| Where your code meets one | Before | After |
+|---|---|---|
+| The config | `payment.products[].prices`, `payment.winback.amount` | `payment.products[].unitAmount`, `payment.winback.unitAmount` |
+| `GET /omega/payments/discount`, `GET /omega/payments/orders`, `GET /omega/user/orders` | `amount` | `unitAmount` |
+| `POST /omega/payments/winback`, `POST /omega/payments/refund` | `discount.amount`, `refund.amount` | `discount.unitAmount`, `refund.unitAmount` |
+| `POST /omega/handler/post` | `invoicePrice: 70` | `invoiceUnitAmount: 7000` |
+| The address of the page after a purchase | `amount=9.99` | `unitAmount=999` |
+| `resolved.pricing` in a page | `lowestPrice`, a plan's `prices` and `shown.<side>.amount` and `.billed`, a one-time product's `price` | `lowestUnitAmount`, a plan's `unitAmount` and `shown.<side>.unitAmount` and `.billedUnitAmount`, a one-time product's `unitAmount` |
+| A script of a page | `productPrice()`, and decimals from `getProductPrices()` | `productAmount()`, and whole numbers |
+| `payments.products.<id>` in a test | `price` | `unitAmount` |
+
+- The fields of the stored records have [a table of their own](../manager/migrations.md#an-amount-of-money).
+- **By hand, for a template of your own that prints a price: print it through `omega_money` or `omega_price`, with its currency behind it**, `{{ plan.shown.annually.unitAmount | omega_price: plan.currency }}` ([the filters](../web/template-kit.md#prices)). A price that is divided needs `| round` first.
+- By hand, for an event of your own that says what something is worth: keep the decimal, `Number(toDecimal(unitAmount, currency))` ([why](analytics.md#the-unit-of-money)).
+- By hand, for a product with a key of your own, or a misspelled one: take it out. The keys of a product are a closed list, and any other stops the load. A plan whose price stood under a wrong key was shown as free.
+- An account shows what the payment service charges the person, from their next payment event on. It showed the config's price of today, also to somebody on an older one. By hand: nothing.
+- A plan bought in another currency than the brand sells in cannot be changed for another one, and gets no flat save offer. By hand: nothing.
+- A flat code, `WELCOME10OFF`, gets a new coupon at Stripe and Chargebee with its first use, since its id names the currency. The old one stays there, unused. By hand: nothing.
+- A flat save offer loads as it is written, `payment.winback.unitAmount: 1000`. Beside omega's default of 50 per cent it failed the load, unless the config said `percent: null` too. By hand: nothing, and that `null` can go.
+- The `currency` of a refund and of a dispute's match is in capital letters. By hand, for code of your own that compares one: turn it into capitals first.
+  - `refund.currency` in the answer of `POST /omega/payments/refund` was in small letters at every payment service.
+  - `match.currency` of a dispute was in small letters for Stripe, and a record from before keeps them.
+  - `requests.refund` of an order names its currency for the first time.
+- A dispute alert in another currency than the charge it names gives back what is left of that charge, where it took the alert's number for it. By hand: nothing.
+- Half a cent is rounded up. So a sum with a code can change by one cent at PayPal and Coinbase. By hand: nothing.
+- A receipt for a thing bought once names what was paid, where it named the list price. By hand: nothing.
+- A new Google Analytics property reports in `payment.currency`. By hand, for one that should report in another: write `analytics.providers.google.currency`.
+- The hidden search data of an app names `payment.currency` beside its price, where it named US dollars. By hand, for a `schema.software_application.price` in another currency: write its `price_currency`.
+
+## 2026-12-28: a person's copy of their data is a file behind a link ([#1675](https://github.com/omegajs-dev/omega/issues/1675))
+
+- **The copy a person asks for is made in the background, as one private file in the project's storage** ([how](../backend/personal-data.md#how-the-copy-is-made-kept-and-handed-out)). So it may be of any size. It was put together at the click and sent in one answer.
+- **`GET /omega/user/data-request/download` answers `{ request, url }`**, a link that ends after 15 minutes, where it answered the data as `data`. By hand, for code of your own that reads `data`: fetch `url`.
+- **By hand, for every brand with a backend, in this order**:
+  1. run `npx omega manage`, which makes the storage bucket where the project has none;
+  2. deploy the backend, then the website. Until the website follows, its download button ends in an error;
+  3. before the next midnight UTC, set each request that is `completed` to `pending`. It has no file, and the next night makes one.
+- For the third step: `POST /omega/admin/firestore/query` lists the documents of `data-requests`, and `POST /omega/admin/firestore` sets the `status` of one ([both](../backend/firestore.md#the-raw-database-routes)).
+  - The first nightly run ends a `completed` request that names no date, or one first downloaded over 30 days ago, as `expired`. Setting an `expired` one to `pending` works too.
+- By hand, for a brand whose `storage.rules` open more than single folders: keep `owner/` closed. A person's copy lies there.
+- The 30 days count from the moment the copy is ready, and it holds the data as it was then. They counted from the request, 44 days in all. By hand: nothing.
+- A mail that waits in `emails-queue` at the deploy keeps the whole account it was given until it is sent, so a copy made before that can hold the account's own API key. By hand: nothing.
+- A stored mail, `emails/{id}`, names no blind copy: `request.bcc` is gone, and [the `emails` migration](../manager/migrations.md#the-registered-migrations) takes it out of the old ones. By hand, for code of your own that reads it there: keep a list of your own.
+
+## 2026-12-28: a deleted account takes the person's documents with it ([#1649](https://github.com/omegajs-dev/omega/issues/1649))
+
+- **Deleting an account deletes every document whose `owner` is the person**, in your own collections too, with their files and their sessions ([what goes and what stays](../backend/personal-data.md#the-deletion)). Only the sign-in, the account's record and its sign-up job went before.
+- **The config's `dataRequest` is gone**, and a config that holds it fails the load. The copy a person asks for follows the same search, so every collection is in it.
+- **By hand, for every brand with a backend, in this order**:
+  1. go through your own collections before the deploy. One whose documents another person or your books still need gets [`keep: true`](../backend/personal-data.md#an-exception) in `targets.backend.records`. One the person must not read gets `download: false`;
+  2. run `npx omega migrate --execute`, which takes `dataRequest` out;
+  3. deploy the backend, then the website;
+  4. run the migrations [that `owner` asks for](#2026-12-28-every-document-names-its-person-as-owner-1685). A record from before is found only once it has its `owner`.
+- By hand, for an entry of `dataRequest.queries` that asked for another field than `owner`: store the person as `owner`. One that left fields out with `redact` has no successor: the copy holds whole documents, or with `download: false` none of the collection.
+- By hand, for a collection whose documents stand under the person's id, `profiles/<uid>` say: store `owner` in each.
+- **By hand, for a `hooks/auth/on-delete.js`**: [it runs before the documents go](../backend/auth-hooks.md), where the account's record was gone by then. It may run twice, and its `user` may hold `uid` and `email` alone. A hook that deletes a person's documents can go.
+- By hand, for code of your own that reads whose an order, a checkout, a payment event or a dispute is: take `null` too. Those of a deleted account stay with `owner: null`, and an entry of `affiliate.referrals` with `uid: null`.
+- By hand, for code that reads the copy's file: `users` is a list with one record, where it was the record itself.
+- By hand, for a brand with a collection called `users-deletions`: rename yours before the deploy. omega keeps its jobs there, and the deploy brings one function more, `omega_usersDeletionOnWrite`.
+- `DELETE /omega/user/sessions` ends the sessions that a brand's own app wrote into `sessions/app`, `sessions/online` and the room asked for. `sessions` in its answer counts them all. It ended those of the room asked for and of `gatherings/online` ([that room is gone](#2026-12-28-every-document-names-its-person-as-owner-1685)). By hand: nothing.
+- **A counted use changes only records that are there.** A team that `owns` names and that has no document got one without an `owner`. By hand, for a feature that mirrors its count: make a team's document before its first use.
+- omega's mails to the brand about a dispute and a recovered payment leave no copy in `emails`. By hand, for code of your own that reads them there: they are in the brand's mailbox.
+- omega leaves what an account deleted before this deploy left behind. By hand: nothing.
+
+## 2026-12-28: every document names its person as `owner` ([#1685](https://github.com/omegajs-dev/omega/issues/1685))
+
+- **`omega test` fails on a document with no `owner`, and on a field under another name than omega's** ([the fields](../backend/firestore.md#the-fields-every-document-shares)). An agent with the omega plugin cannot write such a name.
+- **By hand, for every brand with a backend, in this order**:
+  1. run `npx omega test`, and store in your code what its last lines ask for: the person's id as `owner`, or `null` for nobody;
+  2. name a collection that belongs to nobody in the config, [with the reason](../backend/firestore.md#a-collection-that-belongs-to-nobody);
+  3. deploy the backend, and commit the `database.rules.json` the run brings up to date. Deploy the website with it where a page of yours asks for a field you renamed;
+  4. run `npx omega manage --migration` and read it, then run it again with `--execute`. Until then a search by `owner` misses omega's records from before;
+  5. for a field you renamed: write the new one once on your own documents that are there.
+- By hand, for a brand on its company's Google project (`cloud.shared: true`): the brand that owns the project runs the fourth step.
+- omega's own records follow the rule. By hand, for code of your own that reads one of these: take the new name.
+
+| Record | Before | After |
+|---|---|---|
+| A dispute, `payments-disputes/{id}` | `match.uid` | `owner` |
+| A sent mail, `emails/{id}` | `created` | `metadata.created`, and `owner` beside it |
+| A session, `sessions/<room>/<id>` in the Realtime Database | `uid` | `owner` |
+
+- **By hand, for an app of your own that writes a session: name its user `owner`**, and ask for a list with `orderByChild('owner')`. From the backend's deploy on, the rules refuse a record that says `uid` alone.
+  - An app from before omega says `uid`, so it counts as offline. "Sign out of all sessions" ends its sign-in within the hour, where it closed the app at once.
+  - **omega's rules and routes know the tree `sessions` alone, where they knew `gatherings` too.** By hand, for an app of your own that writes there: write `sessions/<room>`, or a tree of its own with rules of your own. The name `gatherings` is free for one.
+  - By hand, for a brand whose older app wrote sessions: empty `sessions` and the old `gatherings` once after that deploy, with `POST /omega/admin/database` and `document: null`. Those records hold an address, and no search finds them.
+- No page writes `owner` on a person's own record, `users/{uid}`. By hand, for a field of your own with that name there: rename it before the deploy, since the migration writes over it.
+- `omega.utilities.getDocumentWithOwnerUser()` reads the person from `owner` alone. By hand, for a call that sends the option `owner`: store the person under that name, and take the option out.
+- By hand, once the migration is checked: delete its files on your computer. [It saves each mail there first](../manager/migrations.md#how-a-migration-writes).
+
+## 2026-12-28: an account that is turned off is refused with its key too ([#1710](https://github.com/omegajs-dev/omega/issues/1710))
+
+- **Every route answers the API key and the sign-in of an account that is turned off with a 401** ([what else refuses it](../backend/common-operations.md#an-account-that-is-turned-off)). Its key went on working, and its open pages for up to an hour.
+- **By hand, for every brand with a backend: right after the backend's deploy run `npx omega manage --migration=users --execute` once.** It marks the accounts that are off already. Until then one that was turned off before still works with its key.
+  - The run of all migrations [that `owner` asks for](#2026-12-28-every-document-names-its-person-as-owner-1685) does this too.
+  - By hand, after you turn somebody off in Google's own console: run it again. omega's users page needs no such step.
+- In the database rules an account that is turned off has no role, an admin's neither. That counts from the backend's next deploy. By hand: nothing.
+- By hand, for code of your own that looks up a key or a person's record to let somebody in: refuse a record whose `auth.disabled` is `true`.
+
+## 2026-12-28: a deployed API answers at one address ([#1693](https://github.com/omegajs-dev/omega/issues/1693))
+
+- **A deployed backend that holds the brand's edge key turns away every request that did not come through `api.<domain>`**, with a 403 that names the right address ([what it covers](../backend/routes.md#the-api-answers-at-one-address)). It answered at each address Google gives it. By hand, for a brand with no key: nothing.
+- **By hand, for a brand with a key (`OMEGA_EDGE_KEY`), in this order**:
+  1. call `https://api.<domain>` wherever your code has an address that ends in `cloudfunctions.net`, `.run.app`, `.web.app` or `.firebaseapp.com`. `npx omega build` names each one in the scripts and templates of a target; search the rest yourself, Markdown pages say;
+  2. do the same for what you set up at a provider yourself: a webhook, an uptime check, an assistant. A webhook of omega's you delete there: the next step makes the right one;
+  3. run `npx omega manage`, so that Cloudflare sends the key;
+  4. run `npx omega deploy` at the brand's root.
+- By hand, on a second computer whose `.env` lacks the key: run `npx omega manage` there before a deploy.
+- By hand, for a function that a service can reach in no other way: give that one function `anyAddress: true`, with the reason in a comment.
+- By hand, for a brand on a subdomain: give the Cloudflare token `Zone > SSL and Certificates > Edit` when a run names it.
+- By hand, for a brand whose domain is not at Cloudflare, or is paused there: turn the edge service off, `edge.providers.cloudflare.enabled: false`, or [take the key away](../manager/edge.md#the-edge-key).
+- A new brand gets its key once Cloudflare stands in front of its API, in the same `omega manage`. By hand: nothing.
+
+## 2026-12-28: an address belongs to one post ([#1709](https://github.com/omegajs-dev/omega/issues/1709))
+
+- **A second post with an address that a post has already is refused with a 409 that names the first** ([the rule](../backend/admin-post-route.md#one-address-one-post)). It was made, and every deploy after it failed with "Output conflict".
+- By hand, for code of your own that sends a post again after a lost answer: send the same `id` both times, or read the 409. The answer then has `existed: true` and the words that are stored.
+- **`omega build`, `omega test` and `omega deploy` stop on two files with one address**, a page's, a post's or another collection's. By hand, for an old Jekyll website, which showed one of two such posts: run `npx omega build --target=<website>`. It names them. Delete one, or give its file another name.
+- A `url` with none of a to z and 0 to 9 in it is a 400. By hand, for a title in another script: send a `url` of your own.
+- By hand, for a brand with its own copy of the editor's layout, `/admin/posts/editor`: take the button `#btn-edit-post` over.
+
+## 2026-12-28: an edit of a post changes its pictures and its title ([#1694](https://github.com/omegajs-dev/omega/issues/1694))
+
+- **`PUT /omega/admin/posts` changes each field that is sent**, the header picture, the title, the description, the author, the tags and the categories too ([what it takes](../backend/admin-post-route.md#editing-a-post)). It wrote the text alone.
+- **By hand, for code of your own that sends a `title` with each edit: take it out, or send the post's own.** It only took a heading out of the text. Now it is the post's new title. Do it before this version is live.
+- **An edit takes a picture that the post no longer shows out of the repo**, unless another post needs it. By hand, for a post whose picture should stay for another page: put that file elsewhere, under `src/assets/images/` say.
+- A picture on another site in the new text is downloaded into the post, where its address stayed as typed. By hand: nothing.
+- By hand, for code of your own that reads the answer's status: a post that somebody changed meanwhile is a 409, where it was a 500.
+- **By hand, for every brand with a website that has admin pages: deploy the backend before the website, or with it.** The new editor shows fields that an old backend ignores.
+- By hand, for a brand with its own copy of the editor's layout: give it the ids `editor-slug-group` and `editor-header-image-hint`, or an edit stops as it starts.
+- By hand, for a theme of your own that prints `post.image` in a plain `<img>`: print it with `{% omega_image %}`, or a changed header picture loads at full size in every list.
+
+## 2026-12-28: a save on the database page stores what the page shows ([#1711](https://github.com/omegajs-dev/omega/issues/1711))
+
+- **"Save" on `/admin/firebase` replaces the whole document**, and only the one you opened: when somebody changed it meanwhile, nothing is saved and the page offers "Load it again". A field you deleted there stayed stored before.
+- **By hand, for every brand with a backend: deploy it before the website, or with it.** Over an old backend the new page compares nothing, and stores a time as plain fields.
+- **The two reads of `/omega/admin/firestore` answer a time, a place, a link, bytes and a vector in Google's own form** ([the five](../backend/firestore.md#a-time-a-place-and-a-link-as-json)). By hand, for code of your own that reads a time from one of them: take `seconds`, where it took `_seconds`.
+- `npx omega firestore:get` and `firestore:query` print that form, and `firestore:set` reads it. By hand, for a script that reads what they print: take `seconds` and `latitude`, where it took `_seconds` and `_latitude`.
+- A document sent back in that form keeps those kinds. A field with one of the five names in `type` and values that do not fit it is a 400. By hand: nothing.
+- By hand, for a brand with its own copy of that page's layout: give it `#btn-reload-doc` and `#doc-changed`, or the page stops as it starts.
+- A document that an earlier save left with a time as plain fields gets its time back with its next save on the page. By hand: nothing.
+
+## 2026-12-28: two test runs of one backend stay apart ([#1713](https://github.com/omegajs-dev/omega/issues/1713))
+
+- **`omega test` joins the stack of `npm start` alone**, never one that another test run started ([two runs at once](../backend/test-framework.md#two-runs-at-once)). By hand, for a script of your own that starts a second `omega test` to look into the first one's database: start `npx omega emulator`, and let the tests join that.
+- **Three files of a test run have the hub's port in their name**, `OMEGA_HUB_PORT`. By hand, for a script of your own that reads one: read the new name.
+
+| Before | After |
+|---|---|
+| `firebase.resolved-test.json` | `firebase.resolved-test-<hub port>.json` |
+| `.temp/test-emails.jsonl` | `.temp/test-emails-<hub port>.jsonl` |
+| `.temp/test-mode.json` | `.temp/test-mode-<hub port>.json` |
+
+- By hand, for the old three in a target's folder: delete them.
+- By hand, for a backend whose `firebase.json` names ports of its own: write them in the config's `ports`. `omega test` puts the usual ones back in `firebase.json`.
+
+## 2026-12-28: a background job for work over 60 seconds ([#1671](https://github.com/omegajs-dev/omega/issues/1671))
+
+- **The collection `background-jobs` is omega's** ([what stands in it](../backend/background-jobs.md)). It runs what is written there and removes it after 7 days. By hand, for a brand with a collection of that name: rename yours before the deploy.
+- By hand, for a route of your own that may take longer than 60 seconds: [make it a job](../backend/background-jobs.md#starting-one). Firebase Hosting ends the request there, whatever its `timeoutSeconds` says.
+- By hand, for a page that uses `omega.jobs`: deploy the backend before the website, or with it.
+- The deploy brings one function more, `omega_backgroundJobOnWrite`. By hand: nothing.
+
+## 2026-12-28: a placeholder in a prompt is filled once ([#1674](https://github.com/omegajs-dev/omega/issues/1674))
+
+- **What a person wrote goes to the AI to the letter**, a `{message}` in it too ([the rule](../backend/ai-library.md#prompt-forms-one-internal-shape)). OpenAI's message was filled a second time. By hand, for a message of your own whose setting holds another placeholder, `{ greeting: 'Hello {name}', name }` say: put the name in before you hand it over.
+
+## 2026-12-28: no code calls a function by its raw address ([#1669](https://github.com/omegajs-dev/omega/issues/1669))
+
+- **`omega.getFunctionsUrl()` is gone** on a website, in a desktop app, in an extension and on a backend, and with it `omega.project.functionsUrl` and the variable `OMEGA_FUNCTIONS_URL`. A call to a function's own address goes around Cloudflare ([the rule](../backend/environment-detection.md#never-a-functions-raw-address)).
+- By hand, for a page or a backend that built an address with one of them: call `omega.request('/route')`, or `omega.getApiUrl()` on the backend. A function of your own at another address becomes a route.
+- By hand, for code that calls another brand's function by its raw address: call `https://api.<its domain>`. An outside service that has no other address keeps it in the `.env`.
+- `npx omega dev`, `build`, `test` and `deploy` of a target name each place by file and line. They warn and go on.
+- An agent with the omega plugin cannot write such a call. By hand: nothing.
+
+## 2026-12-28: an old brand's records are converted whole ([#1700](https://github.com/omegajs-dev/omega/issues/1700))
+
+- **A person keeps their plan, payment service, trial, extra limits, key and connected services** when `npx omega manage --migration` converts the old backend's records, in any order and one migration alone too ([what becomes of each](../manager/migrations.md#what-users-makes-of-an-old-subscription)). It lost some of them.
+- **By hand, for a brand that still has to go live: follow [the order](../manager/migration.md#the-order-for-a-brand-with-accounts).** The old backend's functions that run by themselves go after omega's deploy and before the run with `--execute`.
+- **By hand, for a brand that ran `users` and then `payment-provider` before this**: run `npx omega manage --migration` again. It names each paid plan with no payment service.
+  - The service's name stands in the person's order. It is also in the file saved before that run, `.omega/migrations/users/<time>/<uid>.json`, under `before`. Write it to `subscription.payment.provider`.
+- By hand, for a line about a cancelled plan with days left: look at the person before the run with `--execute`. The old backend wrote `cancelled` as a default from 2023-11-29 on.
+- By hand, for a line about a field of your own, such as `profile` or `email`: rename it in your code, deploy, then once in the records. Until then omega refuses that person's whole account.
+- By hand, for a feature that mirrors its count to other records: write the ids of the records people have already into their `owns.<kind>` too.
+- By hand, once the brand is live and checked: delete `.omega/migrations/` on the computer that ran it. Its files hold people's records.
+- By hand, for the playground: delete the old index on `subscription.payment.processor` in the Firebase console.
+
+## 2026-12-28: Google's ads wait for a yes to marketing cookies ([#1716](https://github.com/omegajs-dev/omega/issues/1716))
+
+- **A website asks Google for ads only while the visitor allows marketing** ([what a slot shows until then](../web/ads-system.md#googles-ads-wait-for-a-yes)). By hand: deploy the website.
+- **By hand, for a brand with its own text in `client.consent.config.content`: name ads in it**, in `message` and in `panelIntro`. A yes counts only for what was asked, and omega's own text says "personalize ads".
+- Cyprus, Ceuta and the parts of France outside Europe are asked first, as the rest of the EU is. No visitor who has answered is asked anew. By hand: nothing.
+- By hand, for code of your own that calls `omega.verts.render()`: nothing. One that took a slot apart by hand calls `omega.verts.unmount($el)`.
+
+## 2026-12-28: a recorded visit shows no text and no picture, and waits for a yes ([#1513](https://github.com/omegajs-dev/omega/issues/1513))
+
+- **Sentry records one visit in a hundred, with every text scrambled and every picture an empty box** ([what it hides](monitoring.md#what-a-recording-hides)). On a website it waits for the visitor's yes to analytics. By hand: deploy each target.
+- **By hand, for every brand with Sentry: delete the older recordings in Sentry** if private words must not stay there. They show the page as it was.
+- By hand, for a part of a page that is safe to show: mark it `data-sentry-unmask`, or `data-sentry-unblock` for a picture.
+- By hand, for markup of your own: keep private data out of `data-` attributes, which are recorded as they are.
+- By hand, for a page of your own that must never be recorded: set both rates to `0` in its `config:` block, as omega's `/token` does.
+- By hand, for an extension in the Chrome Web Store that asks for no yes of its own: write `0` for both rates under its target if you fear for the listing.
+- The next `omega manage` gives the Sentry team and projects readable names, and makes a project for a custom target ([the names](../manager/monitoring.md#one-team-per-brand-one-project-per-target)). No address changes. By hand: nothing.
+
+## 2026-12-28: a price shows in the brand's own currency ([#1697](https://github.com/omegajs-dev/omega/issues/1697))
+
+- **Every page writes the sign of `payment.currency`**, where the checkout, the pricing page and the price cards wrote a dollar sign ([where it shows](config.md#the-currency)). By hand, for a brand that sells in dollars and has no such page of its own: nothing.
+- **`payment.currency` is three capital letters, and anything else fails the load**, an empty text too. By hand, for one in small letters: write `EUR`, not `eur`.
+- **By hand, for a theme of your own with its own checkout page**: take the `$` away before `checkout.discount.amount` and `order.trial.discountAmount`. Each binding brings its sign.
+- By hand, for a pricing page of your own that writes a `$`: print `{{ plan.currency | omega_currency_sign }}`, or the whole price with `omega_money` ([the filters](../web/template-kit.md#prices)).
+- By hand, for plans you wrote by hand for `marketing/pricing-cards`: give each its `currency`, and a `unitAmount` and a `billedLine` on each side of `shown`. Without a currency the build stops.
+- By hand, for code of your own that imports `formatCurrency` from the checkout's `state.js`: import `brandMoney` from `__main_assets__/js/libs/payment-config.js`.
+- What omega makes and charges is in that currency too: [the section above](#2026-12-29-amounts-are-whole-numbers-and-a-brand-sells-in-its-own-currency-1715-1712).
+
+## 2026-12-28: a yearly plan shows its real price per month ([#1676](https://github.com/omegajs-dev/omega/issues/1676))
+
+- **$90 a year reads $7.50, where it read $7.** A share with no even cents is rounded up. The home page's cards say what is billed, "Billed $90 annually". By hand, for a brand with no template of its own for plans: nothing.
+- **By hand, for a page or a theme of your own that prints what a card shows**, a plan's amount or a one-time product's price: print it through a filter, by [the section above](#2026-12-29-amounts-are-whole-numbers-and-a-brand-sells-in-its-own-currency-1715-1712).
+- By hand, for a text of your own with a price, a limit or a trial typed in: [take it from the config](../web/frontmatter.md#your-plans-in-your-own-text).
+
+## 2026-12-28: a value in a page's script never ends the script ([#1672](https://github.com/omegajs-dev/omega/issues/1672))
+
+- `omega_jsonify` and `omega_json_escape` write each `<` as a code, and an absent value prints nothing through the second one ([the rule](../web/template-kit.md#a-value-in-a-script)). A feed or a script reads the same value as before. By hand, for a template that uses either one: nothing.
+- **By hand, for a brand with its own copy of `core/_includes/core/foot.html`**: take omega's filters on each value over. Without them a quote in a title still breaks its block of hidden search data.
+- By hand, for a script of your own in a template that prints a value with no filter: print it through `omega_jsonify`.
+
+## 2026-12-28: a dark page is dark from its first paint ([#1673](https://github.com/omegajs-dev/omega/issues/1673))
+
+- The script that marks a page dark or light stands in the head, where it was in the body. By hand, for a brand with no copy of either file: nothing.
+- **By hand, for a brand with its own copy of `core/_includes/core/head.html`: take the script "Appearance" over.** Without it the mark stays `system`: the visitor's choice is ignored, and on a dark system no rule for the dark mark holds.
+- By hand, for a brand with its own copy of `core/_includes/core/body.html`: nothing. The script then runs twice and does no harm, so the copy's one can go.
+- By hand, for a theme that wrote its dark rules as "not light": nothing. Both ways work, and [the plain one](theming.md#what-a-theme-of-your-own-keeps-to) is enough.
+
+## 2026-12-28: a call's time limit covers its sign-in token ([#1677](https://github.com/omegajs-dev/omega/issues/1677))
+
+- **The `timeout` of `omega.request()` counts from the call**, where it began once the sign-in token was there ([the options](../client/modules.md#request-requestjs--harmonized-api-fetch)). A later try has a limit of its own, as before. By hand, for a call of your own with a tight limit: allow for the token, a second or two.
+
+## 2026-12-28: no throwaway folder is on the list of brands ([#1708](https://github.com/omegajs-dev/omega/issues/1708))
+
+- **A command in the computer's temp folder, or in one of omega's own packages, writes no line to `~/.omega/brands.json`** ([which folder gets one](../manager/company.md#where-the-company-is-the-machine-registry)). The next command in any brand takes out the lines such folders left. By hand: nothing.
+- By hand, for a company you keep in the temp folder: set `OMEGA_HOME` to a folder in there too, or its brands do not find it.
+
 ## 2026-12-28: a test run changes no file of the code ([#1696](https://github.com/omegajs-dev/omega/issues/1696))
 
 - **`firebase-debug.log` of a backend is in `targets/backend/logs/`**, where it was at the target's root ([which log is where](../backend/logging.md#the-debug-logs-of-firebase-tools)). By hand, for a script of your own that reads it: take `logs/firebase-debug.log`. The emulators' own logs, `firestore-debug.log` say, stay at the root.
@@ -145,7 +405,7 @@ input, not its implementation. The legacy repos stay read-only reference
   - copy the `actions` of omega's own file into it: `core/_includes/backend/sections/topbar.json` in `@omega.js/web`.
 - By hand, for a page of your own copied from omega's:
   - the account page needs the forms `#signin-link-form` and `#change-plan-form`, or those two dialogs do nothing;
-  - `/admin/firebase` needs `#doc-edit-form`, or the page stops as it starts.
+  - `/admin/firebase` needs `#doc-edit-form`, `#btn-reload-doc` and `#doc-changed`, or the page stops as it starts.
 - By hand, for markup of your own with the id `hero-demo-form` outside the `marketing/hero` section: start that form yourself. The section starts its own, in every theme.
 - By hand, for a copy of classy's `_theme.js`: take out its two lines on `hero-demo-form.js`, which is gone.
 
@@ -224,7 +484,7 @@ input, not its implementation. The legacy repos stay read-only reference
 
 - A Stripe dispute is about the charge its alert names, or about the only one that fits ([the rule](../backend/payment-system.md#disputes)). It took the first charge of the same amount and card, which could be another person's.
 - When several fit, or Stripe cannot be read, nothing is refunded. By hand, for each mail with the subject `Dispute Alert: Failed`: look at that dispute in Stripe. The mail says why.
-- A dispute saved before with `match.uid: null` stays as it is. By hand, for one you want to place: look its charge or its customer up in Stripe.
+- A dispute saved before that named nobody stays as it is. By hand, for one you want to place: look its charge or its customer up in Stripe.
 
 ## 2026-12-27: a desktop app keeps a secret on its start line out of the log ([#1599](https://github.com/omegajs-dev/omega/issues/1599))
 
@@ -500,8 +760,7 @@ input, not its implementation. The legacy repos stay read-only reference
 
 - `~/.omega/brands.json` keeps the folder it names for as long as that folder holds the brand. A run in a copy says so and changes nothing ([a brand in two folders](../manager/company.md#a-brand-in-two-folders)).
 - By hand, on a computer whose list names the wrong folder today: delete or rename that folder, or delete the brand's line in the file, then run any omega verb in the right one.
-  - A wrong folder in the computer's temp folder needs nothing of that: a run in the right one takes the line back ([how](../manager/company.md#a-copy-in-the-temp-folder)).
-  - A line whose folder is inside an `@omega.js` package, such as `my-app`, is a template of omega's. By hand: delete it.
+  - A line whose folder is in the computer's temp folder, or inside an `@omega.js` package such as `my-app`, goes by itself with the next command in any brand ([how](../manager/company.md#a-copy-in-the-temp-folder)). By hand: nothing.
 - A company whose folder is gone from where the list names it prints one line. By hand: run any omega verb in the company's folder once.
 - A Google sign-in with no `GOOGLE_CLIENT_ID` or `GOOGLE_CLIENT_SECRET` stops and names the folders it read, also while a saved sign-in is still good. By hand: put the key in the `.env` it names.
 - Connecting an account, and refreshing one, answer 500 where the brand set no client id for that service. By hand: write `CONNECTIONS_<PROVIDER>_CLIENT_ID`.
@@ -546,9 +805,9 @@ input, not its implementation. The legacy repos stay read-only reference
 
 | Package | No longer brings |
 |---|---|
-| `@omega.js/backend` | `@anthropic-ai/claude-agent-sdk`, `@google-cloud/firestore`, `hcaptcha`, `itwcw-package-analytics` |
+| `@omega.js/backend` | `@anthropic-ai/claude-agent-sdk`, `@google-cloud/firestore`, `hcaptcha` |
 | `@omega.js/desktop` | `gulp-clean-css`, `gulp-rename`, `gulp-responsive-modern`, `gulp-sass`, `plist`, `ws` |
-| `@omega.js/extension` | `itwcw-package-analytics`, `wonderful-fetch`, `sharp` |
+| `@omega.js/extension` | `wonderful-fetch`, `sharp` |
 | `@omega.js/web` | `@11ty/eleventy-dev-server` |
 
 - `firebase-admin` still brings `@google-cloud/firestore`.
@@ -735,12 +994,12 @@ input, not its implementation. The legacy repos stay read-only reference
 
 ## 2026-12-23: in the Realtime Database a user reaches only records of their own ([#1516](https://github.com/omegajs-dev/omega/issues/1516))
 
-- In `sessions` and `gatherings` a signed-in user reads, creates, changes and deletes a record whose `uid` is their own, and no other. A caller who is not signed in is refused, and so is a write that leaves no owner in the record ([the rules](../backend/index.md#realtime-database-rules-omegas-block)).
+- In `sessions` a signed-in user reads, creates, changes and deletes a record whose `owner` they are, and no other. A caller who is not signed in is refused, and so is a write that leaves no owner in the record ([the rules](../backend/index.md#realtime-database-rules-omegas-block)).
 - The rules count from the brand's next backend deploy. By hand: deploy the backend, and commit the `database.rules.json` the run brings up to date.
   - A brand on its company's Google project (`cloud.shared: true`) gets them with the deploy of the backend that owns that project.
-- By hand, for an app of your own that writes one of these records: sign its user in first, and put their uid in the record's `uid`. Ask for a list by owner, `orderByChild('uid').equalTo(<uid>)`.
-- A record that carries one user's uid is refused to the next user of the same device until the first one, or the backend, removes it. By hand: delete the record before you sign its user out.
-- By hand, for a brand that took `sessions` or `gatherings` out of omega's block to write its own: take your copy out. The next verb puts omega's tree back, and one file cannot hold a name twice. Every verb names a rule that stands twice.
+- By hand, for an app of your own that writes one of these records: sign its user in first, and put their uid in the record's `owner`. Ask for a list by it, `orderByChild('owner').equalTo(<uid>)`.
+- A record that names one user is refused to the next user of the same device until the first one, or the backend, removes it. By hand: delete the record before you sign its user out.
+- By hand, for a brand that took `sessions` out of omega's block to write its own: take your copy out. The next verb puts omega's tree back, and one file cannot hold a name twice. Every verb names a rule that stands twice.
   - An agent may make that edit too: in a brand the plugin's guard hook refuses only one that touches omega's block.
 - A file with no omega block keeps its own rules, and every verb warns about it. By hand: add the template's block, or delete the file so the next verb writes it.
 
@@ -1146,11 +1405,11 @@ input, not its implementation. The legacy repos stay read-only reference
 
 ## 2026-12-15: a product's prices name only the keys its type sells ([#1342](https://github.com/omegajs-dev/omega/issues/1342))
 
-- A subscription's `prices` names only its cadences (`daily`, `weekly`, `monthly`, `annually`), and a one-time product's names `once`, always.
-- Any other key, a one-time product with no `prices.once`, or a subscription `prices` naming no cadence fails the config load, naming the product. Before, such a product loaded and showed as free.
+- A subscription's `unitAmount`, which [was called `prices`](#2026-12-29-amounts-are-whole-numbers-and-a-brand-sells-in-its-own-currency-1715-1712), names only its cadences (`daily`, `weekly`, `monthly`, `annually`), and a one-time product's names `once`, always.
+- Any other key, a one-time product with no `unitAmount.once`, or a subscription `unitAmount` naming no cadence fails the config load, naming the product. Before, such a product loaded and showed as free.
 - Every product names its `type`, `subscription` or `one-time`, the free tier included. A product with none, or another value, fails the load naming it. Before, a product with no type read as a subscription in some places and as one-time in others.
 - It hits a brand whose `payment.products` carries a misspelled price key, a one-time product with no `once`, or a product with no `type`.
-- By hand: spell each price under the key its type sells, `prices: { once: 9.99 }` on a one-time product. A subscription meant to be free drops `prices` entirely. Write `type: 'subscription'` or `type: 'one-time'` on each product that names none.
+- By hand: spell each price under the key its type sells, `unitAmount: { once: 999 }` on a one-time product. A subscription meant to be free drops `unitAmount` entirely. Write `type: 'subscription'` or `type: 'one-time'` on each product that names none.
 
 ## 2026-12-15: a target's old omega workflow copy is deleted by hand ([#1354](https://github.com/omegajs-dev/omega/issues/1354))
 
@@ -1279,7 +1538,7 @@ input, not its implementation. The legacy repos stay read-only reference
 - By hand: the `deadline` option of `run`, `start`, `runOk`, `startTestVerb` and `runTestVerb` becomes `timeout`.
 - By hand: drop any other option a call passes that its helper does not take, since an unknown one now throws at the call. `run` and `runOk` take `cwd`, `env`, `input` and `timeout`; `start` takes those, `stdin` and `detached`; `toolCase` takes `cwd`, `env` and `skip`; `appCases` takes `timeout`.
 - By hand: `TEST_DEADLINE=<seconds>` in a script or a CI step becomes `WORKKIT_SUITE_TIMEOUT=<milliseconds>`, so `TEST_DEADLINE=1200` becomes `WORKKIT_SUITE_TIMEOUT=1200000`. Where one slow file is the reason, drop the variable and state that file's own limit in it: `suiteTimeout(1_200_000)` from the door, once, at the top level before any case.
-- By hand: a `package.json` of the brand that lists `workkit-core` (a custom target with suites of its own, say) takes `^0.119.0`, then `npm install`. A suite there that takes its words from `workkit-core/test` makes the same renames.
+- By hand: a `package.json` of the brand that lists `workkit-core` (a custom target with suites of its own, say) takes the version omega's own packages ask for, `^0.129.0` today, then `npm install`. A suite there that takes its words from `workkit-core/test` makes the same renames.
 
 ## 2026-12-12: every command reads a typed path from the folder it runs in ([#1203](https://github.com/omegajs-dev/omega/issues/1203))
 
@@ -1414,7 +1673,7 @@ input, not its implementation. The legacy repos stay read-only reference
 | The auth return-destination query param (web, desktop, extension, backend CLI) | `authReturnUrl` on `/signin`, `/signup`, `/reset` and `/token`, in desktop's `getAuthUrl()` chain, in the extension's `omega.auth.openPage({ authReturnUrl })`, and in the URL `npx omega auth:token --return` prints; the web helper `updateAuthReturnUrl()` | `returnUrl` on every hop. A desktop app and an extension build no such address themselves: `omega.auth.signIn()` opens it. Nothing reads the old name, so an `authReturnUrl` is ignored and the auth page goes to its default ([web/libs.md](../web/libs.md#the-way-back-after-a-sign-in)). It hits every brand whose own code builds an auth link or calls either name, and every INSTALLED desktop or extension app built before this release: its sign-in never returns to the app | Rename `authReturnUrl` to `returnUrl` in every link and redirect of your own, take the call of `updateAuthReturnUrl()` out (a page with the policy `unauthenticated` keeps the address for its tab by itself), and start an app's sign-in with `omega.auth.signIn()`. Then ship the desktop and extension apps alongside the website deploy |
 | `brand.contact.person` (config) and the signup emails' signoff | `brand.contact.person` (`name`, `firstName`, `image`, `url`, `urlText`) in `omega.json5`; the welcome, discount-nudge and checkup emails signed off as that person and failed without one | Gone from the config schema: a config still carrying it fails the load as an undeclared key. The three sends sign off as the brand's team, and a send names a person only when its caller passes its own `personal` signoff ([backend/email-system.md](../backend/email-system.md)). It hits every brand whose config carries the block | Run `npx omega migrate --execute` at the brand root: it deletes `brand.contact.person`. By hand, delete the block from `config/omega.json5` |
 | Desktop sign-out on a failure (main and renderer) | Main's `omega.auth.signOut()` and the renderer's `omega.signOut()` resolved `{ success: false, error }` when the Firebase sign-out failed, so the `.omega-signout` trigger showed its success notice | Both are `omega.auth.signOut()`, which answers nothing and rejects with the Firebase error; a failed sign-out broadcasts nothing, and the trigger shows its failure notice ([desktop/auth.md](../desktop/auth.md#sign-out-flow)). It hits desktop code that reads `success` off either call | Wrap each call your own code makes in `try`/`catch` (or `.catch()`) where it read `success`, and await it, so a failure is never an unhandled rejection |
-| A brand's own top-level keys on the user document (account, every surface) | The account schema's root stripped every key it did not declare, so a brand's `users/{uid}.notes` never reached `User`, `ctx.user`, desktop main's or the extension background's `auth.user`, or `toJSON()`; a stored `plan` was ignored | The root passes a brand's own top-level keys through into `User` on every surface ([client/modules.md](../client/modules.md)). A stored key named like a `User` property (`authenticated`, `uid`, `email`, `plan`, `active`, `trialing`, `cancelling`, `everPaid`, `toJSON`, `profile`) throws, naming it, and the framework Firestore rules now deny a client write of any of those names. It hits a brand whose user documents still carry a legacy top-level `plan` (that user's `User` throws), and code that counted on an unknown key being stripped from `toJSON()` or an API response | Run `npx omega manage --migration=users` at the brand root to audit, then `--migration=users --execute`: it deletes a legacy top-level `plan` (folding it into `subscription` when the document has none). Rename any other stored key of your own that carries one of those names, and stop writing a key you never meant to keep |
+| A brand's own top-level keys on the user document (account, every surface) | The account schema's root stripped every key it did not declare, so a brand's `users/{uid}.notes` never reached `User`, `ctx.user`, desktop main's or the extension background's `auth.user`, or `toJSON()`; a stored `plan` was ignored | The root passes a brand's own top-level keys through into `User` on every surface ([client/modules.md](../client/modules.md)). A stored key named like a `User` property (`authenticated`, `uid`, `email`, `plan`, `active`, `trialing`, `cancelling`, `everPaid`, `toJSON`, `profile`) throws, naming it, and the framework Firestore rules now deny a client write of any of those names. It hits a brand whose user documents still carry a legacy top-level `plan` (that user's `User` throws), and code that counted on an unknown key being stripped from `toJSON()` or an API response | Run `npx omega manage --migration=users` at the brand root to audit, then `--migration=users --execute`: it deletes a legacy top-level `plan` (taking it over when `subscription` shows no payment) and names each other stored key of your own that carries one of those names. Rename that one in your code, deploy, then once in the records, and stop writing a key you never meant to keep |
 
 ## 2026-10-19: the Jekyll-era filters take `omega_*` names ([#830](https://github.com/omegajs-dev/omega/issues/830))
 
@@ -2006,7 +2265,7 @@ Full contract: [config.md](config.md#the-repo-block-and-the-repos-it-derives-883
 |---|---|---|---|
 | Package + init | `require('backend-manager')`; `Manager.init({ backendManagerConfigPath: 'backend-manager-config.json' })` | `const omega = require('@omega.js/backend');`, then `omega.initialize({ … });` and `module.exports = omega.functions;`; the config loader discovers the file, so there is no config-path option | Swap the dependency, rewrite the entry to that shape and delete the `backendManagerConfigPath` option. The handler and `ctx` shapes are in [one runtime shape](#2026-09-25-one-runtime-shape-on-every-package-945) |
 | Config | `functions/backend-manager-config.json` | `functions/config/omega.json5` | Key-by-key table in [config.md](config.md#backend-manager-functionsbackend-manager-configjson--functionsconfigomegajson5--done-checkpoint-19) |
-| Exported Cloud Functions | `bm_api`, `bm_signUpHandler`, `bm_createPost`, `bm_cronDaily`, … | `omega_api`, `omega_signUpHandler`, `omega_createPost`, `omega_cronDaily`, … | Deploy the new names, repoint every trigger/scheduler/webhook that names a function, then DELETE the orphaned `bm_*` functions from the Firebase project (a rename leaves the old ones running) |
+| Exported Cloud Functions | `bm_api`, `bm_signUpHandler`, `bm_createPost`, `bm_cronDaily`, … | `omega_api`, `omega_signUpHandler`, `omega_createPost`, `omega_cronDaily`, … | Deploy the new names, then DELETE the old `bm_*` ones, which keep running, [in this order](../manager/migration.md#the-order-for-a-brand-with-accounts). `bm_api` goes once every caller names `omega_api` |
 | Hosting rewrite | `{ source: '/backend-manager/**', function: 'bm_api' }` | `{ source: '{/omega,/omega/**,/mcp,/mcp/**,/.well-known/oauth-protected-resource,/.well-known/oauth-authorization-server,/authorize,/token,/register}', function: 'omega_api' }` | The target checks `omega test` and `omega dev` run write it (and remove duplicates) on one hosting object; on a list of sites, replace the rewrite by hand and keep it FIRST in its site's list |
 | API dispatch | Command-based: `POST /backend-manager` with `{ command: 'user:sign-up', payload: {…} }` | REST: `POST /omega/user/sign-up` with the payload AS the body | Rewrite each caller: the command's `:` becomes a path segment, `payload` becomes the body. On the client, `omega.request('/omega/user/sign-up', { method: 'POST', body: {…} })` |
 | URL prefix | `/backend-manager/*` | `/omega/*` (also `/omega_api/*` on the direct function URL) | Repoint every caller: the old prefix answers 404 |
@@ -2181,7 +2440,7 @@ alert payload still sends `processor`, and the route normalizes it onto our
 | Checkout dev param | `?_dev_cardProcessor=test\|stripe\|chargebee` | `?_dev_cardProvider=…` | Update saved QA links and any script driving a dev checkout. The old param is ignored (the palette control reads only the new name) |
 | Email merge field | `user_subscription_payment_processor` (path `subscription.payment.processor`) | `user_subscription_payment_provider` (path `subscription.payment.provider`) | Rename the token in every custom email template. An unrenamed token resolves to nothing — the merge-field table no longer declares the old name |
 | Analytics param | `payment_processor` on every commerce event (`purchase`, `refund`, plan changes, trial events) | `payment_provider` | Rename it in saved GA4 explorations, custom dimensions, and any dashboard filtered on the old key. Registered GA4 custom dimensions are per-name: register `payment_provider` alongside, and historical rows keep the old name |
-| Stored Firestore field | `processor` on `payments-orders` / `payments-intents` / `payments-webhooks`, `alert.processor` on `payments-disputes`, and `subscription.payment.processor` on `users` | `provider` / `alert.provider` / `subscription.payment.provider` | **This one has DATA.** Deploy the new backend, then run the backfill against the brand's Firestore: `npx omega manage --migration=payment-provider` audits (prints per-collection would-change counts and writes nothing), and `--migration=payment-provider --execute` performs it. Idempotent and re-runnable: a doc already on the new field is skipped, a doc carrying both keeps `provider` and drops the leftover. Order matters only in that the sweep is safe either side of the deploy — a doc written by the new code needs no fix |
+| Stored Firestore field | `processor` on `payments-orders` / `payments-intents` / `payments-webhooks`, `alert.processor` on `payments-disputes`, and `subscription.payment.processor` on `users` | `provider` / `alert.provider` / `subscription.payment.provider` | **This one has DATA.** Deploy the new backend and delete the old one's functions that run by themselves, or they write the old name again. Then run `npx omega manage --migration`, which prints what it would change and writes nothing, and the same with `--execute` ([the order](../manager/migration.md#the-order-for-a-brand-with-accounts)). `users` converts an account's own, `payment-provider` the four payment collections, in either order and as often as you like: a name beats a `null`, and with a name in both `provider` stays |
 | Firestore composite index | `subscription.payment.processor` ASC + `subscription.cancellation.pending` ASC (the PayPal expiry cron's query) | Same index on `subscription.payment.provider` | The next verb's `ensureTarget()` rewrites `firestore.indexes.json`; deploy indexes before the backfill so the cron's query has one when the data lands. The old index is orphaned — delete it in the Firebase console once nothing queries the old field |
 | Payment module directory | `libraries/payment/processors/<vendor>.js`, the per-route `<route>/processors/` folders, and `libraries/load-processor.js` (`loadProcessor()`) | `libraries/payment/providers/`, `<route>/providers/`, `libraries/load-provider.js` (`loadProvider()`) | Only a brand that requires a framework payment module by path (a custom route, a custom cron) is affected: repoint the require and rename the call |
 | Admin payment sub-handler dir | `<brandRoot>/payment-processors/<productId>.js` — the per-product handler `POST /omega/admin/payment` loads | `<brandRoot>/payment-providers/<productId>.js` | Rename the directory. The file name's rule: [2026-11-30](#2026-11-30-a-payment-product-id-is-lowercase-letters-digits-and-hyphens-1178); a brand with no such directory (almost all) has nothing to do |
@@ -2357,11 +2616,11 @@ caller (`marketing/contact`, its only user, passed
 | A metered feature's limit | `payment.products[].limits: { requests: 100 }` | `payment.products[].features: { requests: 100 }`, against a `features.requests` catalog entry carrying a `usage` block | **`npx omega migrate --execute` does it**: each `limits` key moves into the product's `features` map (same number, a MONTHLY limit, `-1` unlimited), and each id gets a counted `features.<id>` entry (`usage: {}`), named by its list row or, with none, its id in sentence case. It refuses, the products left as written, a limit beside a `value` on one product, a counted id listed with no number, or a limited id the catalog authors as a perk |
 | A feature's display copy | `payment.products[].features: [{ id, name, icon, definition, value }]`, repeated per product, definitions unified by a cross-product backfill | `features.<id>: { name, icon, definition }` once, and `payment.products[].features: { <id>: value }` | **`npx omega migrate --execute` does it**: the first name, icon (a bare `robot` becomes `fa-solid fa-robot`) and definition each id carries become its catalog entry, in first-appearance order, and each product keeps only `<id>: value` (`true` for a row with none). Two products giving one id different copy is refused, naming both: settle it by hand, then run it again. A feature a tier does NOT include becomes `false` or is omitted |
 | Pacing | `payment.products[].rateLimit: 'daily' \| 'monthly'`, one shape for every metric on the product | `features.<id>.usage.pace: 'daily' \| false`, per feature | **Per brand, once, by hand**: delete `rateLimit`. Day pacing is now the DEFAULT on every counted feature, so a product that carried `rateLimit: 'daily'` needs nothing; one that carried `'monthly'` sets `usage: { pace: false }` on each of its features' catalog entries |
-| Mirrored counters | `usage.addMirror('agents/x')` / `setMirrors([...])` at the call site, per request, writing the WHOLE usage object | `features.<id>.usage.mirror: ['agents']` in config, resolved from `user.owns.agents`, writing only the touched feature's counters | **Per brand, once, by hand**: delete the call-site mirror calls, name the document KINDS on the catalog entry, and make sure the code that creates an owned document records its id on the owner's `owns.<kind>` array (a framework field — server-written only) |
+| Mirrored counters | `usage.addMirror('agents/x')` / `setMirrors([...])` at the call site, per request, writing the WHOLE usage object | `features.<id>.usage.mirror: ['agents']` in config, resolved from `user.owns.agents`, writing only the touched feature's counters | **Per brand, once, by hand**: delete the call-site mirror calls, name the document KINDS on the catalog entry, and make sure the code that creates an owned document records its id on the owner's `owns.<kind>` array (a framework field, server-written only). The migration leaves `owns` empty, so write the ids of the documents people have already there too |
 | Proxy billing | `await usage.setUser(ownerUid)` swapped the counter's target user mid-request | Removed. A route that must bill another account resolves that account itself and counts against the mirror the catalog declares | **Per brand, by hand**: rework any proxy-billing route around `consume` + a catalog mirror. There is no replacement for silently re-pointing a counter at another user |
 | The counting call | `await usage.validate(m); usage.increment(m); await usage.update();` | `await ctx.usage.consume(m)` | **Per brand, by hand**: replace the three-call dance (and the hand-rolled `getUsage() >= LIMIT` gates that grew around it) with one `consume`. It THROWS the 429 — catch it only to reshape the message |
 | Anonymous counting | `Usage().init(ctx, { key: ip })` — an explicit key silently switched a signed-in user's storage too | `ctx.usage.forKey(ip)` — a SEPARATE counter | **Per brand, by hand**: replace each keyed `init` with `forKey`. A signed-in caller's own counters can no longer be redirected by passing a key |
-| Per-user extra credits | Not expressible — a limit was the plan's number, full stop | `user.usage.overrides.<feature>`, a number that wins over the plan's | **Nothing to migrate**: new capability. Admin-written only (`usage` is a rules-protected framework field), and the reset cron never touches it |
+| Per-user extra credits | `subscription.limits.<name>` on the account, read before the plan's own number | `user.usage.overrides.<feature>`, a number that wins over the plan's | **`npx omega manage --migration=users` moves them**, those higher than the plan gives, and names each one the config does not count. Admin-written only, and the reset cron never touches it |
 | A page's own `features:` block | A page or layout could name a top-level `features:` frontmatter block of its own content (a marketing "Features" band) and read it as `resolved.features` | `features` is a CONFIG SECTION now, so a page key may not shadow it — rename the block (the framework's own `/download`, `/extension` and the neobrutalism index call theirs `highlights`) | **Per brand, by hand**: rename any top-level `features:` frontmatter block and its `resolved.features.*` reads. A section restated bare in `config:` is a build error naming the key, and a `site.features` read is one too, so an unmigrated page fails loudly rather than rendering an empty band |
 
 ## The user-connection feature is `connections` ([#788](https://github.com/omegajs-dev/omega/issues/788))
@@ -2532,7 +2791,8 @@ retires when its named condition is met, and never unilaterally.
 |---|---|---|
 | `backendManagerKey` sent in outbound request bodies (`process.env.OMEGA_ADMIN_KEY` under the OLD field name) | Legacy-BEM parent deployments, the Ghostii API, and ITW's `wrapper` Cloud Function — all still reading that field | Each upstream migrates to the new stack and accepts the `omega-admin-key` header; fix per upstream, never unilaterally |
 | The Ghostii flat-article response fallback | api.ghostii.ai, whose production backend runs legacy BEM and can return the flat field shape | Ghostii returns only the structured shape |
-| The `gatherings/online` sign-out leg | Old somiibo / electron-manager desktop clients that still write that RTDB path | Those app versions are out of circulation |
 | `legacyProductIds` / `legacyPlanIds` matching in the PayPal and Chargebee providers | Currently-billing subscribers on plan/product IDs created before the current catalog | The last subscription on a legacy ID ends or is migrated |
 | The legacy desktop deep-link param translation in web core auth (`?destination=&source=app&signout=&cb=` → `returnUrl` / `authSignout`, chained through `/token`) | Shipped legacy desktop apps whose auth links are baked into installed binaries | Those app versions are out of circulation |
 | Fixed legacy download filenames in the desktop mirror-downloads task (`Somiibo.dmg`, `Somiibo-Setup.exe`, `somiibo_amd64.deb`) | Every published download link and site pointing at the stable, version-less filename | No published link depends on the stable filename |
+| A visitor's old campaign note, which a website turns into today's (`migrateLegacyAttribution()` in web's `core/js/core/query-strings.js`) | The visitor's own browser, where no command of omega's reaches it. It is converted once, and its old form deleted | The core brands have moved |
+| A missing answer about mails counts as no "no" (`isMarketingRevoked()` in the backend's email library) | An address with no account, which has no record of an answer | None: it is a present shape |

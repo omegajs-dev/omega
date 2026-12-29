@@ -61,6 +61,10 @@ config:
         <i class="fa-solid fa-arrow-up-right-from-square fa-sm me-2"></i>
         View on site
       </a>
+      <a class="btn btn-sm btn-adaptive d-none" id="btn-edit-post" href="#">
+        <i class="fa-solid fa-pen fa-sm me-2"></i>
+        Edit the post
+      </a>
     </div>
   </div>
 </div>
@@ -76,15 +80,15 @@ config:
           <input type="text" class="form-control" id="editor-title" name="post.title" placeholder="A headline readers can't skip" required>
         </div>
 
-        <!-- Author (create only) -->
-        <div class="col-md-4 mb-3 create-only">
+        <!-- Author -->
+        <div class="col-md-4 mb-3">
           <label for="editor-author" class="form-label small">Author</label>
-          <input type="text" class="form-control" id="editor-author" name="post.author" autocapitalize="none" spellcheck="false" placeholder="Defaults to the brand">
+          <input type="text" class="form-control" id="editor-author" name="post.author" autocapitalize="none" spellcheck="false" placeholder="Empty: a house author">
         </div>
       </div>
 
-      <!-- Slug (create only) -->
-      <div class="mb-3 create-only">
+      <!-- Slug (create only: a live post keeps its address) -->
+      <div class="mb-3" id="editor-slug-group">
         <label for="editor-slug" class="form-label small">URL slug</label>
         <div class="input-group">
           <span class="input-group-text">/blog/</span>
@@ -93,20 +97,20 @@ config:
         <small class="text-muted">Follows the title. Edit to override</small>
       </div>
 
-      <!-- Description (create only) -->
-      <div class="mb-3 create-only">
+      <!-- Description -->
+      <div class="mb-3">
         <label for="editor-description" class="form-label small">Description</label>
         <textarea class="form-control" id="editor-description" name="post.description" rows="2" placeholder="One or two sentences for search results and social cards" required></textarea>
       </div>
 
-      <!-- Header image (create only) -->
-      <div class="mb-3 create-only">
+      <!-- Header image -->
+      <div class="mb-3">
         <label for="editor-header-image" class="form-label small">Header image URL</label>
         <input type="url" class="form-control" id="editor-header-image" name="post.headerImageURL" placeholder="https://images.unsplash.com/..." required>
-        <small class="text-muted">Must resolve to a JPEG. It's downloaded, resized, and committed as the post's hero</small>
+        <small class="text-muted" id="editor-header-image-hint">A JPEG, PNG or WebP. It's downloaded, resized, and committed as the post's hero</small>
       </div>
 
-      <div class="row create-only">
+      <div class="row">
         <!-- Categories -->
         <div class="col-md-6 mb-3">
           <label for="editor-categories" class="form-label small">Categories</label>
@@ -131,7 +135,7 @@ config:
 
       <!-- Frontmatter (edit mode, read-only) -->
       <details class="mb-3 d-none" id="editor-frontmatter-details">
-        <summary class="small text-muted">Frontmatter (preserved on save)</summary>
+        <summary class="small text-muted">Frontmatter (a save changes the fields above and keeps the rest)</summary>
         <pre class="mt-2 p-3 mb-0 small" style="background: var(--bs-tertiary-bg); max-height: 240px; overflow-y: auto;"><code id="editor-frontmatter"></code></pre>
       </details>
 

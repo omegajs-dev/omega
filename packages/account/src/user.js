@@ -28,6 +28,13 @@ class User {
   // is cleared too.
   static EMPTY_DISCOUNT = resolveAccount({}).subscription.discount;
 
+  // Every name User defines on itself (its getters, its methods, the per-instance profile):
+  // a brand key passes through the schema root, but never over one
+  static RESERVED_KEYS = [
+    ...Object.getOwnPropertyNames(User.prototype).filter((name) => name !== 'constructor'),
+    'profile',
+  ];
+
   // Private rather than a field: a brand's own key can have any name, and this one never
   // reaches the stored shape
   #stale;
@@ -44,7 +51,7 @@ class User {
 
     const account = resolveAccount(document, { generators: User.generators, user: identity });
 
-    const shadowed = Object.keys(account).find((key) => USER_PROPERTIES.includes(key));
+    const shadowed = Object.keys(account).find((key) => User.RESERVED_KEYS.includes(key));
 
     if (shadowed) {
       throw new Error(`User: the document key '${shadowed}' shadows a User property; a brand key cannot shadow one`);
@@ -115,12 +122,5 @@ class User {
     return { ...this };
   }
 }
-
-// Every name User defines on itself (its getters, its methods, the per-instance
-// profile): a brand key passes through the schema root, but never over one
-const USER_PROPERTIES = [
-  ...Object.getOwnPropertyNames(User.prototype).filter((name) => name !== 'constructor'),
-  'profile',
-];
 
 module.exports = User;

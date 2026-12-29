@@ -214,7 +214,7 @@ For composite text (e.g., "$0.00 due today"), do NOT mix static text with a bind
 // CORRECT: compose the text in JS, bind as single value
 omega.bindings.update({
   checkout: {
-    totalDueText: `${formatCurrency(prices.total)} due today`,
+    totalDueText: `${brandMoney(prices.total)} due today`,
   },
 });
 ```

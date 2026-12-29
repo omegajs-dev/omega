@@ -22,12 +22,12 @@ const { readProcessRow } = require('../../../dist/vendor/devkit/process-tree.js'
 const { describe, test, suiteTimeout, needs, mkTmp, ownEnv, changedEnvNames, happensWithin, freePorts, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const { backendTarget, emulatorsOn, holdPort, runVerb, childEnv, MARK_SUITE } = require('../../lib/_backend-target.js');
 const { bootableCommand } = require('../../lib/_bootable-command.js');
-const { firebaseScript } = require('../../lib/_firebase-stand-in.js');
+const { firebaseScript, standInTools } = require('../../lib/_firebase-stand-in.js');
 const frameworkPackage = require('../../../package.json');
 
-// Twelve cases that boot or start a program at the kit's own limit, five at four spawns each, one at eight and one at
+// Thirteen cases that boot or start a program at the kit's own limit, five at four spawns each, one at eight and one at
 // eleven, so a case ends on its own verdict first
-suiteTimeout(3_780_000);
+suiteTimeout(3_900_000);
 
 // Where a test looks for each port a stack binds, the last five being firebase-tools' own.
 const TEST_STARTS = {
@@ -141,9 +141,14 @@ function publishedPorts(projectDir) {
   }
 }
 
-/** The text of the config a boot on the ports of tests starts firebase on, undefined while there is none. */
-function resolvedConfig(projectDir) {
-  return jetpack.read(path.join(projectDir, 'firebase.resolved-test.json'));
+/** The name of the config a boot on the ports of tests starts firebase on, `hub` being one of them. */
+function configName({ hub }) {
+  return `firebase.resolved-test-${hub}.json`;
+}
+
+/** The text of that config, undefined while there is none. */
+function resolvedConfig(projectDir, ports) {
+  return jetpack.read(path.join(projectDir, configName(ports)));
 }
 
 /** A real UDP socket on the IPv4 wildcard at `port`, the way a stray short-lived socket would sit; returns close(). */
@@ -256,10 +261,9 @@ test('the run has ports', async () => {
  * @returns {{bin: string, env: object}} The folder it sits in, and an env of its own that finds it.
  */
 function standInFirebase(script) {
-  const bin = mkTmp('omega-retry-bin-');
-  jetpack.file(path.join(bin, 'firebase'), { content: script, mode: '755' });
+  const { bin, PATH } = standInTools(script);
 
-  return { bin, env: ownEnv({ PATH: `${bin}${path.delimiter}${process.env.PATH}`, OMEGA_TEST_PORTS: 'true' }) };
+  return { bin, env: ownEnv({ PATH, OMEGA_TEST_PORTS: 'true' }) };
 }
 
 /**
@@ -525,12 +529,14 @@ describe('emulator boot bumps and retries when a port is taken mid-bind, three t
     const { command } = bootCommand(project.projectDir);
 
     const stack = await command.startEmulators({ https: false });
-    const running = resolvedConfig(project.projectDir);
+    t.after(() => stack.shutdown());
+    const running = resolvedConfig(project.projectDir, stack.emulatorPorts);
+    assert.ok(running, 'the boot wrote the config it starts on');
     command.activeAttempt += 1;
     await stack.shutdown();
 
     assert.strictEqual(publishedPorts(project.projectDir)?.auth, stack.emulatorPorts.auth, "the stale close leaves the newer attempt's ports file");
-    assert.strictEqual(resolvedConfig(project.projectDir), running, 'and the config it is running on');
+    assert.strictEqual(resolvedConfig(project.projectDir, stack.emulatorPorts), running, 'and the config it is running on');
   });
 
   test('a-port-taken-line-in-either-wording-names-only-a-port-this-run-allocated', () => {
@@ -621,13 +627,13 @@ describe('an emulator boot that loses no port', () => {
     const stack = await command.startEmulators({ https: false });
     t.after(() => stack.shutdown());
 
-    const resolved = resolvedConfig(command.firebaseProjectPath);
+    const resolved = resolvedConfig(command.firebaseProjectPath, stack.emulatorPorts);
     assert.ok(resolved, 'the boot wrote the config it starts on');
     const { hub, logging, eventarc, tasks, firestore } = JSON.parse(resolved).emulators;
     const named = { hub: hub?.port, logging: logging?.port, eventarc: eventarc?.port, tasks: tasks?.port, websocket: firestore.websocketPort };
 
     assert.deepStrictEqual(offTestPorts(named, Object.keys(named)), [], JSON.stringify(named));
-    assert.match(jetpack.read(at('bin/ran')), /--config firebase\.resolved-test\.json/, 'firebase is started on it');
+    assert.ok(jetpack.read(at('bin/ran')).includes(`--config ${configName(stack.emulatorPorts)}`), 'firebase is started on it');
     assert.strictEqual(jetpack.read(at('firebase.json')), before);
   });
 
@@ -638,7 +644,7 @@ describe('an emulator boot that loses no port', () => {
     const stack = await command.startEmulators({ https: false });
     t.after(() => stack.shutdown());
 
-    const { auth } = JSON.parse(resolvedConfig(command.firebaseProjectPath)).emulators;
+    const { auth } = JSON.parse(resolvedConfig(command.firebaseProjectPath, stack.emulatorPorts)).emulators;
     assert.notStrictEqual(auth.port, ports.auth, 'auth moved off the held port');
     assert.strictEqual(auth.port, stack.emulatorPorts.auth);
   });
@@ -649,12 +655,34 @@ describe('an emulator boot that loses no port', () => {
     const stack = await command.startEmulators({ https: false });
     await stack.shutdown();
 
-    assert.strictEqual(resolvedConfig(command.firebaseProjectPath), jetpack.read(path.join(command.firebaseProjectPath, 'firebase.json')));
+    assert.strictEqual(resolvedConfig(command.firebaseProjectPath, stack.emulatorPorts), jetpack.read(path.join(command.firebaseProjectPath, 'firebase.json')));
+  });
+
+  test('a-start-that-lost-its-hub-port-has-that-text-back-in-its-first-config-while-it-runs-on-its-second', async (t) => {
+    const project = await makeProject();
+    // A port that moved, so the first config is not what firebase.json says
+    t.after(await holdPort(project.ports.auth));
+    const { bin, env } = standInFirebase(LOSING_FIREBASE);
+    const { command, lines } = bootCommand(project.projectDir, env);
+
+    const boot = command.startEmulators({ https: false });
+    boot.catch(() => {});
+    await t.waitFor(() => assert.ok(jetpack.exists(path.join(bin, 'booted')), lines.join('\n')), { timeout: SPAWN_TIMEOUT });
+    const first = publishedPorts(project.projectDir);
+    t.after(await holdPort(first.hub));
+    jetpack.write(path.join(bin, 'lost'), '');
+    const stack = await boot;
+    t.after(() => stack.shutdown());
+
+    assert.notStrictEqual(stack.emulatorPorts.hub, first.hub, lines.join('\n'));
+    assert.strictEqual(resolvedConfig(project.projectDir, first), jetpack.read(path.join(project.projectDir, 'firebase.json')));
+    assert.strictEqual(JSON.parse(resolvedConfig(project.projectDir, stack.emulatorPorts)).emulators.hub.port, stack.emulatorPorts.hub);
   });
 
   test('the-next-omega-test-of-a-target-leaves-its-folder-as-the-first-left-it', { timeout: SPAWN_TIMEOUT * 11 }, async () => {
-    // The real firebase-tools, which makes files of its own where it is started
-    const dir = backendTarget({ 'test/ran.test.js': MARK_SUITE });
+    // The real firebase-tools, which makes files of its own where it is started. A stack's config is named for its
+    // hub's port, so both runs have the same one, whatever else runs on this computer.
+    const dir = backendTarget({ 'test/ran.test.js': MARK_SUITE }, { ports: await freePorts(['hub']) });
     const testRun = async () => {
       const { status, output } = await runVerb(dir, [], { timeout: SPAWN_TIMEOUT * 5 });
       assert.strictEqual(status, 0, output);

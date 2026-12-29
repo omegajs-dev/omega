@@ -14,19 +14,20 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
 const { assertUnresolvedProduct } = require('../../lib/_unresolved-product.js');
 
-// Mock config matching the @omega.js/backend template (new flat price structure)
+// Mock config matching the @omega.js/backend template (whole numbers in the smallest unit)
 const MOCK_CONFIG = {
   payment: {
+    currency: 'USD',
     products: [
       { id: 'basic', name: 'Basic', type: 'subscription', limits: { requests: 100 } },
       {
         id: 'credits-100', name: '100 Credits', type: 'one-time',
-        prices: { once: 9.99 },
+        unitAmount: { once: 999 },
         paypal: { productId: 'PROD-credits-100' },
       },
       {
         id: 'credits-500', name: '500 Credits', type: 'one-time',
-        prices: { once: 39.99 },
+        unitAmount: { once: 3999 },
         paypal: { productId: 'PROD-credits-500' },
       },
     ],
@@ -151,7 +152,8 @@ describe('PayPal toUnifiedOneTime() transformation', () => {
 
   test('payment-price-resolves-from-config', async () => {
     const result = toUnifiedOneTime({ custom_id: 'productId:credits-100' });
-    assert.strictEqual(result.payment.price, 9.99, 'Should resolve price from config');
+    assert.strictEqual(result.payment.unitAmount, 999, 'Should resolve price from config');
+    assert.strictEqual(result.payment.currency, 'USD', 'And the currency beside it');
   });
 
   test('payment-event-metadata-passed-through', async () => {
@@ -183,7 +185,7 @@ describe('PayPal toUnifiedOneTime() transformation', () => {
     assert.strictEqual(result.payment.provider, 'paypal', 'Provider should be paypal');
     assert.strictEqual(result.payment.resourceId, 'PAYID-FULL', 'Resource ID should match');
     assert.strictEqual(result.payment.orderId, '1234-5678-9012', 'orderId should match');
-    assert.strictEqual(result.payment.price, 9.99, 'Price should be resolved');
+    assert.strictEqual(result.payment.unitAmount, 999, 'Price should be resolved');
     assert.strictEqual(result.payment.updatedBy.event.name, 'CHECKOUT.ORDER.APPROVED', 'Event name should match');
   });
 
@@ -195,7 +197,7 @@ describe('PayPal toUnifiedOneTime() transformation', () => {
     assert.strictEqual(result.payment.provider, 'paypal', 'Empty → still paypal');
     assert.strictEqual(result.payment.orderId, null, 'Empty → null orderId');
     assert.strictEqual(result.payment.resourceId, null, 'Empty → null resourceId');
-    assert.strictEqual(result.payment.price, 9.99, 'A purchase naming only its product → its price');
+    assert.strictEqual(result.payment.unitAmount, 999, 'A purchase naming only its product → its price');
   });
 
   test('no-expires-or-trial-on-one-time', async () => {
@@ -241,7 +243,7 @@ describe('PayPal toUnifiedOneTime() transformation', () => {
     assert.strictEqual(result.payment.orderId, 'ord-test-456', 'orderId from purchase_units custom_id');
     assert.strictEqual(result.product.id, 'credits-100', 'Product resolved from purchase_units custom_id');
     assert.strictEqual(result.product.name, '100 Credits', 'Product name from config');
-    assert.strictEqual(result.payment.price, 9.99, 'Price from config');
+    assert.strictEqual(result.payment.unitAmount, 999, 'Price from config');
   });
 
   test('fixture-order-approved-produces-valid-shape', async () => {

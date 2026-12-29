@@ -1,5 +1,6 @@
 import _ from 'lodash';
 import { requireAdmin } from '../../../helpers/guards.js';
+import { SESSION_ROOMS } from '../../../libraries/sessions.js';
 
 /**
  * GET /admin/stats - Get application stats
@@ -197,10 +198,8 @@ async function countOnlineUsers(ctx) {
   const admin = ctx.omega.firebase.admin;
   let online = 0;
 
-  const paths = ['gatherings/online', 'sessions/app', 'sessions/online'];
-
-  for (const path of paths) {
-    const snap = await admin.database().ref(path).once('value').catch(() => null);
+  for (const room of SESSION_ROOMS) {
+    const snap = await admin.database().ref(room).once('value').catch(() => null);
 
     if (snap) {
       const data = snap.val() || {};

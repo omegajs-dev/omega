@@ -3,7 +3,8 @@
  */
 
 // Libraries
-import { getProducts, productPrice } from '__main_assets__/js/libs/payment-config.js';
+import { toUnitAmount } from '@omega.js/client/modules/amounts.js';
+import { brandMoney, getCurrency, getProducts, productAmount } from '__main_assets__/js/libs/payment-config.js';
 import { formatTimeAgo, setStatValue, setStatSubValue } from '__main_assets__/js/libs/admin-helpers.js';
 import { upperFirst } from '@omega.js/client/modules/text-case.js';
 import { loadCharts, chart } from '__main_assets__/js/libs/charts.js';
@@ -212,18 +213,21 @@ async function loadSubscriberData() {
 
     // A grandfathered cadence the product does not price adds no revenue, and says so
     const product = products.find((p) => p.id === planId);
-    if (!Object.prototype.hasOwnProperty.call(product.prices || {}, frequency)) {
+    if (!Object.prototype.hasOwnProperty.call(product.unitAmount || {}, frequency)) {
       console.warn(`Product "${planId}" has ${count} active subscriber(s) billed "${frequency}", a cadence it does not price: counted, with no revenue`);
       return;
     }
 
-    mrr += (productPrice(product, frequency) / MONTHS_PER_CADENCE[frequency]) * count;
+    mrr += (productAmount(product, frequency) / MONTHS_PER_CADENCE[frequency]) * count;
   });
 
   // Set MRR stat card
   const $mrr = document.getElementById('stat-mrr');
   if ($mrr) {
-    $mrr.textContent = `$${Math.round(mrr).toLocaleString()}`;
+    // To the whole dollar, or the whole unit of any other currency
+    const whole = toUnitAmount(1, getCurrency());
+
+    $mrr.textContent = brandMoney(Math.round(mrr / whole) * whole, { isShort: true });
   }
   const $mrrCount = document.getElementById('stat-mrr-count');
   if ($mrrCount) {

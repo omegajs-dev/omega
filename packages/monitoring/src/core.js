@@ -14,6 +14,10 @@ const DEFAULTS = {
   environment:      null,   // null = the host's gate decides (production / development)
   sampleRate:       1,      // error events kept, 0..1 — the sampling knob (Sentry-native)
   tracesSampleRate: 0.1,
+  // Browser only: the share of visits recorded, and of visits with an error. One in a hundred
+  // on purpose, for every brand; 0 turns it off
+  replaysSessionSampleRate: 0.01,
+  replaysOnErrorSampleRate: 0.01,
   attachScreenshot: false,
   scrubEmail:       true,   // PII off by default — set false to opt IN to emails
   // Browser only: the URL fragments that identify OUR bundles. Both @omega.js/web

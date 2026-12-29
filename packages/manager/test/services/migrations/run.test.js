@@ -6,9 +6,11 @@
  * without the firebase CLI or a JVM.
  */
 const assert = require('node:assert/strict');
+const { stripVTControlCharacters } = require('node:util');
 const { describe, test, before, after, captureConsole, needs } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
+const { stamp } = require('@omega.js/account/stamp');
 
 const { SERVICE_ORDER, OPERATIONS } = require('../../../src/config.js');
 const { operationsOf, ended, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
@@ -26,12 +28,28 @@ function legacyNotification() {
 /** An order or an intent its migration has work on: the old attribution blob. */
 const legacyPayment = (id) => ({ id, owner: 'uid-1', attribution: legacyAttribution() });
 
-// A document that each of these migrations writes. The first and the last migration
+// The `metadata` of a mail that needs no migration
+const SENT = { created: stamp('2026-01-20T00:00:00.000Z'), updated: stamp('2026-01-20T00:00:00.000Z') };
+
+// A document that each of these migrations writes. `notifications` and `payment-provider`
 // have a refused document in suites of their own
 const WORK = {
   users: ['users/uid-1', { ...convergedUser(), plan: { id: 'legacy' } }],
   orders: ['payments-orders/order-1', legacyPayment('order-1')],
   'payments-intents': ['payments-intents/intent-1', legacyPayment('intent-1')],
+};
+
+// The collections each migration goes through, in order
+const COLLECTIONS = {
+  notifications: ['notifications'],
+  users: ['users'],
+  orders: ['payments-orders'],
+  'payments-intents': ['payments-intents'],
+  'payment-provider': ['payments-orders', 'payments-intents', 'payments-webhooks', 'payments-disputes'],
+  feedback: ['feedback'],
+  'payments-disputes': ['payments-disputes'],
+  'payment-amounts': ['payments-orders', 'payments-intents', 'payments-disputes'],
+  emails: ['emails', 'emails-queue'],
 };
 
 /** The collections a run listed, in order. */
@@ -41,7 +59,7 @@ describe('migrations', () => {
   test('migrations: registered after account, before bookmark, with every collection handler', () => {
     assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.indexOf('account') + 1], 'migrations');
     assert.strictEqual(SERVICE_ORDER[SERVICE_ORDER.indexOf('migrations') + 1], 'bookmark');
-    assert.deepStrictEqual(OPERATIONS.migrations.map((o) => o.name), ['notifications', 'users', 'orders', 'payments-intents', 'payment-provider']);
+    assert.deepStrictEqual(OPERATIONS.migrations.map((o) => o.name).sort(), Object.keys(COLLECTIONS).sort());
   });
 
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
@@ -138,23 +156,22 @@ describe('migrations', () => {
         'payments-orders/order-new': { id: 'order-new', owner: 'uid-1', attribution },
         'payments-intents/intent-new': { id: 'intent-new', owner: 'uid-1', attribution },
         'payments-webhooks/evt-new': { id: 'evt-new', provider: 'stripe' },
-        'payments-disputes/alert-new': { id: 'alert-new', alert: { provider: 'stripe' } },
+        'payments-disputes/alert-new': { id: 'alert-new', owner: null, alert: { provider: 'stripe' } },
+        'feedback/feedback-new': { owner: 'uid-1' },
+        'emails/mail-new': { id: 'mail-new', owner: 'uid-1', metadata: SENT },
+        'emails-queue/mail-next': { owner: null, settings: { to: 'nobody@example.com' }, metadata: SENT },
       }, ['uid-1']);
 
       const result = await runService(brandConfig(), { project, options: { migration: true, execute: true } });
 
       assert.strictEqual(result.status, 'success');
-      assert.deepStrictEqual(listed(project), [
-        'notifications', 'users', 'payments-orders', 'payments-intents',
-        // then payment-provider's own sweep of all five payment-touching collections
-        'users', 'payments-orders', 'payments-intents', 'payments-webhooks', 'payments-disputes',
-      ]);
+      const order = OPERATIONS.migrations.map(({ name }) => name);
+      assert.deepStrictEqual(listed(project), order.flatMap((name) => COLLECTIONS[name]));
       assert.deepStrictEqual(project.writes(), []);
-      assert.deepStrictEqual(Object.keys(result.output), [
-        'notifications', 'users', 'payments-orders', 'payments-intents',
-        'payment-provider:users', 'payment-provider:payments-orders', 'payment-provider:payments-intents',
-        'payment-provider:payments-webhooks', 'payment-provider:payments-disputes',
-      ]);
+      // These two sweep collections that have a migration of their own, so their counts carry their name
+      const sweeps = ['payment-provider', 'payment-amounts'];
+      assert.deepStrictEqual(Object.keys(result.output), order.flatMap((name) => COLLECTIONS[name]
+        .map((collection) => (sweeps.includes(name) ? `${name}:${collection}` : collection))));
     });
 
     test('migrations: --ids fetches exactly those docs and passes over a missing one', async () => {
@@ -218,6 +235,38 @@ describe('migrations', () => {
         assert.deepStrictEqual(unsaid(result, lines), []);
       }
     });
+
+    // ─── What a person has to know ───────────────────────────────────────────────
+    for (const [mode, options] of [['an audit', {}], ['a run with --execute', { execute: true }]]) {
+      test(`migrations: ${mode} names the people its lines are about once more at its end and in its summary file, and is no warning`, async (t) => {
+        const lines = captureConsole(t);
+        const root = stageBrand();
+        const people = {
+          'told-1': { limits: { devices: 7 } },
+          'told-2': { limits: { seats: 3 } },
+          'quiet-1': { trial: { activated: true } },
+          'quiet-2': {},
+        };
+        const docs = Object.fromEntries(Object.entries(people).map(([uid, subscription]) => {
+          const data = convergedUser(uid);
+          Object.assign(data.subscription, subscription);
+          return [`users/${uid}`, data];
+        }));
+        const project = await projectWith(google, docs, Object.keys(people));
+
+        const result = await runService(brandConfig(), { root, project, options: { migration: 'users', ...options } });
+
+        assert.strictEqual(result.status, 'success', result.reason);
+        const plain = lines.map(stripVTControlCharacters);
+        const closing = plain.slice(plain.findIndex((line) => line.includes('_summary.json')));
+        const named = closing.filter((line) => line.includes('told-1') || line.includes('told-2'));
+        assert.strictEqual(named.length, 1, plain.join('\n'));
+        const [summary] = jetpack.find(join(root, '.omega', 'migrations', 'users'), { matching: '_summary.json' }).map((file) => jetpack.read(file));
+        for (const text of [named[0], summary]) {
+          assert.deepStrictEqual(Object.keys(people).filter((uid) => text.includes(uid)), ['told-1', 'told-2'], text);
+        }
+      });
+    }
 
     // ─── What Google refuses ─────────────────────────────────────────────────────
     for (const [migration, [docPath, data]] of Object.entries(WORK)) {

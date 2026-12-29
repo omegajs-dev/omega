@@ -4,7 +4,7 @@
  * omega-manager minus the subscription-inspection methods (they belong to
  * the migrations port) and the unused plan/webhook helpers.
  */
-const { paypalIntervalFor } = require('@omega.js/config');
+const { paypalIntervalFor, toDecimal } = require('@omega.js/config');
 
 const LIVE_URL = 'https://api-m.paypal.com';
 const SANDBOX_URL = 'https://api-m.sandbox.paypal.com';
@@ -261,11 +261,11 @@ class PayPalAPI {
    * @param {string} options.productId - PayPal catalog product ID
    * @param {string} options.name - Plan name (e.g. "Chatsy - Plus (Monthly)")
    * @param {string} options.interval - a subscription cadence ('daily', 'weekly', 'monthly', 'annually'); any other throws
-   * @param {number} options.amount - Price amount (e.g. 28)
-   * @param {string} [options.currency='USD'] - Currency code
+   * @param {number} options.unitAmount - Price, a whole number in the smallest unit (e.g. 2800)
+   * @param {string} options.currency - Currency code, in the trial's cycle too
    * @param {number} [options.trialDays=0] - Trial period in days
    */
-  async createPlan({ productId, name, interval, amount, currency = 'USD', trialDays = 0 }) {
+  async createPlan({ productId, name, interval, unitAmount, currency, trialDays = 0 }) {
     const billingCycles = [];
 
     // Add trial cycle if specified
@@ -298,7 +298,7 @@ class PayPalAPI {
       total_cycles: 0, // 0 = infinite
       pricing_scheme: {
         fixed_price: {
-          value: amount.toFixed(2),
+          value: toDecimal(unitAmount, currency),
           currency_code: currency,
         },
       },

@@ -1,150 +1,81 @@
+/**
+ * Test: an account that is deleted and made again under its id. Google tells the backend of the
+ * deletion in its own time, so the word of it may come once the new account stands: that one
+ * keeps its record. And one made after the deletion has settled starts with a record of its own.
+ *
+ * On the running stack, whose own functions make the records and run the deletion's job.
+ */
 const uuid = require('uuid');
 const assert = require('node:assert/strict');
-const { describe, test, emulator, happensWithin } = require('@omega.js/backend/test');
+const { describe, test, emulator, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const Context = require('../../../dist/omega/context.js');
+const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
+const onDelete = loadHandler(require.resolve('../../../dist/omega/events/auth/on-delete.js'));
 
-/**
- * Test: auth:on-delete race condition
- *
- * Proves the emulator's async on-delete trigger clobbers freshly-recreated docs
- * when you don't wait for it to settle, and that waiting for it to settle works.
- *
- * The production fix uses the emulator's bulk-clear REST API in deleteTestUsers()
- * to avoid triggering on-delete at all during test setup.
- */
+const WAIT = { timeout: SPAWN_TIMEOUT, interval: 200 };
 
-// How long, and how often, a case looks for on-create's write and for the
-// doc's removal.
-const READY_WAIT = { timeout: 15000, interval: 300 };
-const GONE_WAIT = { timeout: 10000, interval: 200 };
+/** An account's record once auth:on-create has written it with its API key. */
+function ready(t, userRef) {
+  return t.waitFor(async () => {
+    const data = (await userRef.get()).data();
+    assert.ok(data?.metadata?.tag === 'auth:on-create' && data.api?.clientId && data.api?.privateKey, 'on-create writes the record');
 
-/**
- * Pass once auth:on-create has written the user doc with its api keys.
- * @param {object} userRef - The user's doc
- * @param {string} why - The failure message
- */
-async function assertReady(userRef, why) {
-  const data = (await userRef.get()).data();
-  assert.ok(data?.metadata?.tag === 'auth:on-create' && data.api?.clientId && data.api?.privateKey, why);
+    return data;
+  }, WAIT);
 }
 
-/**
- * Wait for the user doc to be gone. Only on-delete removes it here, so a doc
- * gone after an auth delete is that trigger's delete landed.
- * @param {object} t - The case
- * @param {object} userRef - The user's doc
- */
-async function settleGone(t, userRef) {
-  await t.waitFor(async () => assert.ok(!(await userRef.get()).exists, `${userRef.path} is gone`), GONE_WAIT);
+/** Pass once a document is gone, which the deletion's job alone removes. */
+const gone = (t, ref) => t.waitFor(async () => assert.ok(!(await ref.get()).exists, `${ref.path} is gone`), WAIT);
+
+/** An account of the case's own on the run's stack, which ends with it. */
+async function ownAccount(t, uid) {
+  const { omega } = await emulator();
+  const admin = omega.firebase.admin;
+  const userRef = admin.firestore().doc(`users/${uid}`);
+  const email = `${uid.replace('-', '.')}@test.com`;
+  t.after(async () => {
+    await admin.auth().deleteUser(uid).catch(() => {});
+    await gone(t, userRef);
+  });
+
+  return {
+    omega,
+    admin,
+    userRef,
+    email,
+    create: () => admin.auth().createUser({ uid, email, password: uuid.v4(), emailVerified: true }),
+  };
 }
 
-describe('auth:on-delete race condition (create → delete → recreate)', () => {
-  test('baseline-create-and-verify', async (t) => {
-    const { omega } = await emulator();
-    const admin = omega.firebase.admin;
-    const testUid = '_test-race-baseline';
-    const testEmail = '_test.race-baseline@test.com';
-    const userRef = admin.firestore().doc(`users/${testUid}`);
+describe('an account that is deleted and made again under its id', () => {
+  test('word of the deletion that comes late leaves the new account its record', async (t) => {
+    const uid = '_test-race-late';
+    const { omega, admin, userRef, email, create } = await ownAccount(t, uid);
+    await create();
+    const record = await ready(t, userRef);
 
-    await admin.auth().deleteUser(testUid).catch(() => {});
-    await settleGone(t, userRef);
-
-    await admin.auth().createUser({
-      uid: testUid,
-      email: testEmail,
-      password: uuid.v4(),
-      emailVerified: true,
+    // The event of the account before it, on its way while this one was made
+    await onDelete({
+      ctx: new Context(omega, {}, { functionName: 'omega_authOnDelete' }),
+      omega,
+      user: { uid, email },
+      context: { eventType: 'providers/firebase.auth/eventTypes/user.delete' },
     });
+    await gone(t, admin.firestore().doc(`users-deletions/${uid}`));
 
-    await t.waitFor(() => assertReady(userRef, 'on-create should complete and write api keys'), READY_WAIT);
-
-    const doc = await userRef.get();
-    assert.ok(doc.data()?.api?.clientId, 'doc should have api.clientId');
-    assert.ok(doc.data()?.api?.privateKey, 'doc should have api.privateKey');
-
-    await admin.auth().deleteUser(testUid).catch(() => {});
-    await settleGone(t, userRef);
+    assert.deepStrictEqual((await userRef.get()).data(), record);
   });
 
-  test('no-wait-gets-clobbered', async (t) => {
-    const { omega } = await emulator();
-    const admin = omega.firebase.admin;
-    const testUid = '_test-race-no-wait';
-    const testEmail = '_test.race-no-wait@test.com';
-    const userRef = admin.firestore().doc(`users/${testUid}`);
+  test('one made after the deletion has settled has a record of its own', async (t) => {
+    const { admin, userRef, create } = await ownAccount(t, '_test-race-settled');
+    const { uid } = await create();
+    const first = await ready(t, userRef);
 
-    await admin.auth().deleteUser(testUid).catch(() => {});
-    await settleGone(t, userRef);
+    await admin.auth().deleteUser(uid);
+    await gone(t, userRef);
+    await create();
+    const second = await ready(t, userRef);
 
-    // Create and wait for doc to be fully ready
-    await admin.auth().createUser({
-      uid: testUid, email: testEmail,
-      password: uuid.v4(), emailVerified: true,
-    });
-    await t.waitFor(() => assertReady(userRef, 'First create should produce api keys'), READY_WAIT);
-    const firstKey = (await userRef.get()).data().api.privateKey;
-
-    // Delete auth user (do NOT wait for doc to disappear), then recreate
-    await admin.auth().deleteUser(testUid);
-    await admin.auth().createUser({
-      uid: testUid, email: testEmail,
-      password: uuid.v4(), emailVerified: true,
-    });
-
-    // on-create writes a fresh doc only once on-delete has removed the first, so
-    // a fresh key is the race settled without a clobber; none in on-create's
-    // window means on-create kept the first doc and on-delete then removed it.
-    const survived = await happensWithin(t, async () => {
-      const data = (await userRef.get()).data();
-      assert.ok(data?.api?.privateKey && data.api.privateKey !== firstKey, 'the re-create wrote a fresh doc');
-    }, READY_WAIT);
-
-    // The race resolves either way: an on-delete that finishes BEFORE the
-    // re-create's onCreate never clobbers, by scheduler luck, not a fix.
-    // Only the clobber outcome is assertable; the benign ordering skips.
-    if (survived) {
-      await admin.auth().deleteUser(testUid).catch(() => {});
-      await settleGone(t, userRef);
-      return t.skip('on-delete completed before the re-create this run, so the race did not manifest');
-    }
-
-    assert.strictEqual((await userRef.get()).exists, false, 'the late on-delete clobbered the re-created account\'s doc');
-
-    await admin.auth().deleteUser(testUid).catch(() => {});
-    await settleGone(t, userRef);
-  });
-
-  test('wait-for-gone-survives', async (t) => {
-    const { omega } = await emulator();
-    const admin = omega.firebase.admin;
-    const testUid = '_test-race-wait-gone';
-    const testEmail = '_test.race-wait-gone@test.com';
-    const userRef = admin.firestore().doc(`users/${testUid}`);
-
-    await admin.auth().deleteUser(testUid).catch(() => {});
-    await settleGone(t, userRef);
-
-    await admin.auth().createUser({
-      uid: testUid, email: testEmail,
-      password: uuid.v4(), emailVerified: true,
-    });
-    await t.waitFor(() => assertReady(userRef, 'First create should produce api keys'), READY_WAIT);
-
-    // Delete and WAIT for doc to disappear before recreating
-    await admin.auth().deleteUser(testUid);
-    await settleGone(t, userRef);
-
-    await admin.auth().createUser({
-      uid: testUid, email: testEmail,
-      password: uuid.v4(), emailVerified: true,
-    });
-    await t.waitFor(() => assertReady(userRef, 'Second create should produce api keys'), READY_WAIT);
-
-    // The one on-delete already landed its delete before the re-create, so no
-    // clobber is left to come: the doc on-create just wrote is the doc that stays.
-    const doc = await userRef.get();
-    assert.ok(doc.exists && doc.data().api.clientId, 'Doc should survive when we wait for on-delete to settle first');
-
-    await admin.auth().deleteUser(testUid).catch(() => {});
-    await settleGone(t, userRef);
+    assert.notStrictEqual(second.api.privateKey, first.api.privateKey);
   });
 });

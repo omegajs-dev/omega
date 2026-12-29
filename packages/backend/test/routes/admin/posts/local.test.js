@@ -15,7 +15,17 @@ const assert = require('node:assert/strict');
 const { describe, test, mkTmp, ownEnv, withEnv, writeTree, runOk } = require('@omega.js/backend/test');
 const { ADMIN, ownBackend } = require('../../../lib/_request-lines.js');
 const { omegaOn } = require('../../../lib/_staged-omega.js');
-const { ONE_WEBSITE, POST_SETTINGS, answerOf, cmsOmega, githubDouble, postFile, runOn } = require('../../../lib/_cms-target-harness.js');
+const {
+  ONE_WEBSITE,
+  PICTURE_HOST,
+  POST_SETTINGS,
+  answerOf,
+  cmsOmega,
+  githubDouble,
+  pictureBytes,
+  postFile,
+  runOn,
+} = require('../../../lib/_cms-target-harness.js');
 
 /** A backend on this computer, as a normal test run and the emulator have it. */
 const LOCAL = { OMEGA_ENVIRONMENT: 'testing', TEST_EXTENDED_MODE: undefined, GCLOUD_PROJECT: undefined };
@@ -148,9 +158,36 @@ describe('A post made on a local backend stays in the website\'s ignored folder'
 
     assert.deepStrictEqual(partsOf(brand.kept()[POST]), { frontmatter, body: 'The edited body.' });
   });
+
+  test('a change of its picture puts the new one among the copies and takes the old copy out', async () => {
+    const brand = localBrand();
+    writtenLocally(await brand.run('admin/posts/post.js', { ...POST_SETTINGS, body: `![A cat](${PICTURE_HOST}photo-2)` }));
+    writtenLocally(await brand.run('admin/posts/put.js', { url: ADDRESS, body: `![A cat](${PICTURE_HOST}photo-3)` }));
+
+    const kept = brand.kept();
+    const [, name] = /^!\[A cat\]\(@post\/(a-cat-[0-9a-z]{8}\.jpg)\)$/.exec(partsOf(kept[POST]).body) || [];
+    const picture = `${path.posix.dirname(PICTURE)}/${name}`;
+
+    assert.deepStrictEqual(Object.keys(kept).filter((file) => file !== '.gitignore').sort(), [POST, picture, PICTURE]);
+    assert.strictEqual(kept[picture], (await pictureBytes(brand.pictures.at(-1))).toString('latin1'));
+  });
 });
 
 describe('A post of the website\'s own folder, on a local backend', () => {
+  test('a change of its pictures leaves both of its own where they are, and the reader is told of the new copy', async () => {
+    const shown = postFile().replace('The body of the post.', '![The map](@post/the-map.jpg)');
+    const brand = localBrand({ [OWN]: shown, [PICTURE]: 'Its header', [`${path.posix.dirname(PICTURE)}/the-map.jpg`]: 'Its map' });
+    const own = brand.own();
+    writtenLocally(await brand.run('admin/posts/put.js', { url: ADDRESS, body: 'The edited body.', headerImageURL: `${PICTURE_HOST}photo-5` }));
+
+    const pictures = Object.keys(brand.kept()).filter((file) => file.endsWith('.jpg'));
+    assert.deepStrictEqual(brand.own(), own);
+    assert.strictEqual(pictures.length, 1, pictures.join(', '));
+
+    const { headerImageURL, body } = answeredLocally(await brand.run('content/posts/get.js', { url: ADDRESS }));
+    assert.deepStrictEqual({ headerImageURL, body }, { headerImageURL: `https://acme.com/${pictures[0].replace('src/', '')}`, body: 'The edited body.' });
+  });
+
   test('a change of it leaves its file as it is, and every read answers the changed copy', async () => {
     const brand = localBrand({ [OWN]: postFile() });
     const own = brand.own();
@@ -189,11 +226,36 @@ describe('A post of the website\'s own folder, on a local backend', () => {
   });
 });
 
+describe('On a local backend an address belongs to one post, as on a deployed one', () => {
+  for (const [named, start, file] of [
+    ['a post of the website\'s own folder', { [OWN]: postFile() }, OWN],
+    ['a post made on this computer', {}, POST],
+  ]) {
+    test(`${named}: a second one of its address is a 409, the same one sent again a 200, and neither writes anything`, async () => {
+      const brand = localBrand(start);
+      if (file === POST) writtenLocally(await brand.run('admin/posts/post.js', POST_SETTINGS));
+      const before = brand.all();
+      const create = (data) => brand.run('admin/posts/post.js', { ...POST_SETTINGS, postPath: 'tech', ...data });
+
+      const second = await create({ id: 5678 });
+      assert.deepStrictEqual(answerOf(second), {
+        code: 409,
+        body: `A post has the address /blog/a-post already: ${WEBSITE}/${file}. Choose another address, or change that post.`,
+      });
+      assert.deepStrictEqual(second.calls, []);
+
+      const { path: madeAt, existed, body } = writtenLocally(await create({ body: 'The corrected words.' }));
+      assert.deepStrictEqual({ madeAt, existed, body }, { madeAt: `${WEBSITE}/${file}`, existed: true, body: 'The body of the post.' });
+      assert.deepStrictEqual(brand.all(), before);
+    });
+  }
+});
+
 describe('A local backend deletes what a local run made, and nothing else', () => {
   const deletePost = (brand, file) => brand.run('admin/posts/delete.js', { path: `${WEBSITE}/${file}` });
 
   test('a local post goes with its picture folder, and the website\'s own files stay', async () => {
-    const brand = localBrand({ [OWN]: postFile({ id: 5678 }) });
+    const brand = localBrand({ 'src/_posts/2025/guest/2025-12-30-own-post.md': postFile({ id: 5678 }) });
     const own = brand.own();
     await brand.run('admin/posts/post.js', POST_SETTINGS);
 

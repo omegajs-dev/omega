@@ -3,8 +3,8 @@
  * testable with no account, no CLI and no network. The GATE is the safety
  * property: every refusal is pinned (no key, a key not test-shaped, a missing
  * CLI), each naming the KEY and the fix and never the value. The FIXTURE PLAN is
- * the correctness property: `resolvePriceId()` matches a price by interval and
- * amount alone, so a plan a cent off makes fixtures that can never resolve.
+ * the correctness property: `resolvePriceId()` matches a price by interval, amount
+ * and currency alone, so a plan a cent off makes fixtures that can never resolve.
  *
  * Run (from packages/backend): npm test -- test/commands/test/stripe-live-lane.test.js
  */
@@ -26,9 +26,9 @@ const faultyReader = () => envReader({
 
 const CATALOGUE = [
   { id: 'basic', name: 'Basic', type: 'subscription' },
-  { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 4.99, annually: 49.99 } },
-  { id: 'credits', name: 'Credits', type: 'one-time', prices: { once: 9.5 } },
-  { id: 'legacy', name: 'Legacy', type: 'subscription', prices: { monthly: 1 }, archived: true },
+  { id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { monthly: 499, annually: 4999 } },
+  { id: 'credits', name: 'Credits', type: 'one-time', unitAmount: { once: 950 } },
+  { id: 'legacy', name: 'Legacy', type: 'subscription', unitAmount: { monthly: 100 }, archived: true },
 ];
 
 describe('The stripe-live lane: the gate that keeps it shut, and the fixtures it plans', () => {
@@ -111,22 +111,22 @@ describe('The stripe-live lane: the gate that keeps it shut, and the fixtures it
   });
 
   test('the-plan-matches-what-resolvePriceId-looks-for', async () => {
-    // The whole point: resolvePriceId() compares `unit_amount` against
-    // Math.round(price * 100) and `recurring.interval` against the mapped
-    // frequency. A fixture that does not carry exactly those two can never
+    // The whole point: resolvePriceId() compares `unit_amount` with the config's
+    // own number, `currency` with the brand's and `recurring.interval` with the
+    // mapped frequency. A fixture that does not carry exactly those can never
     // be found, however correct it looks in the dashboard.
     const { fixtures } = lane.planFixtures(CATALOGUE, 'USD');
 
     const monthly = fixtures.find((f) => f.productId === 'premium' && f.frequency === 'monthly');
-    assert.strictEqual(monthly.unitAmount, 499, '$4.99 is 499 minor units');
+    assert.strictEqual(monthly.unitAmount, 499, 'the config\'s number goes to Stripe as it is');
     assert.strictEqual(monthly.interval, 'month', 'monthly maps to Stripe\'s `month`');
 
     const annually = fixtures.find((f) => f.frequency === 'annually');
-    assert.strictEqual(annually.unitAmount, 4999, '$49.99 is 4999 minor units');
+    assert.strictEqual(annually.unitAmount, 4999, 'and so does the yearly one');
     assert.strictEqual(annually.interval, 'year', 'annually maps to Stripe\'s `year`, not `annual`');
 
     const once = fixtures.find((f) => f.frequency === 'once');
-    assert.strictEqual(once.unitAmount, 950, '$9.50 is 950 minor units, not 95');
+    assert.strictEqual(once.unitAmount, 950, 'and that of a thing bought once');
     assert.strictEqual(once.interval, null, 'a one-time price has no recurring interval at all');
 
     assert.ok(fixtures.every((f) => f.currency === 'usd'), 'Stripe wants the currency lower-cased');
@@ -134,8 +134,8 @@ describe('The stripe-live lane: the gate that keeps it shut, and the fixtures it
 
   test('a-product-the-plan-cannot-represent-is-named-not-dropped', async () => {
     const { fixtures, unsupported } = lane.planFixtures([
-      { id: 'odd', name: 'Odd', type: 'subscription', prices: { fortnightly: 3 } },
-      { id: 'empty', name: 'Empty', type: 'one-time', prices: {} },
+      { id: 'odd', name: 'Odd', type: 'subscription', unitAmount: { fortnightly: 300 } },
+      { id: 'empty', name: 'Empty', type: 'one-time', unitAmount: {} },
     ], 'USD');
 
     assert.strictEqual(fixtures.length, 0, 'neither can be represented');
@@ -149,21 +149,22 @@ describe('The stripe-live lane: the gate that keeps it shut, and the fixtures it
     const [monthly] = lane.planFixtures([CATALOGUE[1]], 'USD').fixtures;
 
     const existing = [
-      { id: 'price_wrong_amount', unit_amount: 500, recurring: { interval: 'month' } },
-      { id: 'price_wrong_interval', unit_amount: 499, recurring: { interval: 'year' } },
-      { id: 'price_right', unit_amount: 499, recurring: { interval: 'month' } },
+      { id: 'price_wrong_amount', unit_amount: 500, currency: 'usd', recurring: { interval: 'month' } },
+      { id: 'price_wrong_interval', unit_amount: 499, currency: 'usd', recurring: { interval: 'year' } },
+      { id: 'price_wrong_currency', unit_amount: 499, currency: 'eur', recurring: { interval: 'month' } },
+      { id: 'price_right', unit_amount: 499, currency: 'usd', recurring: { interval: 'month' } },
     ];
 
     assert.strictEqual(lane.findSatisfyingPrice(monthly, existing).id, 'price_right', 'a rerun reuses the price the first run made');
     assert.strictEqual(lane.findSatisfyingPrice(monthly, []), null, 'and a first run finds nothing to reuse');
-    assert.strictEqual(lane.findSatisfyingPrice(monthly, [{ id: 'price_once', unit_amount: 499 }]), null, 'a one-time price never satisfies a recurring fixture, however right the amount');
+    assert.strictEqual(lane.findSatisfyingPrice(monthly, [{ id: 'price_once', unit_amount: 499, currency: 'usd' }]), null, 'a one-time price never satisfies a recurring fixture, however right the amount');
   });
 
   test('a-one-time-fixture-is-satisfied-only-by-a-non-recurring-price', async () => {
     const [once] = lane.planFixtures([CATALOGUE[2]], 'USD').fixtures;
 
-    assert.strictEqual(lane.findSatisfyingPrice(once, [{ id: 'price_sub', unit_amount: 950, recurring: { interval: 'month' } }]), null, 'a subscription price is not a one-time price');
-    assert.strictEqual(lane.findSatisfyingPrice(once, [{ id: 'price_once', unit_amount: 950 }]).id, 'price_once', 'a bare price at the right amount is');
+    assert.strictEqual(lane.findSatisfyingPrice(once, [{ id: 'price_sub', unit_amount: 950, currency: 'usd', recurring: { interval: 'month' } }]), null, 'a subscription price is not a one-time price');
+    assert.strictEqual(lane.findSatisfyingPrice(once, [{ id: 'price_once', unit_amount: 950, currency: 'usd' }]).id, 'price_once', 'a bare price at the right amount is');
   });
 
   // ─── The forwarder's readiness ───

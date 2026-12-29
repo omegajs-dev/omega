@@ -55,7 +55,7 @@ describe('Chargebee getRefundDetails() reads the credit note Chargebee answered 
 
     assert.strictEqual(calls.length, 1, 'The credit note is read once');
     assert.strictEqual(calls[0].endpoint, ENDPOINT, 'By the id the payload names: an identifier, nothing more');
-    assert.strictEqual(details.amount, '9.99', 'The amount is Chargebee\'s record of the credit note');
+    assert.strictEqual(details.unitAmount, 999, 'The amount is Chargebee\'s record of the credit note');
     assert.strictEqual(details.currency, 'USD', 'The currency comes off the same record');
     assert.strictEqual(details.reason, 'product_unsatisfactory', 'And so does the reason');
   });
@@ -77,8 +77,7 @@ describe('Chargebee getRefundDetails() reads the credit note Chargebee answered 
     });
 
     assert.strictEqual(calls[0].endpoint, TRANSACTION_ENDPOINT, 'The transaction is read back by the id the payload names');
-    assert.strictEqual(details.amount, '9.99', 'The amount is Chargebee\'s record of the transaction');
-    assert.notStrictEqual(details.amount, '999.99', 'Never the number the envelope carried');
+    assert.strictEqual(details.unitAmount, 999, 'The amount is Chargebee\'s record of the transaction, never the number the envelope carried');
     assert.strictEqual(details.currency, 'USD', 'The currency comes off the same record');
   });
 
@@ -119,7 +118,7 @@ describe('Chargebee getRefundDetails() reads the credit note Chargebee answered 
     });
 
     assert.strictEqual(calls.length, 0, 'There is nothing to ask Chargebee about');
-    assert.strictEqual(details.amount, null, 'The refund is recorded with no amount rather than with the payload\'s');
+    assert.strictEqual(details.unitAmount, null, 'The refund is recorded with no amount rather than with the payload\'s');
     assert.deepStrictEqual(written.map(({ level }) => level), ['warn'], 'And the gap is said out loud');
   });
 

@@ -447,8 +447,8 @@ function readPortsFile(projectDir, options) {
 }
 
 /**
- * The map of whatever stack runs in a target, for one who joins it or must stay out of its way: the one of
- * `npm start` first, else a test run's.
+ * The map of whatever stack runs in a target, for one who looks into its database or asks whether one is up:
+ * the one of `npm start` first, else a test run's. `omega test` joins the former alone, so it reads each file by itself.
  * @param {string} projectDir - The project directory.
  * @returns {object|null} The resolved name → port map, or null when neither runs.
  */

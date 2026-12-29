@@ -66,8 +66,10 @@ npx omega logs:read --since 7d --search "<request id>"  # one request, from its 
 | `omega_authBeforeCreate` | Auth blocking | Before user creation: disposable email blocking, IP rate limiting, consumer hooks |
 | `omega_authBeforeSignIn` | Auth blocking | Before sign-in: the consumer hook and nothing else |
 | `omega_authOnCreate` | Auth event | After user creation: the account's base record |
-| `omega_authOnDelete` | Auth event | After user deletion |
+| `omega_authOnDelete` | Auth event | After user deletion: the mailing lists, the referrer's list, the conversion, the `on-delete` hook. Then it starts the job of the deletion |
 | `omega_usersSignupOnWrite` | Firestore trigger | The slow work of a finished sign-up: name, referral, lists, conversion, mails, the `on-signup` hook |
+| `omega_usersDeletionOnWrite` | Firestore trigger | Deletes all that is stored for [a deleted account](personal-data.md#how-the-deletion-runs) |
+| `omega_backgroundJobOnWrite` | Firestore trigger | Runs a [background job](background-jobs.md) of the brand's, and omega's own `data-copy` |
 | `omega_paymentsWebhookOnWrite` | Firestore trigger | Processes payment webhooks |
 | `omega_paymentsDisputeOnWrite` | Firestore trigger | Processes payment disputes |
 | `omega_notificationsOnWrite` | Firestore trigger | Sends push notifications |
@@ -82,5 +84,8 @@ npx omega logs:read --since 7d --search "<request id>"  # one request, from its 
 - Sign-in issues → `--fn omega_authBeforeSignIn`
 - User doc not created → `--fn omega_authOnCreate`
 - No welcome mail, no referral, not on the mailing list → `--fn omega_usersSignupOnWrite`
+- A deleted account that left something → `--fn omega_usersDeletionOnWrite`, with `--search <uid>` ([its lines](personal-data.md#what-the-log-says))
+- A background job that failed or never ended → `--fn omega_backgroundJobOnWrite`, with `--search <the job's id>`
+- A data request that stays pending → `--fn omega_cronDaily` for its start, `--fn omega_backgroundJobOnWrite` for the copy, each with `--search <uid>`
 - Payment not processing → `--fn omega_paymentsWebhookOnWrite`
 - Cron job issues → `--fn omega_cronDaily` or `--fn omega_cronFrequent`

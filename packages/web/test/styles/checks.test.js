@@ -41,6 +41,7 @@ const FEATURES = {
 };
 
 const CATALOG = {
+  currency: 'USD',
   products: [
     {
       id: 'basic',
@@ -52,7 +53,7 @@ const CATALOG = {
       id: 'premium',
       name: 'Premium',
       type: 'subscription',
-      prices: { monthly: 9.99 },
+      unitAmount: { monthly: 999 },
       features: { requests: -1, support: true },
     },
   ],

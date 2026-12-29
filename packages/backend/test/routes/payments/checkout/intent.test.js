@@ -117,7 +117,7 @@ function autoWebhookSettled(t, firestore, sessionId) {
  */
 function unpricedOmega(config, product) {
   return stagedOmegaWith(config, (staged) => {
-    staged.payment.products = staged.payment.products.map((p) => (p.id === product.id ? { ...p, prices: {} } : p));
+    staged.payment.products = staged.payment.products.map((p) => (p.id === product.id ? { ...p, unitAmount: {} } : p));
   });
 }
 
@@ -186,7 +186,7 @@ const oneTimeCheckout = (product) => ({
 describe('Payment intent creation', () => {
   test('rejects-unauthenticated', async (t) => {
     const { http, config } = await emulator();
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount);
     if (!paidProduct) {
       return t.skip('No paid product configured in this brand');
     }
@@ -202,7 +202,7 @@ describe('Payment intent creation', () => {
 
   test('rejects-missing-provider', async (t) => {
     const { http, config } = await emulator();
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount);
     if (!paidProduct) {
       return t.skip('No paid product configured in this brand');
     }
@@ -227,7 +227,7 @@ describe('Payment intent creation', () => {
 
   test('rejects-missing-frequency-for-subscription', async (t) => {
     const { http, config } = await emulator();
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.type === 'subscription' && p.prices);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.type === 'subscription' && p.unitAmount);
     if (!paidProduct) {
       return t.skip('No paid subscription product configured in this brand');
     }
@@ -243,7 +243,7 @@ describe('Payment intent creation', () => {
   test('rejects-active-paid-user', async (t) => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('premium-active');
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount);
     if (!paidProduct) {
       return t.skip('No paid product configured in this brand');
     }
@@ -260,7 +260,7 @@ describe('Payment intent creation', () => {
   test('rejects-suspended-user', async (t) => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('premium-suspended');
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount);
     if (!paidProduct) {
       return t.skip('No paid product configured in this brand');
     }
@@ -277,7 +277,7 @@ describe('Payment intent creation', () => {
   test('rejects-cancelling-user', async (t) => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('premium-cancelling');
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount);
     if (!paidProduct) {
       return t.skip('No paid product configured in this brand');
     }
@@ -294,7 +294,7 @@ describe('Payment intent creation', () => {
   test('allows-cancelled-user', async (t) => {
     const { config } = await emulator();
     const http = (await emulator()).http.as('premium-expired');
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount);
     if (!paidProduct) {
       return t.skip('No paid product configured in this brand');
     }
@@ -321,7 +321,7 @@ describe('Payment intent creation', () => {
 
   test('rejects-unknown-simulate-value', async (t) => {
     const { http, config } = await emulator();
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount);
     if (!paidProduct) {
       return t.skip('No paid product configured in this brand');
     }
@@ -338,7 +338,7 @@ describe('Payment intent creation', () => {
 
   test('rejects-unknown-provider', async (t) => {
     const { http, config } = await emulator();
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount);
     if (!paidProduct) {
       return t.skip('No paid product configured in this brand');
     }
@@ -356,7 +356,7 @@ describe('Payment intent creation', () => {
     const { http, config } = await emulator();
     // The provider gate reads the registry: Coinbase Commerce's row sells
     // no subscription, so the route refuses before any provider module runs
-    const plan = config.payment.products.find(p => p.id !== 'basic' && p.type === 'subscription' && p.prices);
+    const plan = config.payment.products.find(p => p.id !== 'basic' && p.type === 'subscription' && p.unitAmount);
     if (!plan) {
       return t.skip('No paid subscription configured in this brand');
     }
@@ -373,7 +373,7 @@ describe('Payment intent creation', () => {
 
   test('rejects-invalid-discount-code', async (t) => {
     const { http, config } = await emulator();
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount);
     if (!paidProduct) {
       return t.skip('No paid product configured in this brand');
     }
@@ -390,11 +390,11 @@ describe('Payment intent creation', () => {
 
   test('saves-discount-to-intent-doc', async (t) => {
     const { http, firestore, config } = await emulator();
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount);
     if (!paidProduct) {
       return t.skip('No paid product configured in this brand');
     }
-    const frequency = Object.keys(paidProduct.prices)[0];
+    const frequency = Object.keys(paidProduct.unitAmount)[0];
 
     const response = await http.as('intent-discount-validation').post('omega/payments/intent', {
       provider: 'test',
@@ -422,11 +422,11 @@ describe('Payment intent creation', () => {
   // completing webhook comes from the provider, not the customer's browser.
   test('saves-attribution-tracking-consent-and-supplemental-to-intent-doc', async (t) => {
     const { http, firestore, config } = await emulator();
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount);
     if (!paidProduct) {
       return t.skip('No paid product configured in this brand');
     }
-    const frequency = Object.keys(paidProduct.prices)[0];
+    const frequency = Object.keys(paidProduct.unitAmount)[0];
 
     const attribution = {
       first: {
@@ -491,7 +491,7 @@ describe('Payment intent creation', () => {
   test('succeeds-with-test-provider', async (t) => {
     const { http, accounts, firestore, config } = await emulator();
     const uid = accounts['journey-payments-intent'].uid;
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount);
     if (!paidProduct) {
       return t.skip('No paid product configured in this brand');
     }
@@ -526,7 +526,7 @@ describe('Payment intent creation', () => {
   test('downgrades-trial-for-user-with-history', async (t) => {
     const { http, accounts, firestore, config } = await emulator();
     const uid = accounts['journey-payments-intent-trial'].uid;
-    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.prices);
+    const paidProduct = config.payment.products.find(p => p.id !== 'basic' && p.unitAmount);
     if (!paidProduct) {
       return t.skip('No paid product configured in this brand');
     }
@@ -566,7 +566,7 @@ describe('Payment intent creation', () => {
   // write `pending` back over the `completed` the pipeline stamped.
   test('a-webhook-that-beats-the-route-still-finds-the-intent', async (t) => {
     const { accounts, firestore, omega, config } = await emulator();
-    const product = config.payment.products.find(p => p.type === 'one-time' && p.prices?.once);
+    const product = config.payment.products.find(p => p.type === 'one-time' && p.unitAmount?.once);
     if (!product) {
       return t.skip('No one-time product configured in this brand');
     }
@@ -604,9 +604,40 @@ describe('Payment intent creation', () => {
     assert.strictEqual(intent.intentId, sent.body.id, 'The provider session id still lands on the intent');
   });
 
+  // PayPal and Coinbase answer with the code off already, so the list price and its
+  // currency have to stand on the intent before either is asked for anything
+  test('the-intent-holds-the-list-price-and-its-currency-before-the-provider-is-called', async (t) => {
+    const { accounts, firestore, config } = await emulator();
+    const product = config.payment.products.find(p => p.type === 'one-time' && p.unitAmount?.once);
+    if (!product) {
+      return t.skip('No one-time product configured in this brand');
+    }
+
+    const userDoc = await firestore.get(`users/${accounts['journey-payments-intent-attribution'].uid}`);
+    const inEuros = stagedOmegaWith(config, (staged) => {
+      staged.payment.currency = 'EUR';
+      staged.payment.products = staged.payment.products.map((p) => (p.id === product.id ? { ...p, unitAmount: { once: 4999 } } : p));
+    });
+    const seen = [];
+
+    const sent = await callHandler({
+      omega: afterIntentWrites(inEuros, async (ref) => seen.push((await ref.get()).data())),
+      handler: intentHandler,
+      functionName: 'payments-intent',
+      user: buildUser(userDoc),
+      data: { ...oneTimeCheckout(product), discount: 'FLASH20', simulate: 'abandon' },
+    });
+
+    assert.strictEqual(sent.code, 200, `The checkout answers 200, got ${sent.code}: ${JSON.stringify(sent.body)}`);
+    assert.strictEqual(seen.length, 1, 'The route wrote the intent before it called the provider');
+    assert.strictEqual(seen[0].unitAmount, 4999, 'The list price, the code beside it and not off it');
+    assert.strictEqual(seen[0].discount.percent, 20);
+    assert.strictEqual(seen[0].currency, 'EUR', 'In the brand\'s currency');
+  });
+
   test('a-provider-call-that-throws-deletes-the-intent-it-left', async (t) => {
     const { accounts, firestore, admin, config } = await emulator();
-    const product = config.payment.products.find(p => p.type === 'one-time' && p.prices?.once);
+    const product = config.payment.products.find(p => p.type === 'one-time' && p.unitAmount?.once);
     if (!product) {
       return t.skip('No one-time product configured in this brand');
     }
@@ -629,7 +660,7 @@ describe('Payment intent creation', () => {
 
   test('a-provider-call-that-throws-keeps-an-intent-the-pipeline-wrote-since', async (t) => {
     const { accounts, firestore, config } = await emulator();
-    const product = config.payment.products.find(p => p.type === 'one-time' && p.prices?.once);
+    const product = config.payment.products.find(p => p.type === 'one-time' && p.unitAmount?.once);
     if (!product) {
       return t.skip('No one-time product configured in this brand');
     }

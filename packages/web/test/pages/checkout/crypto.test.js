@@ -14,8 +14,8 @@ const { bootCheckout, checkoutModules } = require('../../lib/checkout-boot.js');
 
 // The playground's real pair: the one-time buy crypto can pay for, and the plan
 // it can never carry.
-const ONE_TIME = { id: 'launch-kit', name: 'Starter Library', type: 'one-time', prices: { once: 49.99 } };
-const SUBSCRIPTION = { id: 'premium', name: 'Premium', type: 'subscription', prices: { monthly: 10, annually: 100 } };
+const ONE_TIME = { id: 'launch-kit', name: 'Starter Library', type: 'one-time', unitAmount: { once: 4999 } };
+const SUBSCRIPTION = { id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { monthly: 1000, annually: 10000 } };
 
 // The capability table exactly as the build bakes it beside the providers
 const CAPABILITIES = clientConfig({ payment: {} }).payment.capabilities;

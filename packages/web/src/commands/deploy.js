@@ -23,6 +23,9 @@ const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { assertBrandVersion } = require('@omega.js/devkit/brand-version');
 const { ensureTarget } = require('./lib/ensure-target.js');
 const { deployPrecheck } = require('./lib/deploy-precheck.js');
+const { consumerPaths } = require('../consumer.js');
+const { assertOneFilePerAddress } = require('../document-addresses.js');
+const { readCollections } = require('../dynamic-pages.js');
 const { resolvePathPrefix } = require('../path-prefix.js');
 const { linkFindings, loadExceptions, EXCEPTIONS_FILE } = require('../link-resolver.js');
 
@@ -123,21 +126,34 @@ function deployPathPrefix(config, { env = process.env, cwd = process.cwd() } = {
  * config does not describe. The build refuses the same file; these refuse it first.
  *
  * @param {string} dir - The consumer target dir.
- * @param {object} options - `env`, the environment the config loads under
+ * @param {object} options - `env`, the environment the config loads under, and `record`, as loadConfig() takes it
  * @returns {object} The resolved config.
  * @throws {Error} When the config carries validation findings.
  */
-function loadDeployConfig(dir, { env }) {
+function loadDeployConfig(dir, { env, record }) {
   const { loadConfig, assertValidConfig } = require('@omega.js/config');
   // Both lanes deploy a PRODUCTION site, so both read the production config:
   // the address, the CNAME and the base path this derives have to be the ones
   // the artifact is built with, never this machine's ambient overlay's.
-  const { config, errors } = loadConfig(dir, 'web', { environment: 'production', env });
+  const { config, errors } = loadConfig(dir, 'web', { environment: 'production', env, record });
   assertValidConfig(errors);
 
   return config;
 }
 
+/**
+ * Stop on two files of the website with one address. CI would find them after the push, and at
+ * a brand's root the backend is live by then, so the manager asks this before anything is written.
+ *
+ * @param {string} dir - The consumer target dir.
+ * @param {object} [options]
+ * @param {object} [options.env] - Environment to read (defaults to process.env).
+ * @param {object} [options.config] - The target's composed config, loaded when the caller holds none.
+ * @throws {Error} The words of the build: each such address, its files and what to do.
+ */
+function refuseSharedAddresses(dir, { env, config = loadDeployConfig(dir, { env, record: false }) } = {}) {
+  assertOneFilePerAddress({ consumerDir: consumerPaths(dir).src, collections: readCollections(config.collections) });
+}
 
 /**
  * `deployPathPrefix` for a target dir, loading that target's composed config:
@@ -348,6 +364,8 @@ module.exports = async function (options) {
   // dispatches a build of the wrong number. A read, so every lane reaches it.
   assertBrandVersion({ dir: process.cwd() });
 
+  refuseSharedAddresses(process.cwd(), { env, config });
+
   // Direct deploys build LOCALLY and push only the built output — local
   // file: packages are fine there (the monorepo model). The guard below
   // protects the CI-dispatch path, where CI rebuilds from pushed source.
@@ -392,3 +410,4 @@ module.exports = async function (options) {
 module.exports.buildDirectPlan = buildDirectPlan;
 module.exports.deployPathPrefix = deployPathPrefix;
 module.exports.targetPathPrefix = targetPathPrefix;
+module.exports.refuseSharedAddresses = refuseSharedAddresses;

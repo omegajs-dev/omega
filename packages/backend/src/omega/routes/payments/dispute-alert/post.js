@@ -3,6 +3,7 @@ import { stamp } from '@omega.js/client/modules/stamp.js';
 import loadProvider from '../../../libraries/load-provider.js';
 import safeCompare from '../../../helpers/safe-compare.js';
 import env from '../../../libraries/env.js';
+import { brandCurrency, moneyOf } from '../../../libraries/payment/money.js';
 
 // The alert service's words about who paid
 export const privateBody = true;
@@ -16,8 +17,8 @@ export const privateBody = true;
  *   - provider: alert provider name (default: 'chargeblast')
  *   - key: must match OMEGA_WEBHOOK_KEY
  *
- * This handler is provider-agnostic. Each provider module defines:
- *   - normalize(body) — extracts the standard dispute alert shape
+ * This handler is provider-agnostic. Each provider module defines normalize(body, { currency }):
+ * the standard dispute alert shape, in the brand's `currency` when the alert names none.
  */
 export default async ({ ctx, omega }) => {
   const admin = omega.firebase.admin;
@@ -44,14 +45,14 @@ export default async ({ ctx, omega }) => {
   // Normalize the payload using the provider
   let alert;
   try {
-    alert = providerModule.normalize(body);
+    alert = providerModule.normalize(body, { currency: brandCurrency(omega.config) });
   } catch (e) {
     return ctx.respond(`Failed to normalize alert: ${e.message}`, { code: 400 });
   }
 
   const alertId = alert.id;
 
-  ctx.log(`Parsed dispute alert: id=${alertId}, alertProvider=${provider}, paymentProvider=${alert.provider}, amount=${alert.amount}, card=****${alert.card.last4}`);
+  ctx.log(`Parsed dispute alert: id=${alertId}, alertProvider=${provider}, paymentProvider=${alert.provider}, amount=${moneyOf(alert)}, card=****${alert.card.last4}`);
 
   const created = stamp();
 
@@ -80,6 +81,8 @@ export default async ({ ctx, omega }) => {
     // Save with status=pending (trigger handles the rest)
     transaction.set(docRef, {
       id: alertId,
+      // Whose payment it is, the trigger finds out by the charge
+      owner: null,
       provider: provider,
       status: 'pending',
       alert: alert,

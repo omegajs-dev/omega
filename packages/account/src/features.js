@@ -12,6 +12,8 @@
 
 const { isPlainObject } = require('@omega.js/config/merge');
 
+const { FREE_PLAN } = require('./subscription.js');
+
 // Where a user's counters and overrides live on the account document.
 const USAGE_KEY = 'usage';
 // Beside the counters: the extra limits one account was given, no count of anything
@@ -207,6 +209,22 @@ function remaining(limit, used) {
 }
 
 /**
+ * The product whose numbers apply to a plan: the one of that id, else the free one, so a
+ * plan the config does not sell gives what the free one gives.
+ * @param {string} [id] - the plan's id
+ * @param {object} options
+ * @param {object[]} [options.products] - the config's `payment.products`
+ * @returns {object} the product, or {} where the config has neither
+ */
+function resolveProduct(id, { products }) {
+  const sold = products || [];
+
+  return sold.find((product) => product.id === id)
+    || sold.find((product) => product.id === FREE_PLAN.id)
+    || {};
+}
+
+/**
  * Resolve ONE feature against a catalog, a product and an account: everything
  * a gate or an account page needs to speak about it in one object.
  * @param {string} id - feature id
@@ -281,6 +299,7 @@ module.exports = {
   dayShare,
   nextReset,
   periodStart,
+  resolveProduct,
   resolveFeature,
   resolveFeatures,
 };

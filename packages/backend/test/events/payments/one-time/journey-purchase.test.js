@@ -5,12 +5,17 @@
  * Uses the test provider to exercise the full intent→webhook→trigger pipeline
  * for one-time payments. Unlike subscriptions, one-time payments only write to
  * payments-orders/{orderId} — they do NOT modify users/{uid}.subscription.
+ * It requires at least one product with type: 'one-time' in config.payment.products.
  *
- * Requires at least one product with type: 'one-time' in config.payment.products
+ * The purchase at PayPal runs the real trigger over a Firestore of the case's own
+ * (_webhook-harness.js); PayPal's HTTP call is the one stand-in.
  */
 
+const { runTrigger, withPayPalRequest, requestReturning } = require('../../../lib/_webhook-harness.js');
+const paypalWebhook = require('../../../../dist/omega/routes/payments/webhook/providers/paypal.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, steps } = require('@omega.js/backend/test');
+
 describe('Payment journey: one-time purchase via test intent → purchase-completed', () => {
   const state = {};
   const step = steps();
@@ -24,7 +29,7 @@ describe('Payment journey: one-time purchase via test intent → purchase-comple
 
     // Resolve first one-time product from config. If the brand has none configured,
     // skip the entire journey: this is a config-gap, not a code failure.
-    const oneTimeProduct = config.payment.products.find(p => p.type === 'one-time' && p.prices?.once);
+    const oneTimeProduct = config.payment.products.find(p => p.type === 'one-time' && p.unitAmount?.once);
     if (!oneTimeProduct) {
       return t.skip('No one-time product configured in this brand');
     }
@@ -32,7 +37,7 @@ describe('Payment journey: one-time purchase via test intent → purchase-comple
     state.uid = uid;
     state.productId = oneTimeProduct.id;
     state.productName = oneTimeProduct.name;
-    state.price = oneTimeProduct.prices.once;
+    state.unitAmount = oneTimeProduct.unitAmount.once;
 
     // Snapshot subscription before purchase: it should remain unchanged after
     state.subscriptionBefore = userDoc.subscription || null;
@@ -85,6 +90,7 @@ describe('Payment journey: one-time purchase via test intent → purchase-comple
     assert.strictEqual(orderDoc.unified.product.id, state.productId, `Product should be ${state.productId}`);
     assert.strictEqual(orderDoc.unified.payment.provider, 'test', 'Unified provider should be test');
     assert.strictEqual(orderDoc.unified.payment.orderId, state.orderId, 'Unified orderId should match');
+    assert.deepStrictEqual([orderDoc.unified.payment.unitAmount, orderDoc.unified.payment.currency], [state.unitAmount, 'USD'], 'The order should hold what the product costs');
     assert.notStrictEqual(orderDoc.requests, undefined, 'requests field should exist');
     assert.strictEqual(orderDoc.requests.cancellation, null, 'requests.cancellation should be null');
     assert.strictEqual(orderDoc.requests.refund, null, 'requests.refund should be null');
@@ -148,4 +154,60 @@ describe('Payment journey: one-time purchase via test intent → purchase-comple
     assert.strictEqual(intentDoc.productId, state.productId, `Product should be ${state.productId}`);
     assert.ok(intentDoc.metadata?.completed?.timestampUNIX > 0, 'Completed timestamp should be set');
   }));
+});
+
+// PayPal tells what was paid, with the code taken off already, and never the price before it
+describe('A thing bought with a code at PayPal, by a brand that sells in euros', () => {
+  const UID = '_test-one-time-code-uid';
+  const ORDER_ID = '1616-1616-1616';
+  const PAYPAL_ORDER_ID = '_test-one-time-code-paypal-order';
+  const EVENT_ID = '_test-one-time-code-evt';
+  const CUSTOM_ID = `uid:${UID},orderId:${ORDER_ID},productId:credits-100`;
+  const DISCOUNT = { valid: true, code: 'WELCOME15', percent: 15, duration: 'once' };
+
+  // The brand has raised the price since this checkout
+  const CONFIG = { payment: { currency: 'EUR', products: [{ id: 'credits-100', name: '100 Credits', type: 'one-time', unitAmount: { once: 1299 } }] } };
+
+  /** What the order of a purchase holds of its price: `agreed` is what the intent holds of it, `paid` PayPal's amount */
+  async function orderOf({ agreed, paid }) {
+    const envelope = { id: EVENT_ID, event_type: 'CHECKOUT.ORDER.APPROVED', resource: { id: PAYPAL_ORDER_ID, status: 'APPROVED', purchase_units: [{ custom_id: CUSTOM_ID }] } };
+    const captured = {
+      id: PAYPAL_ORDER_ID,
+      status: 'COMPLETED',
+      purchase_units: [{ custom_id: CUSTOM_ID, amount: paid, payments: { captures: [{ id: 'CAPTURE-CODE', status: 'COMPLETED', amount: paid }] } }],
+    };
+    const { eventType, resourceType, resourceId, category } = paypalWebhook.parseWebhook({ body: envelope });
+
+    const { store } = await withPayPalRequest(requestReturning({ [`/v2/checkout/orders/${PAYPAL_ORDER_ID}/capture`]: captured }, []), () => runTrigger({
+      uid: UID,
+      orderId: ORDER_ID,
+      eventId: EVENT_ID,
+      eventType,
+      resourceType,
+      resourceId,
+      category,
+      provider: 'paypal',
+      raw: envelope,
+      config: CONFIG,
+      seed: {
+        [`users/${UID}`]: { auth: { uid: UID } },
+        [`payments-intents/${ORDER_ID}`]: { id: ORDER_ID, owner: UID, provider: 'paypal', status: 'pending', productId: 'credits-100', type: 'one-time', discount: DISCOUNT, ...agreed },
+      },
+    }));
+    const { unified, discount } = store.get(`payments-orders/${ORDER_ID}`);
+
+    return { unitAmount: unified.payment.unitAmount, currency: unified.payment.currency, discount };
+  }
+
+  test('its order holds the list price and the currency of its checkout, beside the code', async () => {
+    const order = await orderOf({ agreed: { unitAmount: 999, currency: 'USD' }, paid: { currency_code: 'USD', value: '8.49' } });
+
+    assert.deepStrictEqual(order, { unitAmount: 999, currency: 'USD', discount: DISCOUNT });
+  });
+
+  test('its order holds what the brand sells it for, where its checkout names no price', async () => {
+    const order = await orderOf({ agreed: {}, paid: { currency_code: 'EUR', value: '11.04' } });
+
+    assert.deepStrictEqual(order, { unitAmount: 1299, currency: 'EUR', discount: DISCOUNT });
+  });
 });

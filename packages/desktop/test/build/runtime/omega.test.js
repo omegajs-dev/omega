@@ -53,7 +53,7 @@ describe('Omega runtimes (main, preload, renderer) + the build module (build.js)
     const omega = require(path.join(ROOT, 'main.js'));
     assert.strictEqual(omega.auth, require(path.join(ROOT, 'lib', 'auth.js')));
     assert.strictEqual(omega.omega, undefined);
-    for (const name of ['getEnvironment', 'isDevelopment', 'isProduction', 'isTesting', 'getVersion', 'getFunctionsUrl', 'getApiUrl', 'getWebsiteUrl', 'quit', 'relaunch', 'require']) {
+    for (const name of ['getEnvironment', 'isDevelopment', 'isProduction', 'isTesting', 'getVersion', 'getApiUrl', 'getWebsiteUrl', 'quit', 'relaunch', 'require']) {
       assert.strictEqual(typeof omega[name], 'function');
     }
     assert.strictEqual(typeof omega.Omega.require, 'function');

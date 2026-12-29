@@ -18,6 +18,7 @@ const {
 } = require('../../src/index.js');
 const { marketingOn, onUnlessOff } = require('../../src/env-when.js');
 const { assertTargetType } = require('../../src/schema.js');
+const { readUnderCompany } = require('../lib/_under-company.js');
 
 // ─── validateConfig: shared schema ───
 
@@ -77,6 +78,34 @@ describe('validate', () => {
     assert.ok(errors.some((e) => e.includes('config.brand.id') && e.includes('does not match')));
     assert.ok(errors.some((e) => e.includes('config.theme.appearance') && e.includes('must be one of [system, light, dark]')));
     assert.ok(errors.some((e) => e.includes('config.payment.products has wrong type')));
+  });
+
+  test('a payment.currency that is no currency code in capitals is refused, the message naming the key', () => {
+    const errorsOf = (currency) => validateConfig({ ...VALID, payment: { currency } }).errors;
+
+    for (const currency of ['euro', 'eur']) {
+      const errors = errorsOf(currency);
+      assert.strictEqual(errors.length, 1, `${currency}: ${errors.join('\n')}`);
+      assert.ok(errors[0].startsWith('config.payment.currency '), errors[0]);
+    }
+    assert.deepStrictEqual(['EUR', 'JPY'].map((currency) => errorsOf(currency)), [[], []]);
+  });
+
+  test('a currency omega does not sell in, and three capitals that are none, are each refused with the reason', () => {
+    const errorsOf = (currency) => validateConfig({ ...VALID, payment: { currency } }).errors;
+    const counted = (currency) => [`config.payment.currency "${currency}" is not a currency omega sells in: the payment services count it in different ways`];
+
+    for (const currency of ['BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND', 'ISK', 'UGX']) {
+      assert.deepStrictEqual(errorsOf(currency), counted(currency));
+    }
+    assert.deepStrictEqual(errorsOf('ABC'), ['config.payment.currency "ABC" is no currency: write its three capital letters, such as USD']);
+  });
+
+  test('an empty payment.currency in a brand\'s file is refused at the load, never taken for one that is not written', () => {
+    const { errors } = readUnderCompany({ brand: { payment: { currency: '' } } });
+
+    assert.strictEqual(errors.length, 1, errors.join(' | '));
+    assert.ok(errors[0].startsWith('config.payment.currency '), errors[0]);
   });
 
   test('email identity keys are optional but typed when present', () => {
@@ -379,7 +408,17 @@ describe('validate', () => {
     assert.ok(errors.some((e) => e.includes('config.seo has wrong type')));
   });
 
-  test('the six manager-level sections are shared keys: a website-only brand carries them at the top level', () => {
+  test('dataRequest is not a key, at the top or in a target: a config carrying it fails the load and names the migration', () => {
+    const block = '{ queries: [{ collection: "essays", where: [["owner", "==", "{uid}"]] }] }';
+    const load = (top, inTarget) => loadStaged(`{ brand: { id: 'acme', name: 'Acme' }${top}, targets: { backend: { type: 'backend'${inTarget} } } }`, 'backend');
+
+    for (const { errors } of [load(`, dataRequest: ${block}`, ''), load('', `, dataRequest: ${block}`)]) {
+      assert.strictEqual(errors.length, 1, errors.join('\n'));
+      assert.ok(errors[0].startsWith('config.dataRequest') && errors[0].includes('npx omega migrate'), errors[0]);
+    }
+  });
+
+  test('the manager-level sections are shared keys: a website-only brand carries them at the top level', () => {
     // The manager reads these at brand level UNFOLDED (manage.js loads the brand
     // config with no target), so a brand whose only target is web still needs a
     // home for them, and adding targets.backend just to hold them would falsely
@@ -391,19 +430,17 @@ describe('validate', () => {
       reviews: { enabled: true, sites: ['trustpilot.com'] },
       marketing: { campaigns: { enabled: true, providers: { sendgrid: { listId: 'lst_1' } } }, prune: { enabled: true } },
       blog: { enabled: false },
-      dataRequest: { queries: [] },
     };
 
     assert.deepStrictEqual(validateConfig(websiteOnly).errors, []);
     assert.deepStrictEqual(validateConfig(websiteOnly, { target: 'web' }).errors, []);
 
     // Shared keys are TYPED shared too: no backend target needed to catch a shape mistake.
-    const { errors } = validateConfig({ ...VALID, repo: 'itw', reviews: 'yes', marketing: [1], blog: 'on', dataRequest: 3 });
+    const { errors } = validateConfig({ ...VALID, repo: 'itw', reviews: 'yes', marketing: [1], blog: 'on' });
     assert.ok(errors.some((e) => e.includes('config.repo has wrong type')));
     assert.ok(errors.some((e) => e.includes('config.reviews has wrong type')));
     assert.ok(errors.some((e) => e.includes('config.marketing has wrong type')));
     assert.ok(errors.some((e) => e.includes('config.blog has wrong type')));
-    assert.ok(errors.some((e) => e.includes('config.dataRequest has wrong type')));
   });
 
   test('directory + sponsorships are shared keys, typed shared, and secret-free', () => {
@@ -619,34 +656,32 @@ describe('validate', () => {
     assert.ok(errors.some((e) => e.includes('config.payment.providers.stripe.apiSecret looks like a secret')));
   });
 
-  // ─── validateConfig: a product price is a number ───
-  test('a bare-number price catalog passes, at every frequency and for `once`', () => {
-    const { errors } = validateConfig({
+  // ─── validateConfig: a product price is a whole number ───
+  test('a whole-number price catalog passes with no word, at every frequency and for `once`', () => {
+    const { errors, warnings } = validateConfig({
       ...VALID,
       payment: {
         products: [
-          { id: 'premium', type: 'subscription', prices: { monthly: 9.99, annually: 99.99 } },
-          { id: 'credits', type: 'one-time', prices: { once: 49.99 } },
+          { id: 'premium', type: 'subscription', unitAmount: { monthly: 999, annually: 9999 } },
+          { id: 'credits', type: 'one-time', unitAmount: { once: 4999 } },
           { id: 'basic', type: 'subscription' },
         ],
       },
     });
 
-    assert.deepStrictEqual(errors, []);
+    assert.deepStrictEqual({ errors, warnings }, { errors: [], warnings: [] });
   });
 
   test('an object-shaped price is refused, naming the product and the key', () => {
-    // The disagreement it closes: the checkout page unwrapped `{ amount: N }` and
-    // every backend reader took the bare number, so this shape priced the summary
-    // correctly and put `[object Object]` in the confirmation URL's amount.
+    // The two sides do not read `{ amount: N }` alike, so no reader may ever meet it
     const { errors } = validateConfig({
       ...VALID,
       payment: {
-        products: [{ id: 'credits', type: 'one-time', prices: { once: { amount: 49.99 } } }],
+        products: [{ id: 'credits', type: 'one-time', unitAmount: { once: { amount: 4999 } } }],
       },
     });
 
-    assert.strictEqual(errors.length, 1);
+    assert.strictEqual(errors.length, 1, errors.join(' | '));
     assert.ok(errors[0].includes('config.payment.products'), errors[0]);
     assert.ok(errors[0].includes('credits'), errors[0]);
     assert.ok(errors[0].includes('once'), errors[0]);
@@ -655,11 +690,23 @@ describe('validate', () => {
   test('a subscription price carrying the same object shape is refused too', () => {
     const { errors } = validateConfig({
       ...VALID,
-      payment: { products: [{ id: 'premium', type: 'subscription', prices: { monthly: { amount: 9.99 }, annually: 99.99 } }] },
+      payment: { products: [{ id: 'premium', type: 'subscription', unitAmount: { monthly: { amount: 999 }, annually: 9999 } }] },
     });
 
     assert.strictEqual(errors.length, 1, errors.join(' | '));
     assert.ok(errors[0].includes('monthly'), errors[0]);
+  });
+
+  test('a key a product does not have is refused by its path, an old price and a misspelled one alike, never read as a free plan', () => {
+    const errorsOf = (extra) => validateConfig({ ...VALID, payment: { products: [{ id: 'plus', type: 'subscription', ...extra }] } }).errors;
+
+    for (const [extra, path] of [
+      [{ prices: { monthly: 9.99 } }, 'payment.products[0].prices.monthly'],
+      [{ unitAmuont: { monthly: 999 } }, 'payment.products[0].unitAmuont.monthly'],
+      [{ unitAmount: { monthly: 999 }, taglin: 'for daily writers' }, 'payment.products[0].taglin'],
+    ]) {
+      assert.deepStrictEqual(errorsOf(extra), [`config.${path} ${UNDECLARED}`]);
+    }
   });
 
   // ─── validateConfig: authDomain is the brand's own host ───
@@ -1129,8 +1176,8 @@ describe('validate', () => {
     assert.deepStrictEqual(errors, []);
   });
 
-  test('a list with no keys declared below it stays one value: nothing inside payment.products is judged', () => {
-    const { errors } = validateConfig({ ...VALID, payment: { products: [{ id: 'basic', name: 'Basic', type: 'subscription', madeUpKey: { deep: true } }] } });
+  test('a list with no keys declared below it stays one value: nothing inside a Stripe radar rule is judged', () => {
+    const { errors } = validateConfig({ ...VALID, payment: { providers: { stripe: { radar: [{ madeUpKey: { deep: true } }] } } } });
 
     assert.deepStrictEqual(errors, []);
   });

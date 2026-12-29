@@ -47,7 +47,7 @@ function paidUser() {
       product: { id: 'premium', name: 'Premium' },
       status: 'active',
       cancellation: { pending: false },
-      payment: { provider: 'test', resourceId: RESOURCE_ID, frequency: 'monthly', price: 4.99 },
+      payment: { provider: 'test', resourceId: RESOURCE_ID, frequency: 'monthly', unitAmount: 499, currency: 'USD' },
     },
   };
 }

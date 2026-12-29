@@ -1,6 +1,8 @@
+import { sessionsOf } from '../../../libraries/sessions.js';
+
 /**
  * GET /user/sessions - Get active sessions
- * Returns all active sessions for a user
+ * Returns a user's active sessions in the room asked for, by their id
  */
 export default async ({ ctx, omega, user, data }) => {
   const admin = omega.firebase.admin;
@@ -21,24 +23,17 @@ export default async ({ ctx, omega, user, data }) => {
   // The lines from here on name the account acted on, not an admin who acts on it
   ctx = ctx.forUser(uid);
 
-  const sessionId = data.id;
-  const sessionPath = `sessions/${sessionId}`;
+  const room = `sessions/${data.id}`;
 
-  ctx.log(`Getting active sessions for ${uid} @ ${sessionPath}`);
+  ctx.log(`Getting active sessions for ${uid} @ ${room}`);
 
   // Query sessions
-  const snapshot = await admin.database().ref(sessionPath)
-    .orderByChild('uid')
-    .equalTo(uid)
-    .once('value')
-    .catch((e) => e);
+  const sessions = await sessionsOf(admin, uid, [room]).catch((e) => e);
 
-  if (snapshot instanceof Error) {
-    return ctx.respond(`Session query error: ${snapshot}`, { code: 500 });
+  if (sessions instanceof Error) {
+    return ctx.respond(`Session query error: ${sessions}`, { code: 500 });
   }
 
-  const sessions = snapshot.val() || {};
-
   // Never printed: a session holds where its person is
-  return ctx.respond(sessions, { log: false });
+  return ctx.respond(Object.fromEntries(sessions.map(({ id, session }) => [id, session])), { log: false });
 };

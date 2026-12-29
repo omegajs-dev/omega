@@ -31,8 +31,8 @@ const ALL_PROVIDERS = {
 const CAPABILITIES = clientConfig({ payment: {} }).payment.capabilities;
 
 // The two products the shipped $10 code can swallow whole
-const CHEAP_ONE_TIME = { id: 'pocket-guide', name: 'Pocket Guide', type: 'one-time', prices: { once: 9.99 } };
-const CHEAP_PLAN = { id: 'pocket-plan', name: 'Pocket Plan', type: 'subscription', prices: { monthly: 10 } };
+const CHEAP_ONE_TIME = { id: 'pocket-guide', name: 'Pocket Guide', type: 'one-time', unitAmount: { once: 999 } };
+const CHEAP_PLAN = { id: 'pocket-plan', name: 'Pocket Plan', type: 'subscription', unitAmount: { monthly: 1000 } };
 
 // The same plan sold with a free trial: nothing is charged today whatever code
 // rides along, which is the case the zero-total rule must NOT claim
@@ -40,7 +40,7 @@ const TRIAL_PLAN = { ...CHEAP_PLAN, trial: { days: 7 } };
 
 // The server's answers: the flat code that covers these prices, and a percent
 // code that leaves something to charge
-const FULL_PRICE_CODE = { valid: true, code: 'WELCOME10OFF', amount: 10, duration: 'once' };
+const FULL_PRICE_CODE = { valid: true, code: 'WELCOME10OFF', unitAmount: 1000, duration: 'once' };
 const PARTIAL_CODE = { valid: true, code: 'SAVE10', percent: 10, duration: 'once' };
 
 /**

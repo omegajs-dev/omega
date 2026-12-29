@@ -5,24 +5,14 @@
  * environment gates still hold, and the user that rides is scrubbed.
  */
 const assert = require('node:assert/strict');
-const door = require('@omega.js/devkit/test');
-const { createCasePage } = require('@omega.js/devkit/test/case-page');
-const { skipMissingApp } = require('@omega.js/devkit/test/missing-app');
-const { pageBundle } = require('@omega.js/devkit/test/page-bundle');
 const fs = require('node:fs');
 const path = require('node:path');
 const Sentry = require('@sentry/browser');
 
+const { describe, test, applyEnv, silenceConsole, casePage, BROWSER, SDK, DSN, SPAWN_TIMEOUT } = require('./lib/door.js');
+const { CUT_TRACE, sentTrace } = require('./lib/trace.js');
 const { readGates, buildInitOptions, scrubAuthParams } = require('../src/browser.js');
 const { resolveConfig } = require('../src/core.js');
-
-const { describe, test, applyEnv, silenceConsole } = { ...door, ...skipMissingApp(door) };
-
-const ROOT = path.join(__dirname, '..');
-const BROWSER = path.join(ROOT, 'src', 'browser.js');
-const casePage = createCasePage({ bundle: pageBundle({ frameworkRoot: ROOT }) });
-
-const DSN = 'https://key@o1.ingest.sentry.io/1';
 
 // A page has no process environment: this file runs with OMEGA_ENVIRONMENT unset,
 // so the baked config.environment is the only input
@@ -104,13 +94,56 @@ describe('browser', () => {
     assert.strictEqual(options.sampleRate, 0.5);
   });
 
-  test('tracing always rides; replay only when a sample rate asks for it', () => {
-    const bare = buildInitOptions({ Sentry, config: { dsn: DSN } });
-    assert.deepStrictEqual(bare.integrations.map((i) => i.name), ['BrowserTracing']);
+  test('tracing always rides, and a recorder never does: the SDK is told its two rates alone', () => {
+    const seen = ({ integrations, replaysSessionSampleRate, replaysOnErrorSampleRate }) => (
+      { integrations: integrations.map(({ name }) => name), rates: [replaysSessionSampleRate, replaysOnErrorSampleRate] });
 
-    const withReplay = buildInitOptions({ Sentry, config: { dsn: DSN, replaysOnErrorSampleRate: 0.1 } });
-    assert.deepStrictEqual(withReplay.integrations.map((i) => i.name), ['BrowserTracing', 'Replay']);
-    assert.strictEqual(withReplay.replaysOnErrorSampleRate, 0.1);
+    const bare = buildInitOptions({ Sentry, config: { dsn: DSN } });
+    assert.deepStrictEqual(seen(bare), { integrations: ['BrowserTracing'], rates: [0.01, 0.01] });
+
+    const asked = buildInitOptions({ Sentry, config: { dsn: DSN, replaysOnErrorSampleRate: 0.1 } });
+    assert.deepStrictEqual(seen(asked), { integrations: ['BrowserTracing'], rates: [0.01, 0.1] });
+  });
+
+  test('a trace leaves with each address up to its question mark, wherever it stands', () => {
+    assert.deepStrictEqual(sentTrace(buildInitOptions({ Sentry, config: { dsn: DSN } })), CUT_TRACE);
+  });
+
+  // The SDK names an element by its label: the largest painted, one that moved, one that was clicked
+  test('no timing names a person by the label of what was painted, moved or clicked', async (t) => {
+    const { load, call, page, requests } = await casePage({
+      html: `<div id="above"></div>
+        <table title="ada@brand.test"><tbody><tr><td title="ada@brand.test" style="font-size: 60px">Ada of the workshop</td></tr></tbody></table>`,
+      routes: { '/next': { body: '<!doctype html><p>Next</p>' } },
+    });
+    await load({ monitoring: BROWSER, sentry: SDK });
+    await call(({ monitoring, sentry }, dsn) => {
+      sentry.init(monitoring.buildInitOptions({ Sentry: sentry, config: { dsn, tracesSampleRate: 1 }, environment: 'production' }));
+      document.querySelector('#above').style.height = '200px';
+      // A click is timed once the page took a while to answer it
+      document.addEventListener('click', () => {
+        const began = performance.now();
+        while (performance.now() - began < 150);
+      });
+    }, DSN);
+    await page.click('td');
+    // The SDK sends the timing of a click as its page is left
+    await page.goto('https://brand.test/next');
+
+    const sent = () => requests('https://o1.ingest.sentry.io/api/1/envelope/').map(({ body }) => body);
+    for (const kind of ['transaction', 'span']) {
+      await t.waitFor(() => assert.ok(sent().some((body) => body.includes(`"type":"${kind}"`)), kind), { timeout: SPAWN_TIMEOUT });
+    }
+    const named = sent().flatMap((body) => [...body.matchAll(/[^,{]*ada@brand\.test/g)].map(([found]) => found));
+    assert.deepStrictEqual(named, []);
+  });
+
+  test('an error report keeps what else stands in its page\'s address', (t) => {
+    silenceConsole(t);
+    const options = buildInitOptions({ Sentry, config: { dsn: DSN } });
+    const event = { ...frameworkEvent(), request: { url: 'https://brand.test/signin?returnUrl=/dashboard' } };
+
+    assert.strictEqual(options.beforeSend(event, {}).request.url, 'https://brand.test/signin?returnUrl=/dashboard');
   });
 
   test('an error from our bundle reports, tagged and carrying the scrubbed user', (t) => {
@@ -254,7 +287,7 @@ describe('browser', () => {
       const { load, call, page } = await casePage();
       if (userAgent) await page.setUserAgent({ userAgent });
       await page.reload();
-      await load({ monitoring: BROWSER, sentry: require.resolve('@sentry/browser') });
+      await load({ monitoring: BROWSER, sentry: SDK });
       const seen = await call(({ monitoring, sentry }, event, dsn, isDriven) => {
         if (!isDriven) Object.defineProperty(navigator, 'webdriver', { value: false });
         const options = monitoring.buildInitOptions({ Sentry: sentry, config: { dsn }, environment: 'production' });

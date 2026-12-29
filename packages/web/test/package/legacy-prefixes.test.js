@@ -29,9 +29,9 @@ const RETIRED = [
 const SURFACES = ['core', 'defaults', 'runtime', 'dist', 'themes'];
 
 // Each Jekyll filter name throws at render, naming its omega_* twin, so a shipped
-// template calling one breaks every consumer build.
+// template calling one breaks every consumer build. A script's `||` is no filter call.
 const JEKYLL_FILTERS = Object.keys(COMPAT_REPLACEMENTS);
-const JEKYLL_FILTER_CALL = new RegExp(`\\|\\s*(${JEKYLL_FILTERS.join('|')})\\b`);
+const JEKYLL_FILTER_CALL = new RegExp(`(?<!\\|)\\|\\s*(${JEKYLL_FILTERS.join('|')})\\b`);
 const TEMPLATE_SURFACES = ['core', 'defaults', 'themes', 'scaffold'];
 
 // The ONE file that must spell the legacy names: `omega migrate`'s

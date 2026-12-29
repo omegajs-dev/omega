@@ -225,13 +225,13 @@ function detectOneTimeTransition(eventType, options) {
  * read locks the order document (docs/backend/payment-system.md).
  * @param {object} options
  * @param {object} options.admin - The firebase-admin handle
- * @param {string} options.orderId - The order the transition belongs to
+ * @param {string} options.orderId - The order the transition belongs to, `options.uid` whose it is: a first claim makes its record
  * @param {string} options.transitionName - e.g., 'new-subscription', 'payment-failed'
  * @param {string} options.eventId - The webhook event making the claim
  * @param {{ timestamp: string, timestampUNIX: number }} options.now - This run's stamp
  * @returns {Promise<{ claimed: boolean, eventId: string }>} `eventId` holds the claim either way
  */
-async function claim({ admin, orderId, transitionName, eventId, now }) {
+async function claim({ admin, orderId, uid, transitionName, eventId, now }) {
   const orderRef = admin.firestore().doc(`payments-orders/${orderId}`);
 
   return admin.firestore().runTransaction(async (transaction) => {
@@ -249,6 +249,7 @@ async function claim({ admin, orderId, transitionName, eventId, now }) {
     }
 
     transaction.set(orderRef, {
+      owner: uid,
       transitions: {
         [transitionName]: {
           eventId: eventId,

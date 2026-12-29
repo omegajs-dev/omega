@@ -23,19 +23,20 @@ const { describe, test, applyEnv } = require('@omega.js/backend/test');
 const { assertUnresolvedProduct } = require('../../lib/_unresolved-product.js');
 const { withPayPalRequest, requestReturning } = require('../../lib/_webhook-harness.js');
 
-// Mock config matching the @omega.js/backend template (new flat price structure)
+// Mock config matching the @omega.js/backend template (whole numbers in the smallest unit)
 const MOCK_CONFIG = {
   payment: {
+    currency: 'USD',
     products: [
       { id: 'basic', name: 'Basic', type: 'subscription', limits: { requests: 100 } },
       {
         id: 'plus', name: 'Plus', type: 'subscription',
-        prices: { monthly: 9.99, annually: 99.99 },
+        unitAmount: { monthly: 999, annually: 9999 },
         paypal: { productId: 'PROD-plus' },
       },
       {
         id: 'pro', name: 'Pro', type: 'subscription',
-        prices: { monthly: 29.99, annually: 299.99 },
+        unitAmount: { monthly: 2999, annually: 29999 },
         paypal: { productId: 'PROD-pro' },
       },
     ],
@@ -435,7 +436,22 @@ describe('PayPal toUnifiedSubscription() transformation', () => {
   });
 
   // ─── Price resolution ───
-  test('price-resolves-from-config', async () => {
+  test('the-price-is-the-plans-regular-cycle-never-todays-config', async () => {
+    const result = toUnifiedSubscription({
+      _plan: {
+        product_id: 'PROD-plus',
+        billing_cycles: [
+          { tenure_type: 'TRIAL', frequency: { interval_unit: 'DAY', interval_count: 1 }, total_cycles: 7, pricing_scheme: { fixed_price: { value: '0', currency_code: 'USD' } } },
+          { tenure_type: 'REGULAR', frequency: { interval_unit: 'MONTH', interval_count: 1 }, pricing_scheme: { fixed_price: { value: '7.99', currency_code: 'USD' } } },
+        ],
+      },
+    }, { config: { payment: { ...MOCK_CONFIG.payment, currency: 'EUR' } } });
+
+    assert.strictEqual(result.payment.unitAmount, 799, 'What the plan bills, not the 9.99 it is sold at now');
+    assert.strictEqual(result.payment.currency, 'USD', 'In the currency it was bought in, not the one sold in now');
+  });
+
+  test('a-plan-that-names-no-price-gets-the-configs', async () => {
     const result = toUnifiedSubscription({
       _plan: {
         product_id: 'PROD-plus',
@@ -444,7 +460,8 @@ describe('PayPal toUnifiedSubscription() transformation', () => {
         ],
       },
     });
-    assert.strictEqual(result.payment.price, 9.99, 'Price should match config for plus/monthly');
+    assert.strictEqual(result.payment.unitAmount, 999, 'Price should match config for plus/monthly');
+    assert.strictEqual(result.payment.currency, 'USD', 'And the currency beside it');
   });
 
   test('price-resolves-annually', async () => {
@@ -456,7 +473,7 @@ describe('PayPal toUnifiedSubscription() transformation', () => {
         ],
       },
     });
-    assert.strictEqual(result.payment.price, 299.99, 'Price should match config for pro/annually');
+    assert.strictEqual(result.payment.unitAmount, 29999, 'Price should match config for pro/annually');
   });
 
   // ─── Custom ID parsing ───
@@ -731,7 +748,8 @@ describe('PayPal toUnifiedSubscription() transformation', () => {
     assert.ok('orderId' in result.payment, 'payment.orderId exists');
     assert.ok('resourceId' in result.payment, 'payment.resourceId exists');
     assert.ok('frequency' in result.payment, 'payment.frequency exists');
-    assert.ok('price' in result.payment, 'payment.price exists');
+    assert.ok('unitAmount' in result.payment, 'payment.unitAmount exists');
+    assert.ok('currency' in result.payment, 'payment.currency exists');
     assert.ok(result.payment.startDate, 'payment.startDate exists');
     assert.ok(result.payment.updatedBy, 'payment.updatedBy exists');
     assert.ok(result.payment.updatedBy.event, 'payment.updatedBy.event exists');

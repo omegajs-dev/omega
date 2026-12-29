@@ -163,6 +163,18 @@ describe('ensure-target', () => {
     assert.match(fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8'), /VPN/, 'the notes stay');
   });
 
+  test('ensureTarget: a page script that calls a function by its raw address is named with its line, and the scaffold goes on', () => {
+    const root = tmpConsumer();
+    const script = path.join('src', 'assets', 'js', 'pages', 'essays.js');
+    fs.mkdirSync(path.dirname(path.join(root, script)), { recursive: true });
+    fs.writeFileSync(path.join(root, script), "\nfetch('https://us-central1-acme.cloudfunctions.net/essays');\n");
+    const warnings = [];
+
+    const { written } = ensureTarget({ projectDir: root, warn: (line) => warnings.push(line) });
+    assert.ok(warnings.some((line) => line.includes(`${script}:2: `)), `no warning names the call: ${warnings.join(' | ')}`);
+    assert.ok(written.length > 0, 'the defaults tree is written');
+  });
+
   test('ensureTarget: refuses a workspace root, loudly, without writing a single file', () => {
     // The accident: `omega deploy` at a workspace root scaffolded a whole website
     // target into it (src/, workflows, rewritten root scripts) before failing

@@ -3,7 +3,7 @@
  * once per file process from the facts `omega test` wrote after it booted and
  * seeded the emulator (run-facts.js). It answers
  *
- *   { http, accounts, firestore, cron, admin, omega, ctx, rules, config, payments }
+ *   { http, accounts, firestore, cron, jobs, admin, omega, ctx, rules, config, payments }
  *
  * `http` is unsigned; `http.as('<persona>')` signs in as `admin`, `user` (the
  * basic account), a seeded account id, or `none`. A plain run arms the connect
@@ -20,6 +20,7 @@ const { readRunFacts } = require('@omega.js/devkit/test/run-facts');
 const { bootRunnerHost } = require('./runner-host.js');
 const { createFirestoreHelper } = require('./firestore-helper.js');
 const { createCronHelper } = require('./cron-helper.js');
+const { createJobsHelper } = require('./jobs-helper.js');
 const { paymentsMeta } = require('./payments-meta.js');
 
 // The file's own context, taken as the door loads at the top of the file: Node
@@ -30,7 +31,7 @@ let built = null;
 
 /**
  * The run's emulator helpers, built on the first call in this process.
- * @returns {Promise<{http: HttpClient, accounts: object|null, firestore: object, cron: object, admin: object, omega: object, ctx: object, rules: object|null, config: object, payments: object}>}
+ * @returns {Promise<{http: HttpClient, accounts: object|null, firestore: object, cron: object, jobs: object, admin: object, omega: object, ctx: object, rules: object|null, config: object, payments: object}>}
  */
 function emulator() {
   if (built === null) built = build();
@@ -66,6 +67,7 @@ async function build() {
     accounts,
     firestore: createFirestoreHelper(admin),
     cron: createCronHelper(config),
+    jobs: createJobsHelper(omega, ctx),
     admin,
     omega,
     ctx,

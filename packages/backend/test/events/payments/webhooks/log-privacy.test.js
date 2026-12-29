@@ -143,7 +143,7 @@ describe('the lines of a payment', () => {
 });
 
 describe('the lines of a dispute the test provider finds no payment for', () => {
-  const ALERT = { id: 'alert-1', customerEmail: EMAIL, amount: 29.99, card: { last4: '4242' } };
+  const ALERT = { id: 'alert-1', customerEmail: EMAIL, unitAmount: 2999, currency: 'USD', card: { last4: '4242' } };
 
   /** The search for ALERT's payment among `docs`, which finds none: every normal line it wrote. */
   async function search(docs) {

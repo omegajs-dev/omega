@@ -1,7 +1,7 @@
 {% comment %} Sets monthly_price_per_unit and annual_price_per_unit in the caller's scope:
-each toggle side's plan.shown amount over the price_per_unit feature's value, nil unless
-the plan's amount is per month and that value is positive. Reset on every call, so a
-loop never sees a previous plan's values. {% endcomment %}
+each toggle side's plan.shown amount over the price_per_unit feature's value, a whole
+number in the smallest unit, nil unless the plan's amount is per month and that value is
+positive. Reset on every call, so a loop never sees a previous plan's values. {% endcomment %}
 
 {% assign monthly_price_per_unit = nil %}
 {% assign annual_price_per_unit = nil %}
@@ -15,7 +15,7 @@ loop never sees a previous plan's values. {% endcomment %}
     {% endif %}
   {% endfor %}
   {% if _ppu_value and _ppu_value > 0 %}
-    {% assign monthly_price_per_unit = include.plan.shown.monthly.amount | times: 1.0 | divided_by: _ppu_value | round: 2 %}
-    {% assign annual_price_per_unit = include.plan.shown.annually.amount | times: 1.0 | divided_by: _ppu_value | round: 2 %}
+    {% assign monthly_price_per_unit = include.plan.shown.monthly.unitAmount | times: 1.0 | divided_by: _ppu_value | round %}
+    {% assign annual_price_per_unit = include.plan.shown.annually.unitAmount | times: 1.0 | divided_by: _ppu_value | round %}
   {% endif %}
 {% endif %}

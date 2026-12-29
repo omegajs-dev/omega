@@ -108,12 +108,14 @@ const selfTestMethods = {
    * key is a freshly-generated RSA key: emulator-only, it never authenticates
    * against Google (the project is a `demo-` project), so it is generated at
    * runtime and gitignored, never committed. Written to the TARGET ROOT (the
-   * authored home under the src/dist pillar); the stage step carries it into
-   * functions/.
+   * authored home under the src/dist pillar), and only when it is missing: a new
+   * key would change the staged tree another run's backend runs from.
    */
   ensureFixtureServiceAccount(fixture) {
     const crypto = require('crypto');
     const saPath = path.join(fixture, SERVICE_ACCOUNT_FILE);
+    if (jetpack.exists(saPath)) return;
+
     const projectId = 'demo-omega-backend';
     const { privateKey } = crypto.generateKeyPairSync('rsa', {
       modulusLength: 2048,

@@ -26,11 +26,16 @@
       social: 'https://sandbox-brand.example.com/assets/images/brand/social.png',
     },
   },
-  monitoring: {
-    providers: {
-      sentry: {
-        dsn: 'https://d965557418748jd749d837asf00552f@o777489.ingest.sentry.io/8789941',
-      },
+  cloud: {
+    provider: 'firebase',
+    config: {
+      apiKey: 'sandbox-api-key',
+      authDomain: 'demo-sandbox-brand.firebaseapp.com',
+      projectId: 'demo-sandbox-brand',
+      storageBucket: 'demo-sandbox-brand.appspot.com',
+      messagingSenderId: '111111111111',
+      appId: '1:111111111111:web:1111111111111111111111',
+      measurementId: 'G-1111111111',
     },
   },
   analytics: {
@@ -46,35 +51,11 @@
       },
     },
   },
-  // FAKE ASM group ids, like every other value here. A transactional send resolves
-  // its unsubscribe group from config and fails loudly without one; the corpus renders
-  // every one of those emails into the testing-mode capture, so this offline fixture
-  // declares its own ids instead of waiting on a manage walk it will never run.
-  marketing: {
-    campaigns: {
-      providers: {
-        sendgrid: {
-          groups: {
-            orders: 900001,
-            hello: 900002,
-            account: 900003,
-            marketing: 900004,
-            security: 900005,
-            newsletter: 900006,
-            internal: 900007,
-          },
-        },
+  monitoring: {
+    providers: {
+      sentry: {
+        dsn: 'https://d965557418748jd749d837asf00552f@o777489.ingest.sentry.io/8789941',
       },
-    },
-  },
-  connections: {
-    // A BRAND-defined provider: its module is
-    // targets/backend/src/connections/sandbox-pkce.js, and `name` + `logo` are
-    // what the account page draws its card from, with no template row anywhere.
-    'sandbox-pkce': {
-      enabled: true,
-      name: 'Sandbox PKCE',
-      logo: '/assets/images/brand/brandmark.svg',
     },
   },
   // The feature catalog: every feature defined ONCE, and the products
@@ -118,10 +99,6 @@
         trial: {
           days: 14,
         },
-        prices: {
-          monthly: 4.99,
-          annually: 49.99,
-        },
         stripe: {
           productId: null,
           legacyProductIds: ['prod_sandboxPremiumOld'],
@@ -133,6 +110,10 @@
           itemId: null,
           legacyPlanIds: [],
         },
+        unitAmount: {
+          monthly: 499,
+          annually: 4999,
+        },
       },
       {
         id: 'ultimate',
@@ -140,10 +121,6 @@
         type: 'subscription',
         features: {
           requests: -1,
-        },
-        prices: {
-          monthly: 19.99,
-          annually: 199.99,
         },
         stripe: {
           productId: null,
@@ -155,33 +132,56 @@
           itemId: null,
           legacyPlanIds: [],
         },
+        unitAmount: {
+          monthly: 1999,
+          annually: 19999,
+        },
       },
       {
         id: 'credits-100',
         name: '100 Credits',
         type: 'one-time',
-        prices: {
-          once: 9.99,
-        },
         stripe: {
           productId: null,
         },
         chargebee: {
           itemId: null,
         },
+        unitAmount: {
+          once: 999,
+        },
       },
     ],
   },
-  cloud: {
-    provider: 'firebase',
-    config: {
-      apiKey: 'sandbox-api-key',
-      authDomain: 'demo-sandbox-brand.firebaseapp.com',
-      projectId: 'demo-sandbox-brand',
-      storageBucket: 'demo-sandbox-brand.appspot.com',
-      messagingSenderId: '111111111111',
-      appId: '1:111111111111:web:1111111111111111111111',
-      measurementId: 'G-1111111111',
+  connections: {
+    // A BRAND-defined provider: its module is
+    // targets/backend/src/connections/sandbox-pkce.js, and `name` + `logo` are
+    // what the account page draws its card from, with no template row anywhere.
+    'sandbox-pkce': {
+      enabled: true,
+      name: 'Sandbox PKCE',
+      logo: '/assets/images/brand/brandmark.svg',
+    },
+  },
+  // FAKE ASM group ids, like every other value here. A transactional send resolves
+  // its unsubscribe group from config and fails loudly without one; the corpus renders
+  // every one of those emails into the testing-mode capture, so this offline fixture
+  // declares its own ids instead of waiting on a manage walk it will never run.
+  marketing: {
+    campaigns: {
+      providers: {
+        sendgrid: {
+          groups: {
+            orders: 900001,
+            hello: 900002,
+            account: 900003,
+            marketing: 900004,
+            security: 900005,
+            newsletter: 900006,
+            internal: 900007,
+          },
+        },
+      },
     },
   },
 

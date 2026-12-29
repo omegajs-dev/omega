@@ -39,7 +39,7 @@ const READ = {
   },
   payment: {
     currency: 'EUR',
-    products: [{ id: 'pro', name: 'Pro', type: 'subscription', prices: { monthly: 9 }, features: { requests: 100 } }],
+    products: [{ id: 'pro', name: 'Pro', type: 'subscription', unitAmount: { monthly: 900 }, features: { requests: 100 } }],
     providers: { stripe: { publishableKey: 'pk_live' }, paypal: { clientId: 'paypal-client' }, chargebee: { site: 'acme' }, coinbase: { enabled: true } },
     winback: { enabled: true, percent: 40, duration: 'forever' },
   },

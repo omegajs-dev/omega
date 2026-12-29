@@ -7,14 +7,20 @@
 // So a TRIAL checkout fires `trial_start`, NEVER `purchase`. GA4 hears `purchase`
 // alone from here: `trial_start` is a GA4 custom event it never deduplicates.
 import omega from '@omega.js/web/runtime';
+import { toDecimal } from '@omega.js/client/modules/amounts.js';
 import { event, getAnalyticsCapabilities } from '__main_assets__/js/libs/analytics.js';
 import { FREQUENCIES, ONE_TIME_FREQUENCY } from '../../checkout/modules/state.js';
 
+// What the conversion is worth, as the decimal the services read. A trial charges nothing,
+// so it is worth 0 whatever the address says.
+function saleValue(state) {
+  return state.hasFreeTrial ? 0 : Number(toDecimal(state.unitAmount, state.currency));
+}
+
 // Build the canonical items array for the purchase. The redirect's `type` says what
 // was bought and outranks the cadence; a URL with no type falls back to FREQUENCIES,
-// never to `!!frequency`, since a one-time buy sends `once`. `price` is the
-// conversion's own amount, so a trial's item is 0 whatever the URL carries.
-export function buildItems(state, price = state.amount) {
+// never to `!!frequency`, since a one-time buy sends `once`.
+export function buildItems(state) {
   const isSubscription = state.type
     ? state.type === 'subscription'
     : FREQUENCIES.includes(state.frequency);
@@ -24,7 +30,7 @@ export function buildItems(state, price = state.amount) {
     item_name: state.productName || state.productId,
     item_category: isSubscription ? 'subscription' : 'one-time',
     item_variant: isSubscription ? state.frequency : ONE_TIME_FREQUENCY,
-    price: price,
+    price: saleValue(state),
     quantity: 1,
   }];
 }
@@ -37,17 +43,13 @@ function eventIdDedupers() {
 // Fire the canonical conversion for this order — see the header for which.
 function trackPurchase(state) {
   const canonical = state.hasFreeTrial ? 'trial_start' : 'purchase';
-  // A trial charges nothing. The intent route already sends `amount=0` for one,
-  // so this is DEFENSIVE: the value a trial reports is 0 here whatever the
-  // confirmation URL says.
-  const value = state.hasFreeTrial ? 0 : state.amount;
 
   event(canonical, {
     // The same id the webhook sends, and the key GA4 collapses the two halves on.
     transaction_id: state.orderId,
-    value: value,
+    value: saleValue(state),
     currency: state.currency,
-    items: buildItems(state, value),
+    items: buildItems(state),
     payment_provider: state.paymentMethod,
     payment_frequency: state.frequency,
     is_trial: state.hasFreeTrial,

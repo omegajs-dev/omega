@@ -24,7 +24,7 @@ async function runHandler() {
   await handler({
     before: null,
     after: { product: { id: 'credits-100', name: '100 Credits' }, status: 'failed' },
-    order: { id: ORDER_ID, type: 'one-time', unified: { product: { id: 'credits-100' }, payment: { price: 9.99 } } },
+    order: { id: ORDER_ID, type: 'one-time', unified: { product: { id: 'credits-100' }, payment: { unitAmount: 999, currency: 'USD' } } },
     uid: '_test-purchase-failed-uid',
     userDoc: { auth: { uid: '_test-purchase-failed-uid', email: 'buyer@test.dev' } },
     ctx,

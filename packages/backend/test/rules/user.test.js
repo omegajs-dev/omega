@@ -4,7 +4,7 @@
  * Rules being tested:
  * - Users can read, create and update their own document (non-protected fields only)
  * - Users cannot read/write other users' documents
- * - Protected fields (auth, connections, roles, flags, subscription, affiliate, api, metadata, activity, usage, owns, consent, trackingConsent, attribution, verifications) cannot be written by users
+ * - Protected fields (owner, auth, connections, roles, flags, subscription, affiliate, api, metadata, activity, usage, owns, consent, trackingConsent, attribution, verifications) cannot be written by users
  * - Neither can a key that would shadow one of User's derived members (plan, profile, ...)
  * - An admin reads every document and changes a brand's own fields, but no protected field, and deletes no user document
  *
@@ -323,6 +323,34 @@ describe('Firestore security rules for user documents', () => {
     await rules.expectSuccess(db.doc(`users/${uid}`).update({ 'personal.name.first': 'Rules' }));
   });
 
+  // Test 11.10: whose a record is stays the server's word, on a record of the case's own
+  test('user-cannot-name-another-owner-nor-take-it-out-and-still-changes-their-name', async () => {
+    const { rules, firestore } = await emulator();
+    const uid = '_test-rules-owner';
+    const own = { auth: { uid, email: '_test.rules-owner@example.com' }, personal: { name: { first: 'Ada' } } };
+    await firestore.set(`users/${uid}`, { ...own, owner: uid });
+    const doc = rules.asUser(uid).doc(`users/${uid}`);
+
+    // Another's id there would hand this record to that person's download and deletion
+    await rules.expectFailure(doc.update({ owner: 'somebody-else' }));
+    await rules.expectFailure(doc.set(own));
+    await rules.expectSuccess(doc.update({ 'personal.name.first': 'Rules' }));
+  });
+
+  // Test 11.11: nobody turns their own account on again
+  test('user-whose-account-is-off-cannot-turn-it-on-again-nor-take-the-mark-out', async () => {
+    const { rules, firestore } = await emulator();
+    const uid = '_test-rules-disabled';
+    const auth = { uid, email: '_test.rules-disabled@example.com' };
+    await firestore.set(`users/${uid}`, { owner: uid, auth: { ...auth, disabled: true } });
+    // A browser that talks to the database itself keeps its rights until its token runs out
+    const doc = rules.asUser(uid).doc(`users/${uid}`);
+
+    await rules.expectFailure(doc.update({ 'auth.disabled': false }));
+    await rules.expectFailure(doc.update({ auth }));
+    await rules.expectSuccess(doc.update({ 'personal.name.first': 'Rules' }));
+  });
+
   // Test 12: User cannot write to another user's document
   test('user-cannot-write-other-doc', async () => {
     const { accounts, rules } = await emulator();
@@ -373,6 +401,7 @@ describe('Firestore security rules for user documents', () => {
     const path = `users/_test-rules-admin-${name}`;
 
     await firestore.set(path, {
+      owner: `_test-rules-admin-${name}`,
       auth: { uid: `_test-rules-admin-${name}`, email: `_test.rules-admin-${name}@example.com` },
       roles: { betaTester: true },
       subscription: { product: { id: 'basic' }, status: 'active' },
@@ -380,6 +409,24 @@ describe('Firestore security rules for user documents', () => {
     });
 
     return path;
+  }
+
+  // Test 14.1: the role counts for nothing on an account that is turned off, and a record from
+  // before there was a mark says nothing about it
+  for (const [what, name, auth, expected] of [
+    ['admin-who-is-turned-off-neither-reads-nor-writes-anybodys-record', 'off', { disabled: true }, 'expectFailure'],
+    ['admin-whose-record-has-no-mark-still-reads-and-writes', 'no-mark', {}, 'expectSuccess'],
+  ]) {
+    test(what, async () => {
+      const { rules, firestore } = await emulator();
+      const uid = `_test-rules-admin-${name}`;
+      const path = await recordOf(`under-${name}`);
+      await firestore.set(`users/${uid}`, { owner: uid, auth: { uid, email: `_test.rules-admin-${name}@example.com`, ...auth }, roles: { admin: true } });
+      const doc = rules.asUser(uid).doc(path);
+
+      await rules[expected](doc.get());
+      await rules[expected](doc.update({ 'xp.total': 2 }));
+    });
   }
 
   // Test 15: an admin cannot write a field omega keeps, on any record
@@ -433,7 +480,7 @@ describe('Firestore security rules for user documents', () => {
   });
 
   // The framework's users rule declares `create, update` and no delete (the
-  // on-delete auth trigger owns that), so an owner delete is denied by the
+  // deletion's job owns that), so an owner delete is denied by the
   // RULE. rules/field-helpers.test.js covers both owner paths: the CREATE of
   // a users/{uid} doc writing no framework-owned key, and that denied DELETE.
 

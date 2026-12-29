@@ -42,6 +42,7 @@ export default async ({ omega, options }) => {
 │       ├── form-manager.js    # FormManager, constructed per form with the instance
 │       ├── icons.js           # omega.icons: the Font Awesome auto-render
 │       ├── identity-paint.js  # The web's early script, which draws the saved copy of the signed-in person
+│       ├── jobs.js            # omega.jobs: starts and follows the backend's background jobs
 │       ├── notifications.js   # FCM push notifications, and when a person is asked about them
 │       ├── request.js         # omega.request() and createRequest()
 │       ├── sentry.js          # Error tracking integration
@@ -50,14 +51,17 @@ export default async ({ omega, options }) => {
 │       ├── storage.js         # localStorage/sessionStorage wrapper
 │       ├── triggers.js        # omega.triggers: the click-trigger registry
 │       ├── utilities.js       # Helper functions (clipboard, escape, etc.)
-│       ├── verts.js           # The fallback-ladder ad engine
+│       ├── tracking-consent.js # Whether the visitor's answer allows Google's ads or a recording
+│       ├── verts.js           # The fallback-ladder ad engine: the ladder and its slots
+│       ├── vert-units.js      # The two units it mounts: the house unit and the promo
 │       ├── motion.js          # createMotion(), the factory behind omega.motion
 │       └── …                  # Plain helpers: live-page, vert-document, path-prefix,
 │                              #   logger, icon-core, icon-renderer, features,
 │                              #   reveal-stagger, site-page, loopback, page-of,
 │                              #   shown-link, sign-in-method, field-error,
 │                              #   file-accept, form-focus, form-secrets,
-│                              #   form-fields
+│                              #   form-fields, price-text, script-json, shuffle,
+│                              #   background-job, write-out, disabled-account
 ├── dist/                      # Transpiled ES5 output (generated)
 └── test/                      # Tests
 ```
@@ -70,6 +74,7 @@ Omega (index.js)
 ├── Auth → Omega (bindings, storage, firestore, Firebase), AccountHolder from @omega.js/account, Activity
 ├── Bindings → Omega
 ├── Firestore → Omega (loadFirebaseFirestore)
+├── Jobs → Omega (firestore, auth, storage, request)
 ├── Notifications → Omega (storage, firestore, serviceWorker, loadFirebaseMessaging)
 ├── ServiceWorker → Omega
 ├── Sentry → Omega (dynamic import once the page is idle), @omega.js/monitoring/browser
@@ -83,7 +88,7 @@ Omega (index.js)
 `initialize(config)` boots Firebase only when a usable web SDK config resolves:
 
 - `_resolveFirebaseConfig()` reads `cloud.config` alone, the omega.json5 home every surface passes through. It only counts when **at least one value is non-empty**: a config merge can hand a Firebase-less site all empty strings, and those resolve to `null` (no init, no URL derivation).
-- Initialization additionally requires a **non-empty `apiKey`**: the SDK cannot boot without one (it crashes the page with `auth/invalid-api-key`). Configs carrying only `projectId` still resolve so `getFunctionsUrl()` can derive its URL (`getApiUrl()` derives from `brand.url` through `apiAddress`, which reads the blob's `projectId` only on a default Pages host), but Firebase itself stays uninitialized and the console logs `[Firebase] Skipped: config has no apiKey ...` (same idiom as `[Analytics] Skipped:`).
+- Initialization additionally requires a **non-empty `apiKey`**: the SDK cannot boot without one (it crashes the page with `auth/invalid-api-key`). Configs carrying only `projectId` still resolve for `getApiUrl()`, which derives from `brand.url` through `apiAddress` and reads the blob's `projectId` only on a default Pages host, but Firebase itself stays uninitialized and the console logs `[Firebase] Skipped: config has no apiKey ...` (same idiom as `[Analytics] Skipped:`).
 
 ### What boot loads, and what waits for first use
 

@@ -9,40 +9,13 @@ const { describe, test, mkTmp, run, describeRun } = require('@omega.js/devkit/te
 const fs = require('fs');
 const path = require('path');
 
-const { ROOT, readJson, project, brand, monorepo, binOf } = require('./agent-plugins-fixtures');
+const { ROOT, readJson, project, brand, monorepo, write, install, onWrite, binOf } = require('./agent-plugins-fixtures');
 
 const GUARD_HOOK = path.join(ROOT, 'agent-plugins', 'claude', 'hooks', 'guard', 'run.sh');
 
-// An Edit payload carries the change (`edit`: its old_string, new_string and
-// replace_all), which only database.rules.json is judged on; a Write carries what
-// is about to land, the only thing a brand-new shadow path can be judged on.
-const guard = (filePath, { content, edit, env } = {}) => run(GUARD_HOOK, [], {
-  input: JSON.stringify({
-    hook_event_name: 'PreToolUse',
-    tool_name: content === undefined ? 'Edit' : 'Write',
-    tool_input: content === undefined
-      ? { file_path: filePath, ...edit }
-      : { file_path: filePath, content },
-  }),
-  env: { ...process.env, ...(env || {}) },
-});
-
-// The LIVE install the shadow lookup reads: node_modules/@omega.js/<framework>,
-// exactly where a real brand keeps it.
-const install = (dir, framework, files) => {
-  for (const [rel, body] of Object.entries(files)) {
-    const file = path.join(dir, 'node_modules', '@omega.js', framework, rel);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, body);
-  }
-};
-
-const write = (dir, rel, body) => {
-  const file = path.join(dir, rel);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, body);
-  return file;
-};
+// An Edit's change is judged on database.rules.json alone; a Write's content is
+// the only thing a brand-new shadow path can be judged on.
+const guard = (filePath, options) => onWrite(GUARD_HOOK, filePath, options);
 
 const guardBrand = () => {
   const dir = brand({
@@ -92,8 +65,8 @@ const RULES_WITHOUT_BLOCK = `{\n  "rules": {\n${OWN_RULE}  }\n}\n`;
 
 // Text that stands in omega's block alone.
 const INSIDE = {
-  old_string: '    // A client reads, creates, changes and deletes its own records alone: the ones whose uid is its own.\n    // gatherings',
-  new_string: '    // gatherings',
+  old_string: '    "sessions": {\n      ".read": false,',
+  new_string: '    "sessions": {',
 };
 
 // The path of a backend's database.rules.json in a brand with the template installed,
@@ -286,7 +259,7 @@ describe('agent-plugins-guard', () => {
   test('guard: a Write that drops omega\'s block, or changes one letter of it, is refused', () => {
     const file = rulesFile(RULES);
     refusesRules(guard(file, { content: RULES_WITHOUT_BLOCK }), 'a Write with no block');
-    refusesRules(guard(file, { content: RULES.replace('"gatherings"', '"gatheringz"') }), 'a Write with one letter changed');
+    refusesRules(guard(file, { content: RULES.replace('"sessions"', '"sessionz"') }), 'a Write with one letter changed');
   });
 
   test('guard: with no block in database.rules.json, or no file, all but a block of omega\'s may be written', () => {

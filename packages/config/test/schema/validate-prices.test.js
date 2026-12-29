@@ -1,9 +1,9 @@
 /**
- * validate-prices.test.js: every product names its type, its prices name only
- * the keys that type sells (a subscription its cadences, a one-time product
- * `once`), and a paid product always names one, so no misspelled or missing
- * price reaches a page that would show it as free. `soldCadences` is the one
- * answer to which cadences a plan sells.
+ * validate-prices.test.js: every product names its type, its `unitAmount` names
+ * only the keys that type sells (a subscription its cadences, a one-time product
+ * `once`) with a whole number under each, and a paid product always names one, so
+ * no misspelled or missing price reaches a page that would show it as free.
+ * `soldCadences` is the one answer to which cadences a plan sells.
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
@@ -12,26 +12,27 @@ const { validateConfig, SUBSCRIPTION_CADENCES, soldCadences } = require('../../s
 
 const VALID = { brand: { id: 'sandbox-brand', name: 'Sandbox Brand' } };
 
-const errorsFor = (product) => validateConfig({ ...VALID, payment: { products: [product] } }).errors;
+const verdictOf = (product) => validateConfig({ ...VALID, payment: { products: [product] } });
+const errorsFor = (product) => verdictOf(product).errors;
 
 const notAKey = (id, key, type) => `config.payment.products[0] (${id}) price "${key}" is not a ${type} price key: a ${type} product prices `;
 
 describe('validate-prices', () => {
   test('a subscription priced only by a misspelled cadence fails, naming the product and the key', () => {
-    const errors = errorsFor({ id: 'premium', type: 'subscription', prices: { monthy: 4.99 } });
+    const errors = errorsFor({ id: 'premium', type: 'subscription', unitAmount: { monthy: 499 } });
 
     assert.ok(errors.some((error) => error.startsWith(notAKey('premium', 'monthy', 'subscription'))), errors.join(' | '));
     assert.ok(errors.includes('config.payment.products[0] (premium) has no subscription price'), errors.join(' | '));
   });
 
   test('a one-time product with no `once` fails, naming the product', () => {
-    for (const prices of [{ onse: 9 }, {}, undefined]) {
-      const errors = errorsFor({ id: 'credits', type: 'one-time', ...(prices ? { prices } : {}) });
+    for (const unitAmount of [{ onse: 900 }, {}, undefined]) {
+      const errors = errorsFor({ id: 'credits', type: 'one-time', ...(unitAmount ? { unitAmount } : {}) });
 
-      assert.ok(errors.includes('config.payment.products[0] (credits) has no one-time price'), `${JSON.stringify(prices)}: ${errors.join(' | ')}`);
+      assert.ok(errors.includes('config.payment.products[0] (credits) has no one-time price'), `${JSON.stringify(unitAmount)}: ${errors.join(' | ')}`);
     }
 
-    const misspelled = errorsFor({ id: 'credits', type: 'one-time', prices: { onse: 9 } });
+    const misspelled = errorsFor({ id: 'credits', type: 'one-time', unitAmount: { onse: 900 } });
     assert.ok(misspelled.some((error) => error.startsWith(notAKey('credits', 'onse', 'one-time'))), misspelled.join(' | '));
   });
 
@@ -39,9 +40,9 @@ describe('validate-prices', () => {
     // `once` on a plan, `amount` anywhere and a cadence on a one-time product are
     // each a price nothing reads, whatever price stands beside them.
     for (const [product, key, type] of [
-      [{ id: 'premium', type: 'subscription', prices: { monthly: 9.99, once: 9.99 } }, 'once', 'subscription'],
-      [{ id: 'premium', type: 'subscription', prices: { monthly: 9.99, amount: 9.99 } }, 'amount', 'subscription'],
-      [{ id: 'credits', type: 'one-time', prices: { once: 9.99, monthly: 9.99 } }, 'monthly', 'one-time'],
+      [{ id: 'premium', type: 'subscription', unitAmount: { monthly: 999, once: 999 } }, 'once', 'subscription'],
+      [{ id: 'premium', type: 'subscription', unitAmount: { monthly: 999, amount: 999 } }, 'amount', 'subscription'],
+      [{ id: 'credits', type: 'one-time', unitAmount: { once: 999, monthly: 999 } }, 'monthly', 'one-time'],
     ]) {
       const errors = errorsFor(product);
 
@@ -50,15 +51,37 @@ describe('validate-prices', () => {
     }
   });
 
+  test('a price that is no whole number from 0 up is refused by name, the message saying how to write it', () => {
+    for (const monthly of [9.99, -1, '999']) {
+      assert.deepStrictEqual(
+        errorsFor({ id: 'plus', type: 'subscription', unitAmount: { monthly } }),
+        ['config.payment.products[0] (plus) unitAmount "monthly" must be a whole number in the smallest unit of USD: 999 is $9.99'],
+      );
+    }
+  });
+
+  test('999 and 0 are prices, and load with no word', () => {
+    for (const monthly of [999, 0]) {
+      assert.deepStrictEqual(verdictOf({ id: 'plus', type: 'subscription', unitAmount: { monthly } }), { errors: [], warnings: [] });
+    }
+  });
+
+  test('a price under 50 loads with a warning that shows what it comes to', () => {
+    assert.deepStrictEqual(verdictOf({ id: 'plus', type: 'subscription', unitAmount: { monthly: 10 } }), {
+      errors: [],
+      warnings: ['config.payment.products[0] (plus) unitAmount "monthly" is $0.10. Amounts are whole numbers in the smallest unit: write 1000 for $10.00'],
+    });
+  });
+
   test('a product with no type fails, naming it, and its prices are not judged', () => {
     // Priced as no type sells, so a price check that still ran would add its own error.
-    const errors = errorsFor({ id: 'untyped', prices: { monthly: 9.99, once: 9.99 } });
+    const errors = errorsFor({ id: 'untyped', unitAmount: { monthly: 999, once: 999 } });
 
     assert.deepStrictEqual(errors, ['config.payment.products[0] (untyped) has no type: a product is "subscription" or "one-time"']);
   });
 
   test('a misspelled type fails, naming the product and the value', () => {
-    const errors = errorsFor({ id: 'premium', type: 'subscripton', prices: { monthly: 9.99 } });
+    const errors = errorsFor({ id: 'premium', type: 'subscripton', unitAmount: { monthly: 999 } });
 
     assert.deepStrictEqual(errors, ['config.payment.products[0] (premium) type "subscripton" is not a product type: a product is "subscription" or "one-time"']);
   });
@@ -68,11 +91,11 @@ describe('validate-prices', () => {
   });
 
   test('a plan sells each cadence it prices above 0, in the cadence list\'s order', () => {
-    assert.deepStrictEqual(soldCadences({ annually: 99.99, monthly: 9.99 }), ['monthly', 'annually']);
+    assert.deepStrictEqual(soldCadences({ annually: 9999, monthly: 999 }), ['monthly', 'annually']);
   });
 
   test('a cadence priced 0 is not sold, and a plan pricing only 0 sells nothing', () => {
-    assert.deepStrictEqual(soldCadences({ monthly: 0, annually: 50 }), ['annually']);
+    assert.deepStrictEqual(soldCadences({ monthly: 0, annually: 5000 }), ['annually']);
     assert.deepStrictEqual(soldCadences({ monthly: 0 }), []);
   });
 
@@ -82,7 +105,7 @@ describe('validate-prices', () => {
   });
 
   test('a cadence key holding no number is not sold, never a throw', () => {
-    assert.deepStrictEqual(soldCadences({ monthly: null, weekly: 3 }), ['weekly']);
+    assert.deepStrictEqual(soldCadences({ monthly: null, weekly: 300 }), ['weekly']);
   });
 
   test('a subscription with no prices is the free tier and passes', () => {
@@ -94,8 +117,8 @@ describe('validate-prices', () => {
       ...VALID,
       payment: {
         products: [
-          { id: 'credits', type: 'one-time', prices: { once: 9.99 } },
-          { id: 'premium', type: 'subscription', prices: { monthly: 9.99 } },
+          { id: 'credits', type: 'one-time', unitAmount: { once: 999 } },
+          { id: 'premium', type: 'subscription', unitAmount: { monthly: 999 } },
         ],
       },
     });

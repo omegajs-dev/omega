@@ -182,8 +182,9 @@ function refusedCall(error, { key, call, id, said, env = process.env, keyName })
 
   if (permission) {
     error.message = permissionLine(key, permission, { env, said, keyName });
-    // The error holds the line: a caller that hides a secret in its message hides it in the summary too
-    keep(key, permission, env, { keyName, holder: error });
+    // The error holds the line: a caller that hides a secret in its message hides it in the summary too.
+    // An `optional` one is kept by the step that misses it, through noteMissing
+    if (!permission.optional) keep(key, permission, env, { keyName, holder: error });
   } else {
     const [method, address] = call.split(' ');
     error.message = `${accessTitle(key, env, keyName)} was refused on ${method} ${address}, and omega's permission list has nothing for that call yet${wordsOf(rowOf(key), said)}`;

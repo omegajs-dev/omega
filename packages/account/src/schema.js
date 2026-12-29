@@ -31,10 +31,16 @@ const ATTRIBUTION_TOUCH = {
 
 const USER_SCHEMA = {
   $passthrough: true,
+  // The person's own uid, by which every document of theirs is found. Only a visitor has none.
+  // Server-written: a page that could write it could hand its record to somebody else.
+  owner: { type: 'string', default: null, nullable: true },
   auth: {
     uid: { type: 'string', default: null, nullable: true },
     email: { type: 'string', default: null, nullable: true },
     temporary: { type: 'boolean', default: false },
+    // The account is turned off, as Firebase Auth says too: the backend refuses its key and its
+    // token by this mark alone, with no question to Google. Server-written, like all of `auth`.
+    disabled: { type: 'boolean', default: false },
   },
   subscription: {
     product: {
@@ -61,7 +67,10 @@ const USER_SCHEMA = {
       orderId: { type: 'string', default: null, nullable: true },
       resourceId: { type: 'string', default: null, nullable: true },
       frequency: { type: 'string', default: null, nullable: true },
-      price: { type: 'number', default: 0 },
+      // What the payment service charges, and in what: an older price or currency than the
+      // config's stays the person's own. An account that never paid has no currency
+      unitAmount: { type: 'number', default: 0 },
+      currency: { type: 'string', default: null, nullable: true },
       startDate: '$timestamp',
       updatedBy: {
         event: {
@@ -71,7 +80,7 @@ const USER_SCHEMA = {
         date: '$timestamp',
       },
     },
-    // `percent` and `amount` both default to 0 because a claim is MERGED onto a stored
+    // `percent` and `unitAmount` both default to 0 because a claim is MERGED onto a stored
     // node: a field left out would keep the older, wrong number. Only `source: 'winback'`
     // reads as a claimed save offer, and `resourceId` is how the webhook clears the node on
     // a new subscription. Contract: docs/shared/config.md § The cancel-flow save offer.
@@ -79,7 +88,7 @@ const USER_SCHEMA = {
       valid: { type: 'boolean', default: false },
       code: { type: 'string', default: null, nullable: true },
       percent: { type: 'number', default: 0 },
-      amount: { type: 'number', default: 0 },
+      unitAmount: { type: 'number', default: 0 },
       duration: { type: 'string', default: null, nullable: true },
       source: { type: 'string', default: null, nullable: true },
       resourceId: { type: 'string', default: null, nullable: true },

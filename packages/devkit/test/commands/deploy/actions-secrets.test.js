@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 const actionsSecrets = require('../../../src/actions-secrets.js');
 const { assertGhReady } = require('../../../src/github-repo.js');
 
-const { buildSecretArgs, setActionsSecret, publishActionsSecrets } = actionsSecrets;
+const { buildSecretArgs, setActionsSecret, publishActionsSecrets, listActionsSecrets } = actionsSecrets;
 
 const quiet = { log() {}, warn() {}, error() {} };
 
@@ -143,6 +143,20 @@ describe('actions-secrets', () => {
     ]);
     assert.deepStrictEqual(told, failed.map((entry) => `Failed to publish secret ${entry.key}: ${entry.message}`));
     assert.strictEqual(ran().length, 5, 'every key is tried after the sign-in check');
+  });
+
+  test('listActionsSecrets: the name of each secret the repo has, and an error when GitHub does not tell', { skip: NO_RECORDED_TOOLS }, () => {
+    const { env } = recordTools({
+      gh: {
+        'secret list --repo acme/site': { stdout: JSON.stringify([{ name: 'GH_TOKEN' }, { name: 'OPENAI_API_KEY' }]) },
+        'secret list --repo acme/empty': { stdout: '[]' },
+        'secret list --repo acme/hidden': { status: 1, stderr: 'HTTP 404: Not Found\n' },
+      },
+    });
+
+    assert.deepStrictEqual(listActionsSecrets({ repo: 'acme/site', env }), ['GH_TOKEN', 'OPENAI_API_KEY']);
+    assert.deepStrictEqual(listActionsSecrets({ repo: 'acme/empty', env }), []);
+    assert.throws(() => listActionsSecrets({ repo: 'acme/hidden', env }), /404/);
   });
 
   test('publishActionsSecrets: an empty map is a no-op — gh is never even probed', () => {

@@ -163,6 +163,44 @@ describe('AI test provider (scripted sequences)', () => {
     await assert.rejects(request, { message: /^test\b/ });
   });
 
+  // ─── A reply heard while it is written ───
+  test('scripted-reply-is-heard-word-by-word', async () => {
+    const parts = [];
+
+    const { content } = await makeProvider().request({
+      messages: [{ role: 'user', content: '[[reply:One two three]]' }],
+      onPart: (part) => parts.push(part),
+    });
+
+    assert.deepStrictEqual(parts, ['One', 'One two', 'One two three']);
+    assert.strictEqual(content, 'One two three');
+  });
+
+  test('a-pace-puts-its-time-between-two-words-and-the-answer-comes-after-the-last', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+    const parts = [];
+    let answered = null;
+    const messages = [{ role: 'user', content: '[[pace:200]][[reply:One two three]]' }];
+
+    const request = makeProvider().request({ messages, onPart: (part) => parts.push({ part, at: Date.now() }) })
+      .then(({ content }) => { answered = { content, heard: parts.length }; });
+    for (let steps = 0; steps < 20 && !answered; steps += 1) {
+      await new Promise(setImmediate);
+      t.mock.timers.tick(50);
+    }
+    await request;
+
+    assert.deepStrictEqual(parts.map(({ part }) => part), ['One', 'One two', 'One two three']);
+    assert.deepStrictEqual(parts.slice(1).map(({ at }, index) => at - parts[index].at), [200, 200]);
+    assert.deepStrictEqual(answered, { content: 'One two three', heard: 3 });
+  });
+
+  test('a-pace-changes-nothing-where-nobody-listens', async () => {
+    const { content } = await makeProvider().request({ messages: [{ role: 'user', content: '[[pace:30000]][[reply:One two three]]' }] });
+
+    assert.strictEqual(content, 'One two three');
+  });
+
   // ─── Tool loop sequence ───
   test('tool-then-reply-sequence-across-turns', async function () {
     const provider = makeProvider();

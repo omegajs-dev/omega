@@ -6,6 +6,12 @@ const cheerio = require('cheerio');
 const fetch = require('wonderful-fetch');
 const assert = require('node:assert/strict');
 const { describe, test, emulator, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { dispatch } = require('../../dist/omega/router.js');
+const { aroundReads } = require('../lib/_firestore-faults.js');
+const { serveOnce } = require('../lib/_handler-cases.js');
+const { ownFirestore } = require('../lib/_own-firestore.js');
+const { ownOmega } = require('../lib/_own-omega.js');
+const { person, idTokenOf } = require('../lib/_signup-lane.js');
 
 async function fetchJSON(url, options) {
   try {
@@ -114,6 +120,18 @@ describe('MCP OAuth authorize + token flow', () => {
     });
 
     assert.strictEqual(response.error, 'invalid_grant', 'Should return invalid_grant');
+  });
+
+  test('token for a sign-in whose record goes while it is exchanged is refused, and the record stays gone', async () => {
+    const ada = person('ada');
+    const { admin, projectId, all } = await ownFirestore({ docs: { 'users/ada': { owner: 'ada', auth: { uid: 'ada', email: ada.email } } }, authUsers: [ada] });
+    const omega = ownOmega({ admin });
+    aroundReads(admin, { after: async (docPath) => { await admin.firestore().doc(docPath).delete(); } });
+
+    const { status, text } = await serveOnce((req, res) => dispatch(omega, req, res), { path: '/omega/mcp/token', method: 'POST', body: { code: idTokenOf(ada, projectId) } });
+
+    assert.deepStrictEqual([status, JSON.parse(text)], [401, { error: 'invalid_grant', error_description: 'User not found.' }]);
+    assert.deepStrictEqual([...await all()], []);
   });
 
   // --- Dynamic Client Registration ---

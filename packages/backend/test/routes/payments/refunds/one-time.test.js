@@ -41,7 +41,7 @@ function oneTimeOrder(orderId, overrides) {
     unified: {
       product: { id: 'credits-100', name: '100 Credits' },
       status: 'completed',
-      payment: { provider: 'unknown-provider', orderId: orderId, resourceId: `_test-cs-${orderId}`, price: 9.99 },
+      payment: { provider: 'unknown-provider', orderId: orderId, resourceId: `_test-cs-${orderId}`, unitAmount: 999, currency: 'USD' },
     },
     requests: { cancellation: null, refund: null },
     metadata: { created: stamp(nowUNIX) },
@@ -105,7 +105,8 @@ describe('Payment refund endpoint: one-time purchases', () => {
         cancellation: null,
         refund: {
           reason: 'Changed my mind',
-          amount: 9.99,
+          unitAmount: 999,
+          currency: 'USD',
           full: true,
           date: stamp(nowUNIX),
         },
@@ -127,7 +128,7 @@ describe('Payment refund endpoint: one-time purchases', () => {
       unified: {
         product: { id: 'credits-100', name: '100 Credits' },
         status: 'refunded',
-        payment: { provider: 'unknown-provider', orderId: orderId, resourceId: `_test-cs-${orderId}`, price: 9.99 },
+        payment: { provider: 'unknown-provider', orderId: orderId, resourceId: `_test-cs-${orderId}`, unitAmount: 999, currency: 'USD' },
       },
     }));
 
@@ -147,7 +148,7 @@ describe('Payment refund endpoint: one-time purchases', () => {
       unified: {
         product: { id: 'credits-100', name: '100 Credits' },
         status: 'open',
-        payment: { provider: 'unknown-provider', orderId: orderId, resourceId: `_test-cs-${orderId}`, price: 9.99 },
+        payment: { provider: 'unknown-provider', orderId: orderId, resourceId: `_test-cs-${orderId}`, unitAmount: 999, currency: 'USD' },
       },
     }));
 
@@ -181,7 +182,7 @@ describe('Payment refund endpoint: one-time purchases', () => {
       unified: {
         product: { id: 'credits-100', name: '100 Credits' },
         status: 'completed',
-        payment: { provider: 'coinbase', orderId: orderId, resourceId: `_test-cs-${orderId}`, price: 9.99 },
+        payment: { provider: 'coinbase', orderId: orderId, resourceId: `_test-cs-${orderId}`, unitAmount: 999, currency: 'USD' },
       },
     }));
 

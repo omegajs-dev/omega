@@ -95,6 +95,7 @@ engines treat workflow files as framework-owned overwrites).
 - **A backend's push keys** (`APPLE_PUSH_KEY_SANDBOX`, `APPLE_PUSH_KEY_PRODUCTION`) are worked out from the kept `.p8` before the send, for a brand whose backend sends to a phone app ([certificates.md](../manager/certificates.md#who-gets-the-key)). A key nobody holds, or a typed value that is none, stops the deploy and publishes nothing.
 - **The brand's edge key** (`OMEGA_EDGE_KEY`) goes to the live backend with each deploy ([edge.md](../manager/edge.md#the-edge-key)). A backend deploy of a brand that has none yet says so and goes on: run `npx omega manage`, then deploy again.
   - A brand whose DNS is not at Cloudflare turns the edge service off, `edge.providers.cloudflare.enabled: false`, and the line is gone.
+  - A live backend that holds the key answers at `api.<domain>` alone, so a deploy at the brand's root first asks Cloudflare whether it sends the key ([below](#a-deploy-that-would-close-the-api)).
 
 ## The mac signing ladder fails loudly at every rung ([#891](https://github.com/omegajs-dev/omega/issues/891))
 
@@ -153,6 +154,7 @@ Every target runs the SAME three beats ([#872](https://github.com/omegajs-dev/om
   - It prints one text on every target: `config/omega.json5 is invalid:` and the numbered list ([config.md](config.md#validation)).
   - A backend on a shared cloud project is skipped ahead of the check, whatever else its config says (next paragraph).
   - A website or a backend used alone with no config file at all is refused too, before its scaffold could write one. An extension or a desktop app scaffolds first.
+- **A website's deploy stops on two files with one address**, in the words of the build ([the rule](../web/index.md#one-address-one-file)). It looks right after the version check, before a secret is sent, with a dry run and every other flag alike. At the brand's root it looks before anything is written.
 - **A website's deploy warns of a dead link or a missing picture, and stops on neither.** It runs [the link check](../web/test-framework.md#the-internal-link-check) of `omega test` on the site it just built, right before it publishes, on a laptop (`--direct`) and on GitHub's runner alike.
   - It names each address and its page under `The site links to pages or files it does not have, and is published all the same:`. A dispatched deploy prints it in the run's log on GitHub.
   - A link that has to stay goes in `config/link-exceptions.json5`, as for the test. A stale exception is named by the test alone.
@@ -190,6 +192,7 @@ At a brand root the dispatcher hands `omega deploy` to `@omega.js/manager`'s dep
 
 - **Every chosen target's production config is checked first**, before anything is written, pushed or deployed. The first refused one ends the run: `✗ <name>: ` with the text its own deploy prints, then `Nothing was pushed and nothing deployed.`, and exit code 1.
   - So no backend goes live ahead of a website or an app that then refuses.
+  - With it each website is asked for two files with one address, and then each backend whether [its deploy would close the API](#a-deploy-that-would-close-the-api).
   - A backend on a shared cloud project is left out, since its deploy steps aside, and so is a custom target, which has no config of omega's. A target `--target=` leaves out stops nobody.
 - **The DELIVERY lane runs next, once** ([#678](https://github.com/omegajs-dev/omega/issues/678)): before any target is spawned, the fan-out walks the same `BOOT_SERVICES` lane an `omega dev` boot walks (asked for by NAME, so the list can only be that one constant), so config and assets reach the targets before anything publishes them (signing material is read in place, so nothing delivers it). Errors there stop the run and nothing deploys; `--dry-run` reaches the lane too.
 - **Order: BACKEND alone, then web, desktop, extension and any custom target CONCURRENTLY** ([#901](https://github.com/omegajs-dev/omega/issues/901)): the API must be live before the surfaces that point at it, and those surfaces depend on nothing of each other's, so they publish together. A `--target=` pick keeps the same shape over the picked set.
@@ -206,6 +209,23 @@ At a brand root the dispatcher hands `omega deploy` to `@omega.js/manager`'s dep
 - **A target that stepped aside gets its own summary row**: a custom target with no deploy script, or a dry run that stops at a custom target's plan, prints `⊘ <name>: <detail>` beside the `✓` and `✗` rows instead of vanishing from the summary. The `⊘ N target(s) not attempted after the failure` line prints only when the backend gate stopped the run, so a group that ran to completion never claims a target went unattempted.
 - **The version check is each target verb's, inherited here** ([#869](https://github.com/omegajs-dev/omega/issues/869)): the fan-out runs no drift check of its own. Every framework's `omega deploy` refuses a target whose `package.json` version differs from the brand root's, naming the target and `omega bump`, so a fan-out over a drifted brand stops at the first target that drifted.
 - **Deliberate stays deliberate**: nothing invokes the brand-root verb automatically — it is only the human-typed command (scaffolded as the brand root's `deploy` npm script; the workspace service's `scripts` op guarantees the script exists — it mints a missing `deploy: "omega deploy"` and never rewrites script values).
+
+#### A deploy that would close the API
+
+- A live backend that holds [the edge key](../manager/edge.md#the-edge-key) turns away every request that does not bring it, and Cloudflare is what sends it. So a deploy at the brand's root asks Cloudflare first, ahead of anything it writes:
+
+| What it finds | What it does |
+|---|---|
+| Cloudflare sends the API a key of the `.env` line | Goes on |
+| Cloudflare sends none of them, or does not stand in front of the API | Ends with 1, names the reason and the command, and deploys nothing |
+| Cloudflare does not stand in front of the API, and no backend is live yet | Goes on with one warning. The API answers nobody until `npx omega manage` has put it behind Cloudflare |
+| No Cloudflare token, or no answer from Cloudflare | Goes on with one warning |
+| This `.env` has no key, and GitHub holds one for the brand's repo | Ends with 1, since the deploy on GitHub would take that one along |
+
+- **A computer whose `.env` lacks the key that GitHub holds** runs `npx omega manage` first, which brings it, then deploys. For a brand that is to have no key, [take it away](../manager/edge.md#the-edge-key) at GitHub too.
+- A dry run asks the same. `--direct` does not ask GitHub, since it takes this computer's `.env` alone.
+- A server of the brand's own (`projectType: 'custom'`) turns nobody away, so nothing is asked for it.
+- A deploy typed inside the target's folder does not ask, and neither does `omega pipeline --deploy`. Deploy at the brand's root.
 
 #### The container lane — a custom-server backend ([#584](https://github.com/omegajs-dev/omega/issues/584))
 
@@ -437,7 +457,7 @@ Standing rule: a workflow with a job on a self-hosted runner carries the one dis
 - **A backend on your own computer commits nothing and starts no build** ([what it does](../backend/admin-post-route.md#on-your-own-computer)).
 - `deploy: false` starts no build. `deployDispatched` in the answer says whether one was started. A build that could not start is not fatal: the commit stands, with a warning in the log.
 - **Every publish writes BOTH branches and builds the DEPLOY one** ([#919](https://github.com/omegajs-dev/omega/issues/919)): the default branch first, as the record, then `omega-deploy`, the branch CI builds.
-  - A new post and its pictures are one commit on each branch. An edit, and a file of `/admin/repo/content`, is one file written to each.
+  - A new post and its pictures are one commit on each branch, and so is an edit with the pictures it brings and takes out. A file of `/admin/repo/content` is one file written to each.
   - What is written to `omega-deploy` stands on what that branch holds. The two branches hold different commits, so a commit made from the other one would deploy files away.
   - The build runs on `omega-deploy` alone. The tarballs, manifests and lockfile that the last deploy pushed are only there, so the runner installs the framework the site runs on, a LOCAL one too.
   - A brand nobody has deployed yet has no such branch. The write lands on the default branch alone, with `deployBranch: false`. No build starts, `deployDispatched` is `false`, and the log says `no deploy branch yet: run omega deploy once from the brand`.

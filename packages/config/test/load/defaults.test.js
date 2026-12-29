@@ -243,6 +243,18 @@ describe('defaults', () => {
     assert.deepStrictEqual(over({ targets: { extension: { payment: { currency: 'EUR' } } } }), [], 'an entry for a target the brand lacks reaches nobody');
   });
 
+  test('defaultsOver: a brand\'s default percent empties its company\'s flat save offer, so it is named with what the company offers, and hides nothing of a target with an offer of its own', () => {
+    const offer = (winback) => ({ payment: { winback } });
+    const flat = offer({ unitAmount: 1000 });
+    const brand = (web) => ({ brand: { id: 'mini', name: 'MiniCo' }, ...offer({ enabled: true, percent: 50 }), targets: { web: { type: 'web', ...web } } });
+    const hiding = [{ path: 'payment.winback.percent', value: 50, company: { unitAmount: 1000 } }];
+
+    assert.deepStrictEqual(defaultsOver(brand(), flat), hiding);
+    assert.deepStrictEqual(defaultsOver(brand(), { targets: { web: flat } }), hiding);
+    assert.deepStrictEqual(defaultsOver(brand(offer({ unitAmount: 500 })), { targets: { web: flat } }), []);
+    assert.deepStrictEqual(defaultsOver({ ...brand(), ...offer({ percent: 40 }) }, flat), [], 'no default of omega\'s');
+  });
+
   test('the connections defaults carry a card for each packaged provider', () => {
     const connections = schemaDefaults().connections;
     const packaged = fs.readdirSync(PACKAGED_PROVIDERS_DIR)

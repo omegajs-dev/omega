@@ -12,6 +12,9 @@
 
 // Libraries
 const crypto = require('crypto');
+const { toDecimal } = require('@omega.js/client/modules/amounts.js');
+const { currencySign, moneyText, priceText } = require('@omega.js/client/modules/price-text.js');
+const { scriptJson } = require('@omega.js/client/modules/script-json.js');
 const { slugify } = require('@omega.js/client/modules/slugify.js');
 const { titleCase } = require('@omega.js/client/modules/text-case.js');
 
@@ -34,12 +37,13 @@ function omegaStripAds(input) {
 }
 
 /**
- * Escape a string for embedding in JSON (no surrounding quotes).
+ * Escape a text for embedding in JSON (no surrounding quotes), safe inside a script.
  * @param {*} value
- * @returns {string}
+ * @returns {string} Empty for a missing value
  */
 function omegaJsonEscape(value) {
-  return JSON.stringify(String(value)).slice(1, -1);
+  if (value === null || value === undefined) return '';
+  return scriptJson(String(value)).slice(1, -1);
 }
 
 /**
@@ -75,14 +79,14 @@ function omegaTitleCase(input) {
 }
 
 /**
- * JSON-encode a value: compact by default, pretty-printed when an indent is passed.
- * An absent value encodes as `null`, so the output is always valid JS.
+ * JSON-encode a value, safe inside a script: compact by default, pretty-printed when an
+ * indent is passed. An absent value encodes as `null`, so the output is always valid JS.
  * @param {*} input
  * @param {number} [indentSize=0]
  * @returns {string}
  */
 function omegaJsonify(input, indentSize = 0) {
-  return JSON.stringify(input === undefined ? null : input, null, ' '.repeat(parseInt(indentSize, 10)));
+  return scriptJson(input, parseInt(indentSize, 10));
 }
 
 /**
@@ -135,6 +139,50 @@ function omegaCommaify(input) {
   const [whole, decimal] = str.split('.');
   const withCommas = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   return decimal === undefined ? withCommas : `${withCommas}.${decimal}`;
+}
+
+/**
+ * `omega_price`: a price with no sign, by client's `priceText` (750 in USD => "7.50",
+ * 1000 => "10").
+ * @param {number} input - a `unitAmount`
+ * @param {string} currency - an ISO 4217 code
+ * @returns {string} Empty for a missing value
+ */
+function omegaPrice(input, currency) {
+  return priceText(input, currency);
+}
+
+/**
+ * `omega_money`: a price with its currency's sign, by client's `moneyText` in the form of
+ * a price card (750 in EUR => "€7.50", 1000 => "€10").
+ * @param {number} input - a `unitAmount`
+ * @param {string} currency - an ISO 4217 code
+ * @returns {string} Empty for a missing value
+ */
+function omegaMoney(input, currency) {
+  return moneyText(input, currency, { isShort: true });
+}
+
+/**
+ * `omega_decimal`: a price as the decimal a search engine or another service reads, by
+ * client's `toDecimal` (750 in USD => "7.50", 1000 in JPY => "1000").
+ * @param {number} input - a `unitAmount`
+ * @param {string} currency - an ISO 4217 code
+ * @returns {string} Empty for a missing value
+ */
+function omegaDecimal(input, currency) {
+  if (input === null || input === undefined) return '';
+
+  return toDecimal(input, currency);
+}
+
+/**
+ * `omega_currency_sign`: a currency's sign alone, by client's `currencySign` ("EUR" => "€").
+ * @param {string} input - an ISO 4217 code
+ * @returns {string}
+ */
+function omegaCurrencySign(input) {
+  return currencySign(input);
 }
 
 /**
@@ -415,6 +463,10 @@ const FILTER_NAMES = {
   omega_cachebreak: omegaCachebreak,
   omega_pluralize: omegaPluralize,
   omega_commaify: omegaCommaify,
+  omega_price: omegaPrice,
+  omega_money: omegaMoney,
+  omega_decimal: omegaDecimal,
+  omega_currency_sign: omegaCurrencySign,
   omega_slugify: omegaSlugify,
   omega_date_xmlschema: omegaDateXmlschema,
   omega_date_rfc822: omegaDateRfc822,
@@ -437,6 +489,10 @@ module.exports = {
   omegaCachebreak,
   omegaPluralize,
   omegaCommaify,
+  omegaPrice,
+  omegaMoney,
+  omegaDecimal,
+  omegaCurrencySign,
   omegaSlugify,
   omegaDateXmlschema,
   omegaDateRfc822,

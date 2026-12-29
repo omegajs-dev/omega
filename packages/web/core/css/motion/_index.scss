@@ -34,12 +34,16 @@
     transform: none;
   }
 
-  html[data-omega-motion] [data-omega-reveal='left'] {
-    transform: translateX(-18px);
-  }
+  // On a phone a part stands closer to the edge than these 18 pixels, and one that waits
+  // beyond the edge makes the page wider. So there it comes from below, like the rest.
+  @media (min-width: 576px) {
+    html[data-omega-motion] [data-omega-reveal='left'] {
+      transform: translateX(-18px);
+    }
 
-  html[data-omega-motion] [data-omega-reveal='right'] {
-    transform: translateX(18px);
+    html[data-omega-motion] [data-omega-reveal='right'] {
+      transform: translateX(18px);
+    }
   }
 
   html[data-omega-motion] [data-omega-reveal='scale'] {
@@ -203,6 +207,11 @@
   > * {
     grid-area: 1 / 1;
     white-space: nowrap;
+
+    // A phone has no room for a phrase on one line: it breaks between its words
+    @media (max-width: 575.98px) {
+      white-space: normal;
+    }
   }
 }
 

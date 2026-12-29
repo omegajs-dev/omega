@@ -10,10 +10,14 @@
  */
 
 const assert = require('node:assert/strict');
-const { describe, test } = require('@omega.js/devkit/test');
+const path = require('node:path');
+const { describe, test, writeTree } = require('@omega.js/devkit/test');
+const { loadConfig, composeTargetConfig, clientConfig } = require('../../src/index.js');
 const { resolveWinbackOffer, WINBACK_OFFER_DEFAULTS } = require('../../src/winback.js');
 const { validateConfig, runSchema } = require('../../src/validate.js');
 const { SHARED_SCHEMA } = require('../../src/schema.js');
+const { ownHome } = require('../lib/_machine-home.js');
+const { loadUnderCompany, readUnderCompany } = require('../lib/_under-company.js');
 
 // The minimum a config needs to reach the winback rules rather than dying on
 // brand.id / brand.name first.
@@ -23,6 +27,22 @@ function brandConfig(payment) {
     payment: payment,
     targets: { web: { type: 'web' } },
   };
+}
+
+/** A layer whose save offer is this one, or that says nothing of it. */
+const offering = (winback) => (winback ? { payment: { winback } } : {});
+
+/** The two shapes of an offer, null for one it does not hold. */
+const shapesOf = ({ percent = null, unitAmount = null }) => ({ percent, unitAmount });
+
+const FLAT = { percent: null, unitAmount: 1000 };
+const QUARTER = { percent: 25, unitAmount: null };
+
+/** A brand alone on its machine, from its files by their path: its root and the env its loads take. */
+function brandAlone(files) {
+  const root = writeTree(files, 'omega-config-winback-');
+
+  return { root, ...ownHome({ home: path.join(root, 'home') }) };
 }
 
 describe('winback', () => {
@@ -48,13 +68,13 @@ describe('winback', () => {
     assert.deepStrictEqual(resolveWinbackOffer({ winback: { percent: 25 } }), { enabled: true, percent: 25, duration: 'once' });
   });
 
-  test('an amount offer carries amount ONLY — the absent shape is omitted, never undefined', () => {
-    const offer = resolveWinbackOffer({ winback: { amount: 10 } });
+  test('a flat offer carries unitAmount ONLY: the absent shape is omitted, never undefined', () => {
+    const offer = resolveWinbackOffer({ winback: { unitAmount: 1000 } });
 
-    assert.deepStrictEqual(offer, { enabled: true, amount: 10, duration: 'once' });
+    assert.deepStrictEqual(offer, { enabled: true, unitAmount: 1000, duration: 'once' });
     // Same rule discount-codes.validate() follows: a caller writing this object
     // into Firestore must not carry an undefined field.
-    assert.ok(!('percent' in offer), 'an amount offer declares no percent at all');
+    assert.ok(!('percent' in offer), 'a flat offer declares no percent at all');
   });
 
   test('duration is one cycle unless the brand says otherwise', () => {
@@ -100,18 +120,72 @@ describe('winback', () => {
     assert.ok(errors.some((e) => e.includes('payment.winback.duration')), `expected a duration error, got ${JSON.stringify(errors)}`);
   });
 
-  test('the validator refuses an offer that is both percent and amount', () => {
-    // A coupon is one shape or the other everywhere in the payment stack. Two
-    // shapes on one offer has no honest reading, so it fails the config rather
-    // than letting a provider pick one.
-    const { errors } = validateConfig(brandConfig({ winback: { percent: 50, amount: 10 } }), { target: 'web' });
+  // ─── Whose shape wins, from real files ───
+  for (const [what, { company, brand, web }, wins] of [
+    ['a brand\'s flat sum stands over omega\'s own percentage', { brand: { unitAmount: 1000 } }, FLAT],
+    ['a company\'s flat sum stands over omega\'s own percentage', { company: { unitAmount: 1000 } }, FLAT],
+    ['a brand\'s flat sum stands over its company\'s percentage', { company: { percent: 25 }, brand: { unitAmount: 1000 } }, FLAT],
+    ['a brand\'s percentage stands over its company\'s flat sum', { company: { unitAmount: 1000 }, brand: { percent: 25 } }, QUARTER],
+    ['a website\'s flat sum stands over its brand\'s percentage', { brand: { percent: 25 }, web: { unitAmount: 1000 } }, FLAT],
+    ['a website\'s percentage stands over its brand\'s flat sum', { brand: { unitAmount: 1000 }, web: { percent: 25 } }, QUARTER],
+  ]) {
+    test(`${what}, and the other shape is a number nowhere: not in the loaded config, not in the browser's part of it`, () => {
+      const config = loadUnderCompany({ company: offering(company), brand: offering(brand), web: offering(web) });
 
-    assert.ok(errors.some((e) => e.includes('payment.winback')), `expected a winback error, got ${JSON.stringify(errors)}`);
+      assert.deepStrictEqual([config, clientConfig(config)].map(({ payment }) => shapesOf(payment.winback)), [wins, wins]);
+    });
+  }
+
+  test('a flat sum in a brand\'s production overlay stands over the percentage of its base file', () => {
+    const { root, env } = brandAlone({
+      'config/omega.json5': `{ brand: { id: 'mini', name: 'MiniCo' }, payment: { winback: { percent: 25, duration: 'forever' } }, targets: { web: { type: 'web' } } }`,
+      'config/omega.production.json5': '{ payment: { winback: { unitAmount: 1000 } } }',
+    });
+
+    const { config, errors } = loadConfig(root, 'web', { env, environment: 'production' });
+
+    assert.deepStrictEqual(errors, []);
+    assert.deepStrictEqual({ ...shapesOf(config.payment.winback), duration: config.payment.winback.duration }, { ...FLAT, duration: 'forever' });
+  });
+
+  test('a flat sum rides a backend\'s upload: the file composed for it loads alone with the same offer', () => {
+    const { root, env } = brandAlone({
+      'config/omega.json5': `{ brand: { id: 'mini', name: 'MiniCo' }, payment: { winback: { unitAmount: 1000 } }, targets: { backend: { type: 'backend' } } }`,
+      'targets/backend/package.json': '{}',
+    });
+    const { config: composed } = composeTargetConfig(path.join(root, 'targets', 'backend'), 'backend', { env });
+    const upload = writeTree({ 'config/omega.json5': JSON.stringify(composed) }, 'omega-config-winback-upload-');
+
+    const { config, errors } = loadConfig(upload, 'backend', { env });
+
+    assert.deepStrictEqual(errors, []);
+    assert.deepStrictEqual(shapesOf(config.payment.winback), FLAT);
+  });
+
+  // A coupon is one shape or the other, so two in one file have no honest reading,
+  // and a layer above that names one of them does not hide it
+  for (const [whose, written] of [
+    ['a brand\'s file', { brand: offering({ percent: 25, unitAmount: 1000 }) }],
+    ['a company\'s file, under a brand that names one', { company: offering({ percent: 25, unitAmount: 1000 }), brand: offering({ percent: 25 }) }],
+  ]) {
+    test(`both shapes in ${whose} are refused`, () => {
+      const { errors } = readUnderCompany(written);
+
+      assert.strictEqual(errors.length, 1, errors.join(' | '));
+      assert.ok(errors[0].includes('payment.winback sets both percent and unitAmount'), errors[0]);
+    });
+  }
+
+  test('a flat offer that is no whole number is refused by name', () => {
+    const { errors } = validateConfig(brandConfig({ winback: { unitAmount: 7.5 } }), { target: 'web' });
+
+    assert.strictEqual(errors.length, 1, errors.join(' | '));
+    assert.ok(errors[0].startsWith('config.payment.winback.unitAmount '), errors[0]);
   });
 
   test('the validator passes a brand that configures one shape', () => {
     assert.deepStrictEqual(validateConfig(brandConfig({ winback: { percent: 50 } }), { target: 'web' }).errors, []);
-    assert.deepStrictEqual(validateConfig(brandConfig({ winback: { amount: 10 } }), { target: 'web' }).errors, []);
+    assert.deepStrictEqual(validateConfig(brandConfig({ winback: { unitAmount: 1000 } }), { target: 'web' }).errors, []);
     assert.deepStrictEqual(validateConfig(brandConfig({ winback: { enabled: false } }), { target: 'web' }).errors, []);
   });
 });

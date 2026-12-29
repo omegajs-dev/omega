@@ -16,7 +16,8 @@ const { describe, test, emulator } = require('@omega.js/backend/test');
 const ALERT = {
   provider: 'stripe',
   alertType: 'chargeback',
-  amount: '9.99',
+  unitAmount: 999,
+  currency: 'USD',
   card: { last4: '4242', brand: 'visa' },
   transactionDate: '2026-01-15',
   reasonCode: 'fraudulent',

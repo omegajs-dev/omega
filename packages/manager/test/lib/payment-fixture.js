@@ -55,17 +55,17 @@ function makeProducts({ ids = {} } = {}) {
       name: 'Plus',
       type: 'subscription',
       trial: { days: 14 },
-      prices: { monthly: 10, annually: 100 },
+      unitAmount: { monthly: 1000, annually: 10000 },
       ...(ids.plus || {}),
     },
     {
       id: 'credits',
       name: 'Credits',
       type: 'one-time',
-      prices: { once: 5 },
+      unitAmount: { once: 500 },
       ...(ids.credits || {}),
     },
-    { id: 'old', name: 'Old', type: 'subscription', archived: true, prices: { monthly: 3 } },
+    { id: 'old', name: 'Old', type: 'subscription', archived: true, unitAmount: { monthly: 300 } },
   ];
 }
 
@@ -153,23 +153,23 @@ function stripeConverged() {
     }),
     listPricesForProduct: (id) => (id === 'prod_plus'
       ? [
-        { id: 'price_m', active: true, recurring: { interval: 'month' }, unit_amount: 1000 },
-        { id: 'price_y', active: true, recurring: { interval: 'year' }, unit_amount: 10000 },
+        { id: 'price_m', active: true, recurring: { interval: 'month' }, unit_amount: 1000, currency: 'usd' },
+        { id: 'price_y', active: true, recurring: { interval: 'year' }, unit_amount: 10000, currency: 'usd' },
       ]
-      : [{ id: 'price_o', active: true, unit_amount: 500 }]),
+      : [{ id: 'price_o', active: true, unit_amount: 500, currency: 'usd' }]),
     listWebhookEndpoints: { data: [{ id: 'we_1', url: STRIPE_WEBHOOK_URL, api_version: STRIPE_API_VERSION, status: 'enabled', enabled_events: [...STRIPE_EVENTS] }] },
   };
 }
 
-function paypalPlan(id, intervalUnit, value, trialDays) {
+function paypalPlan(id, intervalUnit, value, trialDays, currency = 'USD') {
   const cycles = [];
   if (trialDays > 0) {
-    cycles.push({ tenure_type: 'TRIAL', total_cycles: trialDays });
+    cycles.push({ tenure_type: 'TRIAL', total_cycles: trialDays, pricing_scheme: { fixed_price: { value: '0', currency_code: currency } } });
   }
   cycles.push({
     tenure_type: 'REGULAR',
     frequency: { interval_unit: intervalUnit },
-    pricing_scheme: { fixed_price: { value } },
+    pricing_scheme: { fixed_price: { value, currency_code: currency } },
   });
   return { id, name: `plan ${id}`, status: 'ACTIVE', billing_cycles: cycles };
 }
@@ -213,8 +213,8 @@ function chargebeeConverged() {
     }),
     listItemPricesForItem: (id) => (id === `${BRAND_ID}-plus`
       ? [
-        { id: `${BRAND_ID}-plus-monthly`, price: 1000, status: 'active', trial_period: 14, external_name: `${BRAND_NAME} - Plus (Monthly)` },
-        { id: `${BRAND_ID}-plus-annually`, price: 10000, status: 'active', trial_period: 14, external_name: `${BRAND_NAME} - Plus (Annually)` },
+        { id: `${BRAND_ID}-plus-monthly`, price: 1000, currency_code: 'USD', status: 'active', trial_period: 14, external_name: `${BRAND_NAME} - Plus (Monthly)` },
+        { id: `${BRAND_ID}-plus-annually`, price: 10000, currency_code: 'USD', status: 'active', trial_period: 14, external_name: `${BRAND_NAME} - Plus (Annually)` },
       ]
       : []),
     listWebhooks: [{ id: 'cbwh_1', url: CHARGEBEE_WEBHOOK_URL, disabled: false }],

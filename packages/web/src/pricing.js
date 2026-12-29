@@ -11,8 +11,9 @@
  */
 
 const Logger = require('@omega.js/devkit/logger');
-const { SUBSCRIPTION_CADENCES, MONTHS_PER_CADENCE, soldCadences } = require('@omega.js/config');
 const { isPlainObject } = require('@omega.js/config/merge');
+const { SUBSCRIPTION_CADENCES, annualSavingsPercent, pricePerMonth, soldCadences } = require('@omega.js/config/payment-cadences');
+const { moneyText } = require('@omega.js/client/modules/price-text.js');
 
 const logger = new Logger('pricing');
 
@@ -54,37 +55,40 @@ function composeFeatures(product, catalog) {
 /**
  * What a paid card shows with one billing-toggle side checked: that side's cadence
  * when the plan sells it, else the other toggle cadence, else weekly, else daily.
- * An annual price shows as its monthly equivalent, FLOORED, so it never claims
- * more than a twelfth of what is actually charged.
- * @param {object} prices - the plan's prices, by cadence
+ * An annual price shows as its monthly equivalent, and `billedLine` says what is paid.
+ * @param {object} plan - the plan so far, with its `unitAmount` and `currency`
  * @param {Array<string>} sold - the cadences the plan sells (priced above 0)
  * @param {string} side - `monthly` or `annually`
- * @returns {{ cadence: string, amount: number, billed: number }}
+ * @returns {{ cadence: string, unitAmount: number, billedUnitAmount: number, billedLine: string }}
  */
-function shownOn(prices, sold, side) {
+function shownOn({ unitAmount, currency }, sold, side) {
   const other = side === 'monthly' ? 'annually' : 'monthly';
   const cadence = [side, other, 'weekly', 'daily'].find((c) => sold.includes(c));
+  const billed = unitAmount[cadence];
 
   return {
     cadence: cadence,
-    amount: cadence === 'annually' ? Math.floor(prices.annually / 12) : prices[cadence],
-    billed: prices[cadence],
+    unitAmount: cadence === 'annually' ? pricePerMonth(billed, cadence) : billed,
+    billedUnitAmount: billed,
+    billedLine: `Billed ${moneyText(billed, currency, { isShort: true })} ${cadence}`,
   };
 }
 
 /**
  * Compose one subscription plan card model.
  * @param {object} product - catalog entry (type subscription)
+ * @param {object} catalog - the top-level `features` catalog
+ * @param {string} currency - the ISO 4217 code the prices are in
  * @returns {object} plan view-model; a paid plan also carries `per` and `shown`
  */
-function composePlan(product, catalog) {
+function composePlan(product, catalog, currency) {
   // Each cadence the product prices, as written; one it does not price stays absent, never 0
-  const prices = {};
+  const unitAmount = {};
   for (const cadence of SUBSCRIPTION_CADENCES) {
-    if (Object.hasOwn(product.prices || {}, cadence)) prices[cadence] = product.prices[cadence];
+    if (Object.hasOwn(product.unitAmount || {}, cadence)) unitAmount[cadence] = product.unitAmount[cadence];
   }
 
-  const sold = soldCadences(prices);
+  const sold = soldCadences(unitAmount);
   const free = sold.length === 0;
 
   const plan = {
@@ -95,7 +99,8 @@ function composePlan(product, catalog) {
     free: free,
     url: product.url || (free ? '/signup' : null),
     trialDays: (product.trial && product.trial.days) || 0,
-    prices: prices,
+    unitAmount: unitAmount,
+    currency: currency,
     features: composeFeatures(product, catalog),
   };
 
@@ -109,8 +114,8 @@ function composePlan(product, catalog) {
   }
 
   plan.shown = {
-    monthly: shownOn(prices, sold, 'monthly'),
-    annually: shownOn(prices, sold, 'annually'),
+    monthly: shownOn(plan, sold, 'monthly'),
+    annually: shownOn(plan, sold, 'annually'),
   };
 
   return plan;
@@ -123,10 +128,10 @@ function composePlan(product, catalog) {
  * @returns {number}
  */
 function planRank(plan) {
-  const sold = soldCadences(plan.prices);
+  const sold = soldCadences(plan.unitAmount);
   if (sold.length === 0) return 0;
 
-  return Math.min(...sold.map((cadence) => plan.prices[cadence] / MONTHS_PER_CADENCE[cadence]));
+  return Math.min(...sold.map((cadence) => pricePerMonth(plan.unitAmount[cadence], cadence)));
 }
 
 /**
@@ -222,7 +227,7 @@ function visibleProducts(payment) {
  * features catalog.
  * @param {object} payment - resolved config `payment` section
  * @param {object} [features] - resolved config `features` catalog
- * @returns {object|null} { plans, oneTime, enterprise, billing, savingsPercent, trialDays, lowestPrice (the lowest paid plan's cheapest monthly equivalent, rounded to cents, 0 when every plan is free), comparison } or null when the catalog is empty
+ * @returns {object|null} { plans, oneTime, enterprise, billing, savingsPercent, trialDays, lowestUnitAmount (the lowest paid plan's cheapest monthly equivalent, 0 when every plan is free), comparison } or null when the catalog is empty
  */
 function composePricing(payment, features) {
   // Every lane below composes from what the page may show (a catalog of
@@ -234,6 +239,9 @@ function composePricing(payment, features) {
   // renders cards with no bullets rather than inventing copy for them.
   const catalog = isPlainObject(features) ? features : {};
 
+  // The one currency of every price a card shows, `getCurrency()` in the browser
+  const currency = payment.currency || 'USD';
+
   // The enterprise tier is a product like any other, marked `enterprise: true`
   // — it leaves the grid so the cards stay peers of each other
   const enterpriseProduct = products.find((product) => product.enterprise === true);
@@ -241,7 +249,7 @@ function composePricing(payment, features) {
 
   const plans = products
     .filter((product) => product.type === 'subscription' && product.enterprise !== true)
-    .map((product) => composePlan(product, catalog));
+    .map((product) => composePlan(product, catalog, currency));
 
   const oneTime = products
     .filter((product) => product.type === 'one-time' && product.enterprise !== true)
@@ -249,7 +257,8 @@ function composePricing(payment, features) {
       id: product.id,
       name: product.name,
       tagline: product.tagline || null,
-      price: product.prices.once,
+      unitAmount: product.unitAmount.once,
+      currency: currency,
       features: composeFeatures(product, catalog),
     }));
 
@@ -267,8 +276,8 @@ function composePricing(payment, features) {
 
   // Billing toggle only exists when both cadences are actually purchasable
   const billing = {
-    monthly: plans.some((plan) => soldCadences(plan.prices).includes('monthly')),
-    annually: plans.some((plan) => soldCadences(plan.prices).includes('annually')),
+    monthly: plans.some((plan) => soldCadences(plan.unitAmount).includes('monthly')),
+    annually: plans.some((plan) => soldCadences(plan.unitAmount).includes('annually')),
   };
 
   // What a paid card shows at rest, before the visitor touches the toggle: the side the
@@ -276,23 +285,16 @@ function composePricing(payment, features) {
   const sideAtRest = billing.annually ? 'annually' : 'monthly';
   const paidPlans = plans.filter((plan) => !plan.free);
   for (const plan of paidPlans) {
-    plan.prices.atRest = plan.shown[sideAtRest].amount;
+    plan.unitAmount.atRest = plan.shown[sideAtRest].unitAmount;
   }
 
   // The page's structured data offers ONE unit, a month: the lowest paid plan's cheapest
-  // monthly equivalent, in cents (a free tier is no offer), and 0 when every plan is free
+  // monthly equivalent (a free tier is no offer), and 0 when every plan is free
   const lowestMonthly = paidPlans.length > 0 ? Math.min(...paidPlans.map(planRank)) : 0;
-  const lowestPrice = plans.length === 0 ? null : Math.round(lowestMonthly * 100) / 100;
+  const lowestUnitAmount = plans.length === 0 ? null : lowestMonthly;
 
   // Honest annual-savings badge: the best real discount across paid plans
-  let savingsPercent = 0;
-  for (const plan of plans) {
-    const sold = soldCadences(plan.prices);
-    if (sold.includes('monthly') && sold.includes('annually')) {
-      const percent = Math.round((1 - plan.prices.annually / (plan.prices.monthly * 12)) * 100);
-      if (percent > savingsPercent) savingsPercent = percent;
-    }
-  }
+  const savingsPercent = Math.max(0, ...plans.map((plan) => annualSavingsPercent(plan.unitAmount)));
 
   // The catalog's trial, as ONE number the page can speak. The copy it feeds is
   // UNIVERSAL ("every paid plan starts with a N-day free trial"), so it exists
@@ -309,7 +311,7 @@ function composePricing(payment, features) {
     billing: billing,
     savingsPercent: savingsPercent,
     trialDays: trialDays,
-    lowestPrice: lowestPrice,
+    lowestUnitAmount: lowestUnitAmount,
     comparison: composeComparison(plans),
   };
 }

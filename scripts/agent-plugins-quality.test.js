@@ -4,7 +4,7 @@
  * Run: npm test -- scripts/agent-plugins-quality.test.js
  */
 const assert = require('node:assert/strict');
-const { describe, test, runOk, escapeRegex } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, runOk, escapeRegex } = require('@omega.js/devkit/test');
 const path = require('path');
 
 const { ROOT, readJson, project } = require('./agent-plugins-fixtures');
@@ -12,7 +12,7 @@ const { ROOT, readJson, project } = require('./agent-plugins-fixtures');
 const QUALITY_HOOK = path.join(ROOT, 'agent-plugins', 'claude', 'hooks', 'quality', 'run.sh');
 
 // The hook exits 0 on every event, so a call answers its stdout.
-const quality = (payload) => runOk(QUALITY_HOOK, [], { input: JSON.stringify(payload) });
+const quality = (payload, options) => runOk(QUALITY_HOOK, [], { input: JSON.stringify(payload), ...options });
 
 const edited = (dir, relative, session) => quality({
   hook_event_name: 'PostToolUse',
@@ -62,9 +62,13 @@ describe('agent-plugins-quality', () => {
     }
   });
 
-  test('quality: projects without @omega.js deps are never policed', () => {
+  test('quality: projects without @omega.js deps, and a relative path, are never policed', () => {
     const dir = project({ name: 'somebody-else', dependencies: { react: '^19.0.0' } });
     assert.strictEqual(edited(dir, 'src/pages/index.html', qualitySession()), '');
+
+    // No manifest and no .git where it runs: a walk up from a relative path ends nowhere
+    const relative = { hook_event_name: 'PostToolUse', session_id: qualitySession(), tool_input: { file_path: 'src/pages/index.html' } };
+    assert.strictEqual(quality(relative, { cwd: mkTmp('omega-quality-bare-') }), '');
   });
 
   test('quality: a skill is named once per session', () => {

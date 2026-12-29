@@ -36,8 +36,9 @@ function account({ periodStart, payments }) {
       metadata: { uid: UID },
       start_date: start,
       latest_invoice: INVOICE_ID,
-      items: subscriptionItems({ product: '_test_premium', interval: 'month', periodStart: start, periodEnd: start + 30 * DAY }),
+      items: subscriptionItems({ product: '_test_premium', interval: 'month', periodStart: start, periodEnd: start + 30 * DAY, unitAmount: PAID_CENTS, currency: 'usd' }),
     }],
+    charges: [{ id: 'ch_test_stripe_refund', amount: PAID_CENTS, currency: 'usd', payment_intent: PAID_INTENT }],
     invoices: [{
       id: INVOICE_ID,
       status: 'paid',
@@ -64,7 +65,7 @@ function subscription() {
   return {
     product: { id: 'premium', name: 'Premium' },
     status: 'active',
-    payment: { provider: 'stripe', resourceId: SUBSCRIPTION_ID, frequency: 'monthly', price: PAID_CENTS / 100 },
+    payment: { provider: 'stripe', resourceId: SUBSCRIPTION_ID, frequency: 'monthly', unitAmount: 1000, currency: 'USD' },
   };
 }
 
@@ -85,6 +86,7 @@ describe('The Stripe refund provider refunds the payment the latest invoice was 
     assert.strictEqual(refunds[0].payment_intent, PAID_INTENT, 'of the payment the invoice names in its payments');
     assert.ok(refunds[0].amount === undefined || refunds[0].amount === PAID_CENTS, `in full, got ${refunds[0].amount}`);
     assert.strictEqual(result.full, true, 'and the route is told so');
+    assert.strictEqual(result.unitAmount, 1000, 'with what came back');
     assert.deepStrictEqual(stripe.called('subscriptions.cancel').map((call) => call.args[0]), [SUBSCRIPTION_ID], 'the subscription is cancelled');
   });
 
@@ -98,6 +100,7 @@ describe('The Stripe refund provider refunds the payment the latest invoice was 
     assert.ok(made.amount >= 450 && made.amount <= 550, `half of ${PAID_CENTS} comes back, got ${made.amount}`);
     assert.strictEqual(made.payment_intent, PAID_INTENT, 'from the payment that paid for the period');
     assert.strictEqual(result.full, false, 'a part refund is not a full one');
+    assert.strictEqual(result.unitAmount, made.amount, 'and the route is told the number Stripe was asked for');
   });
 
   test('of an invoice with a failed payment and a paid one, the paid one is refunded', async () => {

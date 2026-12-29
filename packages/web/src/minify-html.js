@@ -13,6 +13,7 @@
 const { minify } = require('@minify-html/node');
 const esbuild = require('esbuild');
 const { BROWSER_TARGET } = require('@omega.js/devkit/browser-floor');
+const { scriptJson } = require('@omega.js/client/modules/script-json.js');
 const { attributesOf, mapTextBlocks } = require('./page-tags.js');
 
 // The option set. minify_js stays OFF: inline scripts are
@@ -35,9 +36,9 @@ const JSON_LD_TYPE = 'application/ld+json';
 // which esbuild takes for code with no effect and drops.
 const CODE_TYPES = ['', 'module', 'text/javascript', 'application/javascript'];
 
-// The openings that change where a browser sees a script end. JSON.stringify writes the `<` of
-// one a page had as a code, so it is put back as one.
-const SCRIPT_BREAKER = /<(?=!--|\/?script)/gi;
+// A `<script` after one of these makes a browser read past the script's own end. esbuild writes
+// the `<` a page had as a code plain again, and takes care of `</script` alone.
+const COMMENT_OPENING = /<!--/g;
 
 // Tested on one whole comment, never searched for in a page
 const CONDITIONAL_COMMENT = /^<!--\[if[\s\S]*<!\[endif\]-->$/i;
@@ -60,15 +61,14 @@ function minifyScript(script, tag, type) {
 
   try {
     if (type === JSON_LD_TYPE) {
-      const json = JSON.stringify(JSON.parse(body)).replace(SCRIPT_BREAKER, '\\u003c');
-      return `<script type=${JSON_LD_TYPE}>${json}</script>`;
+      return `<script type=${JSON_LD_TYPE}>${scriptJson(JSON.parse(body))}</script>`;
     }
     if (!CODE_TYPES.includes(type) || !body.trim()) {
       return script;
     }
 
     const minified = esbuild.transformSync(body, { minify: true, target: BROWSER_TARGET }).code.trimEnd();
-    return `${tag}${minified}</script>`;
+    return `${tag}${minified.replace(COMMENT_OPENING, '\\u003c!--')}</script>`;
   } catch (error) {
     return script;
   }

@@ -1,5 +1,6 @@
 // Extension Installed Page Styles
 // Only custom styles that cannot be achieved with Bootstrap
+@use '../../steps-slideshow';
 
 // Success icon animation
 .extension-success-icon {
@@ -20,9 +21,24 @@
   }
 }
 
+// The mock toolbar never leaves its box: the address in it is cut short instead
+.extension-visual {
+  max-width: 100%;
+}
+
+// What has no room in it leaves on the left, which makes no page wider. Here and no utility
+// in the markup, since this sheet is there at the first paint
+.extension-toolbar {
+  justify-content: flex-end;
+}
+
 // URL bar min width
 .extension-url-bar {
   min-width: 100px;
+
+  @media (max-width: 576px) {
+    min-width: 0;
+  }
 }
 
 // Extension dropdown width
@@ -54,30 +70,8 @@
 }
 
 // ============================================================================
-// Click Indicator Animation (same pattern as download page)
+// Click Indicator Animation
 // ============================================================================
-
-.click-indicator {
-  pointer-events: none;
-
-  .pointer-icon {
-    width: 48px;
-    height: 48px;
-
-    svg {
-      width: 100%;
-      height: 100%;
-    }
-  }
-
-  .click-pulse {
-    width: 30px;
-    height: 30px;
-    top: -2px;
-    left: -2px;
-    opacity: 0;
-  }
-}
 
 // Step 1: Puzzle piece - mouse moves to target, clicks, snaps back
 .extension-puzzle-target {
@@ -199,119 +193,37 @@
 }
 
 // ============================================================================
-// Steps Slideshow (mirrored from download page)
+// Steps Slideshow: this page's look (css/pages/_steps-slideshow.scss has the rest)
 // ============================================================================
-
-// Instruction step container
-.instruction-step-container {
-  min-height: 200px;
-}
-
-// Steps slideshow — uses a grid stack so all slides overlap in the same cell,
-// making the container always the height of the tallest slide (no jitter).
-.steps-slideshow {
-  position: relative;
-
-  .steps-slideshow-slides {
-    display: grid;
-
-    > .step-slide {
-      grid-area: 1 / 1;
-      text-align: center;
-      visibility: hidden;
-      opacity: 0;
-      transition: opacity 0.35s ease-out;
-      display: flex;
-      flex-direction: column;
-
-      &.active {
-        visibility: visible;
-        opacity: 1;
-      }
-
-      .step-number-badge,
-      .step-title {
-        align-self: center;
-      }
-
-      // The last child (visual content area) grows to fill remaining space
-      // and centers its content vertically
-      > :last-child {
-        flex: 1;
-        display: flex;
-        flex-direction: column;
-        justify-content: center;
-      }
-    }
-  }
-}
 
 // Big step number badge
 .step-number-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   width: 56px;
   height: 56px;
-  border-radius: 50%;
   background: var(--omega-accent-fill);
   color: var(--omega-accent-ink);
   font-size: 1.5rem;
   font-weight: 700;
-  margin-bottom: 0.75rem;
 }
 
 // Step title
 .step-title {
   font-weight: 600;
-  margin-bottom: 1rem;
-}
-
-// Navigation bar
-.steps-slideshow-nav {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 1.25rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--bs-border-color);
 }
 
 // Progress dots
-.steps-dots {
-  display: flex;
-  gap: 8px;
-  align-items: center;
+.steps-dots .step-dot {
+  width: 10px;
+  height: 10px;
+  background: var(--bs-border-color);
+  transition: background 0.2s, transform 0.2s;
 
-  .step-dot {
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-    background: var(--bs-border-color);
-    border: none;
-    padding: 0;
-    cursor: pointer;
-    transition: background 0.2s, transform 0.2s;
-
-    &.active {
-      background: var(--bs-primary);
-      transform: scale(1.3);
-    }
-
-    &:hover:not(.active) {
-      background: var(--bs-secondary);
-    }
+  &.active {
+    background: var(--bs-primary);
+    transform: scale(1.3);
   }
-}
 
-// Slide fade-in animation
-@keyframes step-fade-in {
-  from {
-    opacity: 0;
-    transform: translateX(20px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
+  &:hover:not(.active) {
+    background: var(--bs-secondary);
   }
 }

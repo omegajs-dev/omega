@@ -1,19 +1,8 @@
 // Discount code logic for checkout
-import { state, formatCurrency } from './state.js';
+import { discountText } from '@omega.js/client/modules/price-text.js';
+import { state } from './state.js';
 import { validateDiscountCode } from './api.js';
-
-/**
- * What a validated code takes off, in its own shape: the server answers with a
- * `percent` OR an `amount`, never both. Reading only the percent is what made
- * a flat code announce itself as "undefined% off".
- * @param {object} result - the validate() body
- * @returns {string} e.g. "20% off" or "$10.00 off"
- */
-function describeDiscount(result) {
-  return result.percent > 0
-    ? `${result.percent}% off`
-    : `${formatCurrency(result.amount)} off`;
-}
+import { getCurrency } from '__main_assets__/js/libs/payment-config.js';
 
 /** Put the receipt back on full price, in both discount shapes. */
 function clearDiscount() {
@@ -50,11 +39,11 @@ export async function applyDiscountCode(code, updateUI) {
       // the summary prices against whichever the server actually issued
       state.discountCode = result.code;
       state.discountPercent = result.percent || 0;
-      state.discountAmount = result.amount || 0;
+      state.discountAmount = result.unitAmount || 0;
       // The server's own term for the code: the receipt prices the renewal
       // off it rather than assuming the discount rides forever
       state.discountDuration = result.duration || null;
-      state.discountUI = { loading: false, success: true, error: false, message: `Discount applied: ${describeDiscount(result)}` };
+      state.discountUI = { loading: false, success: true, error: false, message: `Discount applied: ${discountText(result, getCurrency())} off` };
     } else {
       clearDiscount();
       state.discountUI = { loading: false, success: false, error: true, message: 'Invalid discount code' };

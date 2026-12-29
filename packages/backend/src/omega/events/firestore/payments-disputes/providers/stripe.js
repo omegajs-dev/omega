@@ -1,6 +1,7 @@
 const moment = require('moment');
 
 const { redactTextForLog } = require('../../../../helpers/log-redaction.js');
+const { currencyOf, moneyOf } = require('../../../../libraries/payment/money.js');
 const StripeLib = require('../../../../libraries/payment/providers/stripe.js');
 const fetchFailure = require('../../../../libraries/payment/fetch-failure.js');
 const isAlreadyGone = require('../../../../libraries/payment/provider-errors.js');
@@ -19,7 +20,7 @@ const { instanceEnv } = require('../../../../libraries/env.js');
  * that fits. Its money goes back, so a guess would refund somebody else.
  *
  * If alert.chargeId is present (Chargeblast alert.updated), it is that charge or none. Else
- * search by amount + card last4 + ±2 day window, and the payment intent if the alert has one.
+ * search by amount, currency, card last4, ±2 day window, and the payment intent if there is one.
  *
  * @param {object} alert - Normalized alert data
  * @param {object} ctx - Assistant instance
@@ -39,8 +40,7 @@ async function searchAndMatch(alert, ctx) {
     return resolveMatchFromCharge({ charge, method: 'charge-id', stripe, ctx });
   }
 
-  // Search charges by amount + date range + card last4
-  const amountCents = Math.round(alert.amount * 100);
+  // Search charges by amount + currency + date range + card last4
   const alertDate = moment.utc(alert.transactionDate);
 
   if (!alertDate.isValid()) {
@@ -50,11 +50,11 @@ async function searchAndMatch(alert, ctx) {
   const start = alertDate.clone().subtract(2, 'days').unix();
   const end = alertDate.clone().add(2, 'days').unix();
 
-  ctx.log(`Searching charges: amount=${amountCents} cents, range=${moment.unix(start).format('YYYY-MM-DD')} to ${moment.unix(end).format('YYYY-MM-DD')}, last4=${alert.card.last4}`);
+  ctx.log(`Searching charges: amount=${moneyOf(alert)}, range=${moment.unix(start).format('YYYY-MM-DD')} to ${moment.unix(end).format('YYYY-MM-DD')}, last4=${alert.card.last4}`);
 
   const charges = await stripe.charges.search({
     limit: 100,
-    query: `amount:${amountCents} AND created>${start} AND created<${end} AND payment_method_details.card.last4:"${alert.card.last4}"`,
+    query: `amount:${alert.unitAmount} AND currency:"${currencyOf(alert).toLowerCase()}" AND created>${start} AND created<${end} AND payment_method_details.card.last4:"${alert.card.last4}"`,
   });
 
   // The status is read off the answer, since the search filters by a cached one. The field
@@ -90,7 +90,10 @@ async function searchAndMatch(alert, ctx) {
 async function processDispute(match, alert, ctx) {
   const stripe = StripeLib.init({ env: instanceEnv(ctx.omega) });
 
-  const amountCents = Math.round(alert.amount * 100);
+  // An alert in another currency than its charge, by its own word or by the brand's, has a
+  // number that says nothing of the charge: what is left of that goes back whole
+  const back = currencyOf(alert) === match.left.currency ? alert : match.left;
+
   const result = {
     refundId: null,
     amountRefunded: null,
@@ -108,17 +111,17 @@ async function processDispute(match, alert, ctx) {
       // etc.). Stripe caches the response for 24 hours.
       const refund = await stripe.refunds.create({
         charge: match.chargeId,
-        amount: amountCents,
+        amount: back.unitAmount,
       }, {
         idempotencyKey: `omega-dispute-refund-${match.chargeId}`,
       });
 
       result.refundId = refund.id;
-      result.amountRefunded = amountCents;
-      result.currency = refund.currency;
+      result.amountRefunded = back.unitAmount;
+      result.currency = match.left.currency;
       result.refundStatus = 'success';
 
-      ctx.log(`Refund success: refundId=${refund.id}, amount=${amountCents}, charge=${match.chargeId}`);
+      ctx.log(`Refund success: refundId=${refund.id}, amount=${moneyOf(back)}, charge=${match.chargeId}`);
     } catch (e) {
       result.refundStatus = 'failed';
       result.errors.push(`Refund failed: ${e.message}`);
@@ -232,6 +235,11 @@ async function resolveMatchFromCharge({ charge, method, stripe, ctx }) {
   return {
     method: method,
     chargeId: charge.id,
+    // What of the charge has not gone back yet, in the charge's own currency
+    left: {
+      unitAmount: charge.amount - (charge.amount_refunded || 0),
+      currency: charge.currency.toUpperCase(),
+    },
     invoiceId: invoiceId,
     subscriptionId: subscriptionId,
     customerId: customerId,

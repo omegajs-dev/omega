@@ -14,6 +14,9 @@ const { callText } = require('../../../lib/key-permissions.js');
 
 const SENTRY_API_BASE = 'https://sentry.io/api/0';
 
+// A list narrowed to the slugs asked for: whole, it comes in pages of 100
+const bySlug = (slugs) => `query=${encodeURIComponent(slugs.map((slug) => `slug:${slug}`).join(' '))}`;
+
 class SentryAPI {
   constructor(options = {}) {
     const { env = process.env } = options;
@@ -69,30 +72,41 @@ class SentryAPI {
     return this.makeRequest('/organizations/');
   }
 
-  /** Teams in the organization. */
-  async getTeams(orgSlug) {
-    return this.makeRequest(`/organizations/${orgSlug}/teams/`);
+  /** The organization's teams of these slugs. */
+  async getTeams(orgSlug, slugs) {
+    return this.makeRequest(`/organizations/${orgSlug}/teams/?${bySlug(slugs)}`);
   }
 
-  async createTeam(orgSlug, slug) {
+  async createTeam(orgSlug, { slug, name }) {
     return this.makeRequest(`/organizations/${orgSlug}/teams/`, {
       method: 'POST',
-      body: JSON.stringify({ slug }),
+      body: JSON.stringify({ slug, name }),
     });
   }
 
-  /**
-   * Projects in the organization (first 100 — slugs are matched exactly,
-   * and a colliding create on a beyond-page project 409s honestly).
-   */
-  async getProjects(orgSlug) {
-    return this.makeRequest(`/organizations/${orgSlug}/projects/?per_page=100`);
+  async updateTeam(orgSlug, slug, { name }) {
+    return this.makeRequest(`/teams/${orgSlug}/${slug}/`, {
+      method: 'PUT',
+      body: JSON.stringify({ name }),
+    });
+  }
+
+  /** The organization's projects of these slugs. */
+  async getProjects(orgSlug, slugs) {
+    return this.makeRequest(`/organizations/${orgSlug}/projects/?${bySlug(slugs)}`);
   }
 
   async createProject(orgSlug, teamSlug, { name, slug, platform }) {
     return this.makeRequest(`/teams/${orgSlug}/${teamSlug}/projects/`, {
       method: 'POST',
       body: JSON.stringify({ name, slug, platform }),
+    });
+  }
+
+  async updateProject(orgSlug, slug, { name }) {
+    return this.makeRequest(`/projects/${orgSlug}/${slug}/`, {
+      method: 'PUT',
+      body: JSON.stringify({ name }),
     });
   }
 

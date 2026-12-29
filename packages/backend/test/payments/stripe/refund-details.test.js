@@ -47,7 +47,7 @@ describe('Stripe getRefundDetails() reads the charge Stripe answered for', () =>
       return Stripe.getRefundDetails(charge(999, 'requested_by_customer'), { raw: envelope(99999, 'fraudulent'), eventType: 'charge.refunded', resourceType: 'charge', ctx });
     });
 
-    assert.strictEqual(details.amount, '9.99', 'The amount comes off the fetched charge');
+    assert.strictEqual(details.unitAmount, 999, 'The amount comes off the fetched charge');
     assert.strictEqual(details.currency, 'USD', 'The currency comes off the fetched charge');
     assert.strictEqual(details.reason, 'requested_by_customer', 'The reason comes off the fetched charge');
     assert.deepStrictEqual(stripe.called('charges.retrieve'), [], 'A charge already in hand is not fetched again');
@@ -66,7 +66,7 @@ describe('Stripe getRefundDetails() reads the charge Stripe answered for', () =>
       return Stripe.getRefundDetails(subscription, { raw: envelope(99999, 'fraudulent'), eventType: 'charge.refunded', resourceType: 'subscription', records, ctx });
     });
 
-    assert.strictEqual(details.amount, '9.99', 'The amount is Stripe\'s, not the envelope\'s');
+    assert.strictEqual(details.unitAmount, 999, 'The amount is Stripe\'s, not the envelope\'s');
     assert.strictEqual(details.currency, 'USD', 'And so is the currency');
     assert.strictEqual(details.reason, 'requested_by_customer', 'And the reason, off the refunds placement listed');
     assert.deepStrictEqual(stripe.calls, [], 'The charge in hand is not read again');
@@ -91,7 +91,7 @@ describe('Stripe getRefundDetails() reads the charge Stripe answered for', () =>
   test('an-unrefunded-charge-reports-no-amount', async () => {
     const details = Stripe.toRefundDetails({ id: CHARGE_ID, object: 'charge', currency: 'eur' });
 
-    assert.strictEqual(details.amount, null, 'Nothing came back, so no amount is reported');
+    assert.strictEqual(details.unitAmount, null, 'Nothing came back, so no amount is reported');
     assert.strictEqual(details.currency, 'EUR', 'The charge\'s own currency still comes through');
     assert.strictEqual(details.reason, null, 'And no reason is invented');
   });

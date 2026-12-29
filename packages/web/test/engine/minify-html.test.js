@@ -10,6 +10,7 @@
 const cheerio = require('cheerio');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/web/test');
 const { minifyHtml } = require('../../dist/minify-html.js');
@@ -153,7 +154,7 @@ describe('minify-html', () => {
     assert.ok(out.includes('rel=preconnect'), 'the preconnect ships');
     assert.ok(out.includes('setAttribute("data-omega-motion","true")'), 'the motion stamp ships, minified');
     assert.ok(out.includes('first-paint.js'), 'the module script ships');
-    assert.ok(out.includes('<!-- not a comment -->'), 'a comment-shaped string inside a script body is script text');
+    assert.strictEqual(vm.runInNewContext(`${cheerio.load(out)('script').last().text()}\nmarker`), '<!-- not a comment -->', 'a comment-shaped string inside a script body is script text');
     assert.ok(!out.includes('Analytics origins'), 'the ordinary comments are still eaten');
   });
 

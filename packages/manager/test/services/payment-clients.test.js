@@ -43,7 +43,7 @@ describe('payment-clients', () => {
     for (const [interval, unit] of PAYPAL_UNITS) {
       const { api, sent } = recordingPayPal();
 
-      await api.createPlan({ productId: 'PROD-1', name: `Plus (${interval})`, interval, amount: 9.5 });
+      await api.createPlan({ productId: 'PROD-1', name: `Plus (${interval})`, interval, unitAmount: 950, currency: 'USD' });
 
       assert.deepStrictEqual(sent.map(({ method, path }) => [method, path]), [['POST', '/v1/billing/plans']]);
       assert.deepStrictEqual(sent[0].body.billing_cycles, [{
@@ -60,7 +60,7 @@ describe('payment-clients', () => {
     for (const [interval, unit] of PAYPAL_UNITS) {
       const { api, sent } = recordingPayPal();
 
-      await api.createPlan({ productId: 'PROD-1', name: `Plus (${interval})`, interval, amount: 20, trialDays: 14 });
+      await api.createPlan({ productId: 'PROD-1', name: `Plus (${interval})`, interval, unitAmount: 2000, currency: 'USD', trialDays: 14 });
 
       assert.deepStrictEqual(sent[0].body.billing_cycles, [
         {
@@ -84,15 +84,15 @@ describe('payment-clients', () => {
   test('paypal createPlan: an unknown cadence throws and mints nothing', async () => {
     const { api, sent } = recordingPayPal();
 
-    await assert.rejects(api.createPlan({ productId: 'PROD-1', name: 'Plus', interval: 'fortnightly', amount: 10 }), { message: 'Unknown cadence "fortnightly"' });
+    await assert.rejects(api.createPlan({ productId: 'PROD-1', name: 'Plus', interval: 'fortnightly', unitAmount: 1000, currency: 'USD' }), { message: 'Unknown cadence "fortnightly"' });
     assert.deepStrictEqual(sent, [], 'no plan reaches PayPal on a guessed unit');
   });
 
-  test('stripe createRecurringPrice: each cadence\'s unit, in cents', async () => {
+  test('stripe createRecurringPrice: each cadence\'s unit, the amount as it is', async () => {
     const { api, sent } = recordingStripe();
 
     for (const [interval] of PAYPAL_UNITS) {
-      await api.createRecurringPrice('prod_1', 12.34, interval);
+      await api.createRecurringPrice('prod_1', 1234, interval, 'USD');
     }
 
     assert.deepStrictEqual(sent, ['day', 'week', 'month', 'year'].map((unit) => ({
@@ -106,7 +106,7 @@ describe('payment-clients', () => {
   test('stripe createRecurringPrice: an unknown cadence throws and creates nothing', async () => {
     const { api, sent } = recordingStripe();
 
-    await assert.rejects(api.createRecurringPrice('prod_1', 10, 'once'), { message: 'Unknown cadence "once"' });
+    await assert.rejects(api.createRecurringPrice('prod_1', 1000, 'once', 'USD'), { message: 'Unknown cadence "once"' });
     assert.deepStrictEqual(sent, [], 'no price reaches Stripe on a guessed unit');
   });
 });

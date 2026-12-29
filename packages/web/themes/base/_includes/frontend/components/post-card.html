@@ -13,7 +13,7 @@
       {%- assign _mono_source = _p.post.categories[0] | default: _p.post.title -%}
       <span class="omega-post-card__monogram" aria-hidden="true">{{ _mono_source | slice: 0 | upcase }}</span>
     {%- elsif _p.post.image -%}
-      <img src="{{ site.omega.placeholder.src }}" data-lazy="@src {{ _p.post.image }}" alt="{{ _p.post.title }}">
+      {%- omega_image _p.post.image, alt=_p.post.title -%}
     {%- else -%}
       {%- omega_post _p.post.id, "image-tag", class="" -%}
     {%- endif -%}

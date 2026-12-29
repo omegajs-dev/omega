@@ -30,7 +30,7 @@ function order(provider, overrides) {
     unified: {
       product: { id: 'launch-kit', name: 'Starter Library' },
       status: 'completed',
-      payment: { provider: provider, orderId: '_test-order-refundability', resourceId: '8f783fa6', price: 49.99 },
+      payment: { provider: provider, orderId: '_test-order-refundability', resourceId: '8f783fa6', unitAmount: 4999, currency: 'USD' },
     },
     requests: { cancellation: null, refund: null },
     metadata: { created: stamp(nowUNIX) },
@@ -67,7 +67,7 @@ describe('Coinbase Commerce refunds: the explicit unsupported path', () => {
       unified: {
         product: { id: 'launch-kit', name: 'Starter Library' },
         status: 'completed',
-        payment: { provider: 'coinbase', orderId: '_test-order-refundability', resourceId: '8f783fa6', price: 49.99 },
+        payment: { provider: 'coinbase', orderId: '_test-order-refundability', resourceId: '8f783fa6', unitAmount: 4999, currency: 'USD' },
       },
     }));
 

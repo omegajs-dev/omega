@@ -2,7 +2,11 @@
  * Chargebee intent provider
  * Creates Chargebee Hosted Page sessions for subscription and one-time purchases
  */
+const { chargebeeItemPriceId } = require('@omega.js/config');
+const { moneyText } = require('@omega.js/config/amounts');
 const { instanceEnv } = require('../../../../libraries/env.js');
+const { couponIdOf } = require('../../../../libraries/payment/discount-codes.js');
+const { brandCurrency } = require('../../../../libraries/payment/money.js');
 const isAlreadyGone = require('../../../../libraries/payment/provider-errors.js');
 const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
 
@@ -57,8 +61,7 @@ async function createSubscriptionCheckout({ uid, orderId, product, productId, fr
     throw new Error(`No Chargebee item ID configured for product ${productId}`);
   }
 
-  // Deterministic item price ID: {itemId}-{frequency}
-  const itemPriceId = `${chargebeeItemId}-${frequency}`;
+  const itemPriceId = chargebeeItemPriceId(chargebeeItemId, frequency, brandCurrency(ctx.omega?.config));
 
   // NOTE: subscription[meta_data] is NOT supported by Chargebee's hosted page checkout.
   // We use pass_thru_content to carry our UID/orderId through the checkout flow,
@@ -100,18 +103,18 @@ async function createSubscriptionCheckout({ uid, orderId, product, productId, fr
  * Create a Chargebee Hosted Page for a one-time charge
  */
 async function createOneTimeCheckout({ uid, orderId, product, productId, metaData, chargebeeCouponId, confirmationUrl, cancelUrl, ctx }) {
-  const price = product.prices?.once;
+  const unitAmount = product.unitAmount?.once;
+  const currency = brandCurrency(ctx.omega?.config);
 
-  if (!price) {
+  if (!unitAmount) {
     throw new Error(`No one-time price configured for product ${productId}`);
   }
 
-  // Amount in cents
-  const amountCents = Math.round(price * 100);
-
   const params = {
+    // A site that sells in several currencies refuses a charge that names none
+    currency_code: currency,
     charges: {
-      amount: [amountCents],
+      amount: [unitAmount],
       description: [product.name || productId],
     },
     redirect_url: confirmationUrl,
@@ -124,7 +127,7 @@ async function createOneTimeCheckout({ uid, orderId, product, productId, metaDat
     params.coupon_ids = [chargebeeCouponId];
   }
 
-  ctx.log(`Chargebee one-time checkout: amount=${amountCents}, productId=${productId}, uid=${uid}, coupon=${chargebeeCouponId || 'none'}`);
+  ctx.log(`Chargebee one-time checkout: amount=${moneyText(unitAmount, currency)}, productId=${productId}, uid=${uid}, coupon=${chargebeeCouponId || 'none'}`);
 
   const result = await ChargebeeLib.request('/hosted_pages/checkout_one_time_for_items', {
     env: instanceEnv(ctx.omega),
@@ -137,17 +140,12 @@ async function createOneTimeCheckout({ uid, orderId, product, productId, metaDat
 
 /**
  * Resolve or create a Chargebee coupon for a discount code
- *
- * The id is deterministic, so the same code always finds the same coupon. Never change
- * its form: coupons live in a brand's Chargebee site would stop resolving.
  */
 async function resolveChargebeeCoupon(discount, ctx) {
   const env = instanceEnv(ctx.omega);
-  const isAmount = discount.amount > 0;
-  const currency = (ctx.omega?.config?.payment?.currency || 'USD').toUpperCase();
-  const couponId = isAmount
-    ? `BEM_${discount.code}_${discount.amount}AMTOFF_ONCE`
-    : `BEM_${discount.code}_${discount.percent}OFF_ONCE`;
+  const isFlat = discount.unitAmount > 0;
+  const currency = brandCurrency(ctx.omega?.config);
+  const couponId = couponIdOf(discount, currency);
 
   try {
     // Check if coupon already exists
@@ -168,11 +166,11 @@ async function resolveChargebeeCoupon(discount, ctx) {
       id: couponId,
       duration_type: 'one_time',
       apply_on: 'invoice_amount',
-      ...(isAmount
+      ...(isFlat
         ? {
-          name: `${discount.code} (${discount.amount.toFixed(2)} ${currency} off first payment)`,
+          name: `${discount.code} (${moneyText(discount.unitAmount, currency)} off first payment)`,
           discount_type: 'fixed_amount',
-          discount_amount: Math.round(discount.amount * 100),
+          discount_amount: discount.unitAmount,
           currency_code: currency,
         }
         : {

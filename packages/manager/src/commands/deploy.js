@@ -1,9 +1,9 @@
 /**
  * `omega deploy` at a brand root: the publish, fanned out over the targets.
  *
- * The order is the contract: every chosen target's config passes the check, the
- * brand inputs reach the targets, every target scaffolds its workflow, ONE
- * snapshot carries them all, the backend deploys alone, then the rest together.
+ * The order is the contract: every chosen target's config passes the check, a backend
+ * that would close its API is refused, the brand inputs reach the targets, every target
+ * scaffolds its workflow, ONE snapshot carries them all, the backend deploys alone, then the rest.
  * A failing backend stops the run unless --continue-on-error; a failing sibling
  * stops nobody, and the run exits 1. A backend's first deploy ends with the admin
  * accounts, which the live backend alone can make. The flags and each target's
@@ -11,31 +11,50 @@
  */
 const path = require('node:path');
 const chalk = require('chalk').default;
+const { listActionsSecrets } = require('@omega.js/devkit/actions-secrets');
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { readDeployRecord } = require('@omega.js/devkit/deploy-record');
 const { resolveDeployLane, dispatchRepo, resolveToken, deliverLane } = require('@omega.js/devkit/deploy');
 const { dryRunLine } = require('@omega.js/devkit/dry-run');
 const { shortSha } = require('@omega.js/devkit/github-api');
 const { signalExitCode, hearStop } = require('@omega.js/devkit/stop-signals');
-const { loadConfig, assertValidConfig } = require('@omega.js/config');
+const { loadConfig, assertValidConfig, composeTargetEnv, loadEnv, resolvedBrandHost, sourceRepo } = require('@omega.js/config');
+const { EDGE_KEY, enforcesEdgeKey, edgeKeys } = require('@omega.js/config/edge-key');
 
 const { runManage } = require('../manage.js');
 const { resolveBrandRoot, discoverTargets, loadBrand } = require('../lib/brand.js');
-const { resolveTargetRun, resolveTargetScaffold } = require('../lib/framework-bin.js');
+const { firstLine } = require('../lib/change.js');
+const { resolveTargetRun, resolveTargetScaffold, resolveTargetAddressCheck } = require('../lib/framework-bin.js');
 const { runCommand } = require('../lib/run-command.js');
 const { finishWith } = require('../lib/run-gates.js');
 const { targetEnv } = require('../lib/target-env.js');
 const { PICKER_FLAG, assertPickerFlags, selectTargets, buildForwardedFlags } = require('../lib/target-selection.js');
+const { deleteAtGitHub, outOfTheBrand, readKeySent } = require('../services/edge/lib/edge-rule.js');
+const { isNothingLive } = require('../services/edge/lib/live-key.js');
+
+/**
+ * Stop on a website that has two files with one address, by the check of its own framework.
+ *
+ * @param {object} entry - The website's discoverTargets entry.
+ * @param {object} options - `env`, the run's environment.
+ * @throws {Error} Naming the files, or why the framework could not be asked.
+ */
+function refuseSharedAddresses(entry, { env }) {
+  const run = resolveTargetAddressCheck(entry);
+  if (run.kind === 'error') throw new Error(run.detail);
+
+  run.refuseSharedAddresses(entry.path, { env });
+}
 
 /**
  * The first chosen target whose production config does not load, or is refused by the
- * check its own deploy starts with. Left out: a custom target, which has no config of
+ * checks its own deploy starts with. Left out: a custom target, which has no config of
  * omega's, and a backend on a shared cloud project, whose deploy steps aside.
  *
  * @param {object[]} selected - The chosen discoverTargets entries, in run order.
  * @param {object} options - Options.
  * @param {object} options.env - The run's environment.
- * @returns {{ name: string, message: string }|null} The target and why, or null when every config passes.
+ * @returns {{ name: string, message: string }|null} The target and why, or null when every one passes.
  */
 function refusedTarget(selected, { env }) {
   for (const entry of selected) {
@@ -47,9 +66,107 @@ function refusedTarget(selected, { env }) {
       if (entry.target === 'backend' && config.cloud?.shared === true) continue;
 
       assertValidConfig(errors);
+      if (entry.target === 'web') refuseSharedAddresses(entry, { env });
     } catch (error) {
       return { name: entry.name, message: error.message };
     }
+  }
+
+  return null;
+}
+
+/**
+ * Why a deploy that takes the edge key of the `.env` along would close the API: the backend turns
+ * away whoever brings none, while Cloudflare sends none of the line's values. A question
+ * Cloudflare does not answer costs one warning, and so does an API that nobody reaches yet.
+ *
+ * @param {object} config - The backend's production config.
+ * @param {string[]} keys - The values of the line.
+ * @param {object} options - `name`, the target's, `env`, the one `omega manage` would read, and
+ *   `fetch`, what asks the live backend.
+ * @returns {Promise<string|null>} Null when the deploy goes on.
+ */
+async function closedByKey(config, keys, { name, env, fetch }) {
+  const host = `api.${resolvedBrandHost(config)}`;
+
+  let answer;
+  try {
+    answer = await readKeySent(config, keys, { env });
+  } catch (error) {
+    console.warn(chalk.yellow(`⚠ ${name}: could not ask Cloudflare whether it sends the API a key of ${EDGE_KEY} (${error.cause?.code || firstLine(error)}), so the deploy goes on without knowing`));
+    return null;
+  }
+
+  const { sent, behind, fault } = answer;
+  if (sent) return null;
+
+  if (!behind && await isNothingLive({ brandConfig: config, options: { env, fetch } })) {
+    console.warn(chalk.yellow(`⚠ ${name}: nothing is live yet, so the deploy goes on, but the API answers nobody until npx omega manage has put ${host} behind Cloudflare`));
+    return null;
+  }
+
+  const closes = `This deploy would close the API to everybody: Cloudflare does not send ${host} a key of ${EDGE_KEY}`;
+  return fault
+    ? `${closes}, since ${fault.why}. ${fault.how}, run npx omega manage, then deploy again. To deploy before that, take ${EDGE_KEY} ${outOfTheBrand(config)}`
+    : `${closes}. Run npx omega manage, then deploy again`;
+}
+
+/**
+ * Why a deploy on GitHub's machines would take an edge key along that this computer does not
+ * have, and so cannot be asked about: the runner reads the copy among the repo's secrets.
+ *
+ * @param {object} config - The backend's production config.
+ * @param {object} options - `env`, the environment `omega manage` would read.
+ * @returns {string|null} Null when GitHub holds none, or does not say.
+ */
+function unseenKey(config, { env }) {
+  const repo = sourceRepo(config);
+  if (!repo) return null;
+
+  let names;
+  try {
+    names = listActionsSecrets({ repo: repo.slug, env });
+  } catch {
+    // The delivery and the secrets step name each fault of gh themselves
+    return null;
+  }
+
+  return names.includes(EDGE_KEY)
+    ? `This .env lacks the ${EDGE_KEY} that GitHub holds for ${repo.slug}, and the deploy would take that one along. Run npx omega manage, then deploy again. For a brand that is to have no key: ${deleteAtGitHub(config)}`
+    : null;
+}
+
+/**
+ * The first chosen backend whose deploy would close its API, or could without a word.
+ *
+ * @param {object[]} selected - The chosen discoverTargets entries, their configs checked.
+ * @param {object} options - Options.
+ * @param {string} options.brandRoot - The brand root being deployed.
+ * @param {object} options.env - The run's environment.
+ * @param {boolean} [options.direct] - Whether this machine publishes itself.
+ * @param {Function} [options.fetch] - What asks the live backend.
+ * @returns {Promise<{ name: string, message: string }|null>} As refusedTarget answers.
+ */
+async function closingTarget(selected, { brandRoot, env, direct, fetch }) {
+  for (const { name, path: targetDir, target } of selected.filter((entry) => entry.target === 'backend')) {
+    const { config } = loadConfig(targetDir, target, { environment: 'production', record: false, env });
+
+    if (!enforcesEdgeKey(config)) continue;
+
+    const { values } = composeTargetEnv({ targetDir, target, environment: 'production', env });
+    const keys = edgeKeys(values[EDGE_KEY]);
+
+    // The tokens as `omega manage` finds them, on a copy: `env` is still the shell's own here
+    const ownEnv = { ...env };
+    loadEnv(brandRoot, { environment: 'production', env: ownEnv });
+
+    let message = null;
+    if (keys.length > 0) {
+      message = await closedByKey(config, keys, { name, env: ownEnv, fetch });
+    } else if (!direct) {
+      message = unseenKey(config, { env: ownEnv });
+    }
+    if (message) return { name, message };
   }
 
   return null;
@@ -128,8 +245,8 @@ module.exports = async (options = {}) => {
 
   // ─── Every chosen target's config, before anything is written ──────────────
   // The backend deploys first and alone, so it would be live before the website
-  // or an app refused its own config.
-  const refused = refusedTarget(selected, { env });
+  // or an app refused its own config, or the website two files with one address.
+  const refused = refusedTarget(selected, { env }) || await closingTarget(selected, { brandRoot, env, direct: options.direct, fetch: options.fetch });
   if (refused) {
     console.error(chalk.red(`\n✗ ${refused.name}: ${refused.message}`));
     console.error(chalk.red('Nothing was pushed and nothing deployed.'));

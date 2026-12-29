@@ -11,6 +11,7 @@ const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
+const { SHARED_SCHEMA } = require('@omega.js/config/schema');
 
 const core = require('../src/core.js');
 
@@ -84,6 +85,21 @@ describe('core', () => {
     assert.strictEqual(result.options.tracesSampleRate, core.DEFAULTS.tracesSampleRate);
     assert.strictEqual(result.options.enabled, undefined, 'the role level never reaches Sentry.init');
     assert.strictEqual(result.options.providers, undefined, 'the providers block never reaches Sentry.init');
+  });
+
+  // One visit in a hundred, and as many of those an error ends
+  const REPLAY_RATES = ['replaysSessionSampleRate', 'replaysOnErrorSampleRate'];
+
+  test('a brand that sets no rate for recorded visits gets 1% for both', () => {
+    const { options } = core.resolveConfig(section({ dsn: DSN }), { isProduction: true });
+    assert.deepStrictEqual(REPLAY_RATES.map((key) => options[key]), [0.01, 0.01]);
+  });
+
+  test('the config\'s own description of each rate for recorded visits names the number a brand gets', () => {
+    for (const key of REPLAY_RATES) {
+      const { description } = SHARED_SCHEMA.find(({ path: at }) => at === `monitoring.providers.sentry.${key}`);
+      assert.ok(description.includes(`Defaults to ${core.DEFAULTS[key]}`), `${key}: ${description}`);
+    }
   });
 
   test('an explicit environment survives the gate that would have named it', () => {

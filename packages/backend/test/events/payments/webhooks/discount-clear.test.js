@@ -25,7 +25,7 @@ function claimedDiscount(resourceId) {
     valid: true,
     code: 'WINBACK50',
     percent: 50,
-    amount: 0,
+    unitAmount: 0,
     duration: 'once',
     source: 'winback',
     resourceId: resourceId,
@@ -71,7 +71,7 @@ describe('Webhook pipeline clears a discount the new subscription never claimed'
     assert.strictEqual(subscription.discount.valid, false, 'the old claim is no longer a discount');
     assert.strictEqual(subscription.discount.code, null, 'nothing names a coupon that ended with the old subscription');
     assert.strictEqual(subscription.discount.percent, 0, 'and it is worth nothing');
-    assert.strictEqual(subscription.discount.amount, 0, 'in either shape');
+    assert.strictEqual(subscription.discount.unitAmount, 0, 'in either shape');
     assert.strictEqual(subscription.discount.duration, null);
     assert.strictEqual(subscription.discount.source, null, 'source is the pitch gate: left at winback, this customer is never offered the save again');
     assert.strictEqual(subscription.discount.resourceId, null, 'and the stamp goes with it');

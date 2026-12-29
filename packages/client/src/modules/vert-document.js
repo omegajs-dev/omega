@@ -9,6 +9,8 @@
  * takes framework constants only, NEVER anything from vert data.
  */
 
+import { scriptJson } from './script-json.js';
+
 // Fixed postMessage vocabulary — the host and the document agree here
 export const MESSAGE_DIMENSIONS = 'omega-vert:set-dimensions';
 export const MESSAGE_CLICK = 'omega-vert:click';
@@ -295,8 +297,8 @@ export function renderVertDocument(options) {
   </a>
   <script>
     (function () {
-      var TARGET_ORIGIN = ${JSON.stringify(targetOrigin)};
-      var VERT_ID = ${JSON.stringify(id)};
+      var TARGET_ORIGIN = ${scriptJson(targetOrigin)};
+      var VERT_ID = ${scriptJson(id)};
       var card = document.getElementById('omega-vert');
 
       function post(message) {
@@ -306,7 +308,7 @@ export function renderVertDocument(options) {
 
       function reportDimensions() {
         var doc = document.documentElement;
-        post({ type: ${JSON.stringify(MESSAGE_DIMENSIONS)}, id: VERT_ID, width: doc.scrollWidth, height: Math.ceil(card.getBoundingClientRect().height) });
+        post({ type: ${scriptJson(MESSAGE_DIMENSIONS)}, id: VERT_ID, width: doc.scrollWidth, height: Math.ceil(card.getBoundingClientRect().height) });
       }
 
       window.addEventListener('load', reportDimensions);
@@ -316,7 +318,7 @@ export function renderVertDocument(options) {
       }
 
       card.addEventListener('click', function () {
-        post({ type: ${JSON.stringify(MESSAGE_CLICK)}, id: VERT_ID });
+        post({ type: ${scriptJson(MESSAGE_CLICK)}, id: VERT_ID });
       });
     })();
   </script>

@@ -2,12 +2,13 @@
  * Discount codes: the SSOT for all promo codes. A code is EITHER percent-based or
  * amount-based, the two shapes Stripe's coupons come in:
  *   - percent: Percentage off (1-100), Stripe's `percent_off`
- *   - amount: Flat DOLLARS off; Stripe's `amount_off` is CENTS, so every builder converts
+ *   - unitAmount: Flat amount off in the smallest unit of the brand's currency, Stripe's `amount_off`
  *   - duration: 'once' (first payment only)
  *   - eligible: Optional (user) => boolean, given a raw user doc or a User instance.
  *     If omitted, the code is valid for everyone.
  */
 const { User } = require('../../helpers/account.js');
+const { afterDiscount, moneyText } = require('@omega.js/config/amounts');
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const registry = require('./providers/index.js');
 
@@ -20,7 +21,7 @@ const DISCOUNT_CODES = {
   'SAVE10': { percent: 10, duration: 'once' },
   'FLASH20': { percent: 20, duration: 'once' },
   'GIFT15': { percent: 15, duration: 'once' },
-  'WELCOME10OFF': { amount: 10, duration: 'once' },
+  'WELCOME10OFF': { unitAmount: 1000, duration: 'once' },
 
   // Email campaigns (used by recurring sale seeds — restricted by audience)
   'UPGRADE15': {
@@ -59,7 +60,7 @@ const DISCOUNT_CODES = {
  * @param {string} code - The discount code (case-insensitive)
  * @param {object} [user] - User doc or User instance. If provided and the code has
  *   an eligible() function, eligibility is checked. If not provided, eligibility is skipped.
- * @returns {{ valid: boolean, code: string, percent?: number, amount?: number, duration?: string, reason?: string }}
+ * @returns {{ valid: boolean, code: string, percent?: number, unitAmount?: number, duration?: string, reason?: string }}
  */
 function validate(code, user) {
   const normalized = (code || '').trim().toUpperCase();
@@ -90,7 +91,7 @@ function validate(code, user) {
     valid: true,
     code: normalized,
     ...(entry.percent !== undefined && { percent: entry.percent }),
-    ...(entry.amount !== undefined && { amount: entry.amount }),
+    ...(entry.unitAmount !== undefined && { unitAmount: entry.unitAmount }),
     duration: entry.duration,
   };
 }
@@ -103,7 +104,7 @@ function validate(code, user) {
  * reader that assumed one would throw on it.
  *
  * @param {object} [discount] - A validate() result, a stored order's discount, or null
- * @returns {'percent'|'amount'|null}
+ * @returns {'percent'|'unitAmount'|null}
  */
 function promoShape(discount) {
   if (discount?.valid !== true) {
@@ -114,67 +115,52 @@ function promoShape(discount) {
     return 'percent';
   }
 
-  return discount.amount > 0 ? 'amount' : null;
+  return discount.unitAmount > 0 ? 'unitAmount' : null;
 }
 
 /**
- * Apply a validated discount to a charge amount.
+ * The id of the coupon a provider keeps for a discount. It is deterministic, so the same
+ * discount always finds the same coupon, and a flat one names its currency, the only one a
+ * coupon works in. Never change its form: a brand's coupons would stop resolving.
  *
- * The FIRST charge only — every code is `duration: 'once'`, so the renewal keeps
- * the full price and callers only ever hand this the amount being charged now.
- * Mirrors what a Stripe coupon does to the first invoice: `percent` is Stripe's
- * `percent_off`, `amount` its `amount_off` (in dollars here, not cents).
- *
- * @param {number} amount - The undiscounted charge (e.g., 99.99)
- * @param {object} [discount] - A validate() result, or null for no discount
- * @returns {number} The discounted charge, never below 0 (e.g., 84.99)
+ * @param {object} discount - A validate() result (or the save offer as one)
+ * @param {string} currency - What the brand sells in, in capital letters
+ * @returns {string} `BEM_WELCOME15_15OFF_ONCE`, `BEM_WELCOME10OFF_1000USDOFF_ONCE`
  */
-function applyToAmount(amount, discount) {
-  const base = Number(amount) || 0;
+function couponIdOf(discount, currency) {
+  const off = discount.unitAmount > 0 ? `${discount.unitAmount}${currency}` : discount.percent;
 
-  if (!discount || discount.valid === false) {
-    return base;
-  }
-
-  // `base * percent / 100`, in that order, is not a style choice: the callers this
-  // function was folded out of all associated it that way, and `base * (percent /
-  // 100)` differs by an ULP often enough to flip a half-cent rounding (a $0.05
-  // charge at 10% off rounds to $0.05 one way and $0.04 the other)
-  const off = discount.percent > 0
-    ? base * discount.percent / 100
-    : (discount.amount || 0);
-
-  return Math.max(0, parseFloat((base - off).toFixed(2)));
+  return `BEM_${discount.code}_${off}OFF_${(discount.duration || 'once').toUpperCase()}`;
 }
 
 /**
- * applyToAmount() with a 400 refusal in front of it for a provider whose
- * registry row takes no $0 charge. A product priced 0 is not this case: each
- * provider refuses it with its own "No price configured".
- *
- * @param {number} listPrice - The charge before any code
+ * What a code leaves of the FIRST charge, with a 400 refusal for a provider whose registry
+ * row takes no $0 charge. A product priced 0 is not this case: each provider refuses it
+ * with its own "No price configured".
+ * @param {number} unitAmount - The charge before any code, in the currency's smallest unit
  * @param {object} [discount] - A validate() result, or null for no discount
  * @param {object} options
  * @param {string} options.provider - The provider id, a registry row
+ * @param {string} options.currency - What the charge is in, for the refusal
  * @returns {number} The discounted charge, above zero unless the provider takes $0
  * @throws {Error} Coded 400 when the code leaves nothing the provider can charge
  */
-function chargeableAmount(listPrice, discount, { provider }) {
+function chargeableAmount(unitAmount, discount, { provider, currency }) {
   const capability = registry.paymentProvider(provider);
 
   if (!capability) {
     throw new Error(`No payment provider "${provider}" in the registry (libraries/payment/providers/index.js)`);
   }
 
-  const amount = applyToAmount(listPrice, discount);
+  const charge = afterDiscount(unitAmount, discount);
 
   // A priced product that discounts to nothing can only have got there through a
-  // code, since applyToAmount() returns the base untouched without one
-  if (!capability.acceptsZeroCharge && listPrice > 0 && amount <= 0) {
-    throw errorWithCode(`Discount code ${discount.code} covers the full $${Number(listPrice).toFixed(2)} price, so there is nothing for ${capability.name} to charge. Remove the code or choose another payment method.`, 400);
+  // code, since afterDiscount() returns the price untouched without one
+  if (!capability.acceptsZeroCharge && unitAmount > 0 && charge <= 0) {
+    throw errorWithCode(`Discount code ${discount.code} covers the full ${moneyText(unitAmount, currency)} price, so there is nothing for ${capability.name} to charge. Remove the code or choose another payment method.`, 400);
   }
 
-  return amount;
+  return charge;
 }
 
-module.exports = { validate, applyToAmount, chargeableAmount, promoShape, DISCOUNT_CODES };
+module.exports = { validate, chargeableAmount, promoShape, couponIdOf, DISCOUNT_CODES };

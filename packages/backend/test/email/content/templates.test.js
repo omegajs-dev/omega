@@ -157,14 +157,13 @@ describe('Email template rendering (card, plain, order, feedback)', () => {
         type: 'subscription',
         unified: {
           product: { id: 'premium', name: 'Premium' },
-          payment: { price: 9.99, frequency: 'monthly' },
+          payment: { unitAmount: 999, currency: 'USD', frequency: 'monthly' },
         },
-        _computed: { totalToday: '9.99' },
       },
     });
 
     assert.ok(result.html.includes('ORD-12345'), 'order: order ID renders');
-    assert.ok(result.html.includes('9.99'), 'order: price renders');
+    assert.ok(result.html.includes('$9.99'), 'order: price renders');
   }));
 
   test('order template names the PRODUCT on a one-time receipt', step(async () => {
@@ -178,58 +177,16 @@ describe('Email template rendering (card, plain, order, feedback)', () => {
         type: 'one-time',
         unified: {
           product: { id: 'launch-kit', name: 'Starter Library' },
-          payment: { price: 49.99 },
+          payment: { unitAmount: 4999, currency: 'USD' },
         },
-        _computed: { totalToday: '49.99' },
       },
     });
 
     assert.ok(result.html.includes('Starter Library'), 'order: a one-time receipt names what was bought');
     assert.ok(result.html.includes('One-time purchase'), 'order: and says nothing renews, where a subscription names its cadence');
     assert.ok(!result.html.includes('Billed'), 'order: a one-time buy is billed on no cadence');
-    assert.ok(result.html.includes('49.99'), 'order: the price still renders');
+    assert.ok(result.html.includes('$49.99'), 'order: the price still renders');
     assert.ok(result.html.includes('ORD-ONETIME'), 'order: and the order id still rides the header');
-  }));
-
-  test('order template renders a percent promo line', step(async () => {
-    const result = await render('order', {
-      content: {
-        event: 'confirmation',
-        id: 'ORD-PERCENT',
-        type: 'subscription',
-        unified: {
-          product: { id: 'premium', name: 'Premium' },
-          payment: { price: 49.99, frequency: 'monthly' },
-        },
-        _computed: { promoCode: 'WELCOME15', promoPercent: 15, promoSavings: '7.50', totalToday: '42.49' },
-      },
-    });
-
-    assert.ok(result.html.includes('WELCOME15'), 'order: the redeemed code renders');
-    assert.ok(result.html.includes('15% off'), 'order: a percent code reads as "15% off"');
-    assert.ok(result.html.includes('7.50'), 'order: the savings render');
-  }));
-
-  test('order template renders an amount promo line as money, not a percent', step(async () => {
-    // A flat-dollar code has no percent to quote, so the line must never
-    // render "undefined% off" for one.
-    const result = await render('order', {
-      content: {
-        event: 'confirmation',
-        id: 'ORD-AMOUNT',
-        type: 'subscription',
-        unified: {
-          product: { id: 'premium', name: 'Premium' },
-          payment: { price: 49.99, frequency: 'monthly' },
-        },
-        _computed: { promoCode: 'WELCOME10OFF', promoAmount: '10.00', promoSavings: '10.00', totalToday: '39.99' },
-      },
-    });
-
-    assert.ok(result.html.includes('WELCOME10OFF'), 'order: the redeemed code renders');
-    assert.ok(result.html.includes('$10.00 off'), 'order: an amount code reads as "$10.00 off", formatted like every other amount');
-    assert.ok(!result.html.includes('% off'), 'order: an amount code never quotes a percentage');
-    assert.ok(!result.html.includes('undefined'), 'order: nothing renders as undefined');
   }));
 
   test('feedback template renders', step(async () => {

@@ -1,20 +1,24 @@
 /**
- * `omega test --scope=all` on a backend target, against a REAL emulator: the one
- * suite here that boots one, through the verb, for a scratch target of its own whose
+ * `omega test --scope=all` on a backend target, against a REAL emulator: the
+ * verb boots it, for a scratch target of its own whose
  * config pins free ports under the ephemeral range, never the classic ones. Two target
  * suites record what each saw into the target, a third writes events while the functions
- * load again, a fourth runs a second `omega test` that adopts the running emulator, one
- * framework suite runs after them, the run happens once, and each case reads it.
+ * load again, one framework suite runs after them, the run happens once, and each case
+ * reads it. The last case is a run in a target whose `omega emulator` is up.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, before, marked, freePorts, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
-const { EMULATORS, backendTarget, runVerb } = require('../../lib/_backend-target.js');
+const { describe, test, before, marked, start, freePorts, suiteTimeout, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
+const { EMULATORS, backendTarget, runVerb, childEnv } = require('../../lib/_backend-target.js');
+const { distFile, changedCli } = require('../../lib/_firebase-stand-in.js');
 
-// An emulator boot, the seed, three suites and a second verb adopting the boot: several spawn timeouts.
-// The hook that awaits the run has one more, so the run's own limit ends first.
-const EMULATOR_TIMEOUT = SPAWN_TIMEOUT * 9;
+// An emulator boot, the seed and three suites: several spawn timeouts. The hook that awaits
+// the run has one more, so the run's own limit ends first.
+const EMULATOR_TIMEOUT = SPAWN_TIMEOUT * 7;
+
+// The hook at eight spawns and the case that joins an emulator at nine, so each ends on its own verdict first
+suiteTimeout(1_080_000);
 
 // The persona the target's hook adds to the seed.
 const HOOK_PERSONA = { id: 'runner-probe', uid: '_test-runner-probe' };
@@ -31,7 +35,7 @@ export default () => ({
   ],
   async setup({ admin }) {
     fs.appendFileSync(path.join(import.meta.dirname, '..', 'setup-runs.txt'), \`\${process.pid}\\n\`);
-    await admin.firestore().doc('runner/setup').set({ ran: true });
+    await admin.firestore().doc('runner/setup').set({ owner: null, ran: true });
   },
 });
 `;
@@ -147,7 +151,7 @@ test('events are made while the functions load again', { timeout: SPAWN_TIMEOUT 
   const sent = [];
   const send = async () => {
     sent.push(\`ping-\${sent.length}\`);
-    await admin.firestore().collection('pings').doc(sent.at(-1)).set({ sent: true });
+    await admin.firestore().collection('pings').doc(sent.at(-1)).set({ owner: null, sent: true });
   };
   const lost = () => sent.filter((id) => !came().includes(id));
   const allCame = () => t.waitFor(() => { if (lost().length > 0) throw new Error(\`\${lost()} never came\`); }, { timeout: SPAWN_TIMEOUT / 2 });
@@ -174,41 +178,38 @@ const FRAMEWORK_CASE = 'strips-script-tags';
 // The line each emulator boot of the verb prints.
 const BOOT_LINE = 'Starting Firebase emulator...';
 
-// The one suite the adopting run carries: it records its pid, the setup pids
-// it found before it ran, and who `http.as('basic')` signed in as on that run's keys.
-const PROBE_SUITE = `const fs = require('node:fs');
+// The one suite of a run that joins an emulator: it records its ports, the setups before
+// it, and who `http.as('basic')` signed in as on that run's keys.
+const JOINED_SUITE = `const fs = require('node:fs');
 const path = require('node:path');
 const { test, emulator } = require('@omega.js/backend/test');
 
-const ROOT = path.join(__dirname, '..', '..');
-const setupPids = fs.readFileSync(path.join(ROOT, 'setup-runs.txt'), 'utf8').split('\\n').filter(Boolean);
+const ROOT = path.join(__dirname, '..');
+const setups = fs.readFileSync(path.join(ROOT, 'setup-runs.txt'), 'utf8').split('\\n').filter(Boolean).length;
 
-test('the adopting run records what its file saw', async () => {
-  const { http, accounts } = await emulator();
+test('the joined run records what its file saw', async () => {
+  const { http, accounts, config } = await emulator();
   const signedIn = (await http.as('basic').get('omega/test/authenticate')).data.user.auth.uid;
-  fs.writeFileSync(path.join(ROOT, 'adopt-facts.json'), JSON.stringify({ pid: process.pid, setupPids, basic: { seeded: accounts.basic.uid, signedIn } }));
+  fs.writeFileSync(path.join(ROOT, 'joined.json'), JSON.stringify({ ports: config.emulatorPorts, setups, seeded: accounts.basic.uid, signedIn }));
 });
 `;
 
-// Last in the outer run, so no outer file meets the second seed: a second
-// `omega test` in the same target while the first one's emulator is up.
-const ADOPT_SUITE = `const fs = require('node:fs');
-const path = require('node:path');
-const { test, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
-const { runVerb } = require(${JSON.stringify(path.join(__dirname, '..', '..', 'lib', '_backend-target.js'))});
+// A target suite that passes, and leaves a document behind that names nobody.
+const OWNERLESS_SUITE = `const { test, emulator } = require('@omega.js/backend/test');
 
-const ROOT = path.join(__dirname, '..', '..');
-
-test('a second omega test runs in the target', { timeout: SPAWN_TIMEOUT * 3 }, async () => {
-  const result = await runVerb(ROOT, ['test/adopt-probe'], { timeout: SPAWN_TIMEOUT * 2 });
-  fs.writeFileSync(path.join(ROOT, 'adopt.json'), JSON.stringify(result));
+test('a note is stored with no owner', async () => {
+  const { firestore } = await emulator();
+  await firestore.set('notes/first', { text: 'Hello' });
 });
 `;
+
+// The verb's CLI, its watch of the framework's own source off: the functions load again on every save there.
+const UNWATCHED_CLI = changedCli(`require(${distFile('cli/commands/watch.js')}).prototype.startBackground = () => null;`);
 
 describe('omega test on a backend target, against a real emulator', () => {
   let run;
 
-  // One target with the hook, three recording suites and the adopting one, run once; its cases read the one run.
+  // One target with the hook and three recording suites, run once; its cases read the one run.
   before(async () => {
     const pins = await freePorts(EMULATORS);
     const dir = backendTarget({
@@ -216,8 +217,6 @@ describe('omega test on a backend target, against a real emulator', () => {
       'test/_init.js': INIT_HOOK,
       ...Object.fromEntries(FILES.map((name) => [`test/runner-facts/${name}.test.js`, FACTS_SUITE(name, pins)])),
       'test/runner-facts/reload.test.js': RELOAD_SUITE,
-      'test/runner-facts/z-adopt.test.js': ADOPT_SUITE,
-      'test/adopt-probe/probe.test.js': PROBE_SUITE,
     }, { ports: pins });
     const result = await runVerb(dir, ['--scope=all', 'test/runner-facts', FRAMEWORK_SUITE], { timeout: EMULATOR_TIMEOUT });
     // A record a suite never wrote reads null, and the case naming it fails with the run's output.
@@ -231,8 +230,6 @@ describe('omega test on a backend target, against a real emulator', () => {
       facts: Object.fromEntries(FILES.map((name) => [name, record(`facts-${name}.json`)])),
       listening: Object.fromEntries(FILES.map((name) => [name, record(`listening-${name}.json`)])),
       reload: record('reload.json'),
-      adopt: record('adopt.json'),
-      adoptFacts: record('adopt-facts.json'),
       setupPids: fs.existsSync(setupFile) ? fs.readFileSync(setupFile, 'utf8').split('\n').filter(Boolean) : [],
     };
   }, { timeout: EMULATOR_TIMEOUT + SPAWN_TIMEOUT });
@@ -299,25 +296,37 @@ describe('omega test on a backend target, against a real emulator', () => {
     }
   });
 
-  test('a second omega test adopts the running emulator through the ports file, seeds it once and runs its suite through the kit', () => {
-    const { result, adopt, adoptFacts, setupPids } = run;
-    assert.notStrictEqual(adopt, null, `the adopting suite ran\n${result.output}`);
-    assert.strictEqual(adopt.status, 0, adopt.output);
-    assert.ok(adopt.output.includes('Running tests against EXISTING emulator'), `the second run adopted the first one's emulator\n${adopt.output}`);
-    assert.strictEqual(adopt.output.includes('Starting emulator and running tests'), false, `and booted none of its own\n${adopt.output}`);
-    assert.match(adopt.output, /^1 passed, 0 failed/m, 'the kit ran its one suite');
-
-    assert.notStrictEqual(adoptFacts, null, `the adopting run's suite ran\n${adopt.output}`);
-    assert.notStrictEqual(adoptFacts.pid, adopt.pid, 'its suite runs outside the verb\'s process');
-    const seededBefore = adoptFacts.setupPids.filter((pid) => pid === String(adopt.pid));
-    assert.strictEqual(seededBefore.length, 1, `it seeded and ran the setup once before its suite\n${adopt.output}`);
-    assert.strictEqual(setupPids.filter((pid) => pid === String(adopt.pid)).length, 1, 'and never again');
-    assert.strictEqual(adoptFacts.basic.signedIn, adoptFacts.basic.seeded, 'its suite signs in as basic on the keys its own seed wrote');
-  });
-
   test('a Firestore event made while the functions load again still reaches its function, where npm has no registry to reach', () => {
     const { result, reload } = run;
     assert.notStrictEqual(reload, null, `the reloading suite ran\n${result.output}`);
     assert.deepStrictEqual(reload.lost, [], `none of the ${reload.sent} events is lost`);
+  });
+});
+
+describe('omega test in a target whose omega emulator is up', () => {
+  test('it joins that emulator, starts none, and seeds it once before its suite; a suite that leaves a document with no owner fails the next run', { timeout: SPAWN_TIMEOUT * 9 }, async (t) => {
+    // Every port of the stack pinned, so it takes none that a developer's own looks for
+    const ports = await freePorts([...EMULATORS, 'hub', 'logging', 'eventarc', 'tasks', 'websocket'], { apart: 5 });
+    const dir = backendTarget({ 'cli.js': UNWATCHED_CLI, 'test/_init.js': INIT_HOOK, 'test/joined.test.js': JOINED_SUITE, 'test/ownerless.test.js': OWNERLESS_SUITE }, { ports });
+    // As a person types them: `omega emulator` is no test, and the test verb alone knows that it is one
+    const typed = { OMEGA_TEST_PORTS: undefined };
+    const up = start(process.execPath, ['cli.js', 'emulator', '--no-https', '--no-seed'], { cwd: dir, env: childEnv(typed), detached: true, timeout: SPAWN_TIMEOUT * 8 });
+    // Asked once and waited for: the verb takes its stack down itself
+    t.after(() => { up.child.kill('SIGTERM'); return up.done; });
+    await t.waitFor(() => assert.match(up.output(), /Emulator ready/), { timeout: SPAWN_TIMEOUT * 3, interval: 200 });
+
+    const { status, output } = await runVerb(dir, ['test/joined.test.js'], { env: typed, timeout: SPAWN_TIMEOUT * 2 });
+
+    assert.strictEqual(status, 0, output);
+    assert.ok(output.includes('Running tests against EXISTING emulator'), output);
+    assert.strictEqual(output.includes(BOOT_LINE), false, output);
+    const { seeded, ...saw } = JSON.parse(fs.readFileSync(path.join(dir, 'joined.json'), 'utf8'));
+    assert.deepStrictEqual(saw, { ports, setups: 1, signedIn: seeded });
+
+    const next = await runVerb(dir, ['test/ownerless.test.js'], { env: typed, timeout: SPAWN_TIMEOUT * 2 });
+
+    assert.ok(marked(next.output, '✓', 'a note is stored with no owner'), next.output);
+    assert.ok(next.output.includes('notes: ') && next.output.includes('(notes/first)'), next.output);
+    assert.strictEqual(next.status, 1, next.output);
   });
 });
