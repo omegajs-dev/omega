@@ -97,6 +97,42 @@ engines treat workflow files as framework-owned overwrites).
   - A brand whose DNS is not at Cloudflare turns the edge service off, `edge.providers.cloudflare.enabled: false`, and the line is gone.
   - A live backend that holds the key answers at `api.<domain>` alone, so a deploy at the brand's root first asks Cloudflare whether it sends the key ([below](#a-deploy-that-would-close-the-api)).
 
+## What GitHub keeps of your keys
+
+- **Each `omega deploy` and each `omega manage` deletes every Actions secret of the brand's repo that omega sends for no target, one you set by hand too.** To keep one, put it into the brand's `.env`.
+- So a key you take out of the `.env` is gone from GitHub after the next run, and the run names it. No line holds a value.
+- What this computer sends is worked out for the whole brand each time, so a deploy of one target never deletes another's key.
+- **A key that this computer does not send stays only while something still needs it**:
+  - your config requires it, or its service is on and your config names the provider;
+  - its [connection](../backend/connections.md) is on. One that is off loses its pair, unless your `.env` has it;
+  - omega's own deploy reads it, `GH_TOKEN` and `OMEGA_LICENSE_KEY`;
+  - it is a file omega keeps in `.omega/`, a signing file or the service account's key, which may be on another computer;
+  - it opens a certificate that stays or is sent, as `CSC_KEY_PASSWORD` does for `CSC_LINK`;
+  - it is the edge key, while the brand has a Firebase backend.
+- The run names each such key, with the `gh secret delete` line that takes it away by hand. It holds back nothing else: the other old keys go in the same run.
+  - **To have the key here, copy it from the computer or the service that has it.** Do not run `omega manage` for it: a key of omega's own would get a new value there, over the one GitHub holds. The edge key alone comes back that way, from [the rule at Cloudflare](../manager/edge.md#the-edge-key).
+- A key that only `omega manage` reads goes, such as `GOOGLE_CLIENT_SECRET` and `SENTRY_AUTH_TOKEN`, also when the config names its service.
+- **A second computer with half the `.env` deletes the other half, but for the keys above.** Copy the whole `.env` there first, and the company's. `npx omega manage --service=disperse --dry-run` names what would go.
+- **Nothing is deleted when the files here are not plainly the brand's whole set.** One line says why and names the keys that stay, `No secret was deleted from GitHub: <reason>, so these stay: <NAMES>`, and the run goes on:
+
+| The reason | What it means |
+|---|---|
+| `the brand's folder has no git of its own` | It may be a copy of the brand |
+| `the brand has no .env on this computer`, or the company | It is not there, or cannot be read. A company brand with no `company/.env` is never cleaned |
+| `the .env holds no key but the ones omega makes`, or the company's | It is as good as empty, as in a fresh copy |
+| `the company <id> is not on this computer` | Its keys would be missing |
+| `config/omega.json5 does not name targets/<name>` | That folder has a config of its own, or is the one the deploy runs in |
+| `config/omega.json5 has a fault (<which>)` | A mistyped line could hide what a target needs |
+| `config/omega.json5 names no target that omega sends keys for` | A brand with no target, or with custom ones alone |
+| `the keys of targets/<name> could not be worked out (<why>)` | A signing path that names no file, a fault in its config, or an `.env` that is a link to nothing |
+
+- With no answer from GitHub nothing goes either: `GitHub did not say which it holds (<gh's own line>)`.
+
+- **When it runs**: as the last step of [a deploy's precheck](#the-precheck), and at the end of the [`disperse`](../manager/disperse.md) service, each time once the keys are sent. A send that GitHub refused deletes nothing.
+  - A dry run says what would go and deletes nothing. A deploy with `--no-secrets` or `--direct` never gets there, and neither does a run on GitHub.
+  - A delete that GitHub refuses is a warning in a deploy, which goes on. In `omega manage` it is a refused change, and the command ends with 1.
+- Only the repo's own Actions secrets are touched, never one of an environment, of the organization or of Dependabot.
+
 ## The mac signing ladder fails loudly at every rung ([#891](https://github.com/omegajs-dev/omega/issues/891))
 
 A green run that publishes an app Gatekeeper refuses is worse than a red one. Proof run one shipped exactly that: four rungs each printed a warning and carried on, and the release published an UNSIGNED, UNNOTARIZED mac app. The rule now, top to bottom: **when the resolved config declares signing for a platform, any rung that cannot produce it is an ERROR that stops the run.** A warning is only for something that still ships (a certificate with under 30 days on it).
@@ -172,6 +208,7 @@ Every one of them runs the OMEGA license check once on the way — the productio
 - One runner, `runDeployPrecheck` in `@omega.js/devkit/deploy-precheck`, runs the network checks of every target ahead of the lane. A dry run runs them too: each step is a read or a plan.
 - Its first step is `omega-release`, the same on all four targets: one line when `omega update` would find a newer omega. It installs nothing.
 - The target's own steps follow: the secrets on every target, the rights of the deploying account on a backend, the releases repo and the signing files on a desktop app.
+- Its last step is `stale-secrets`, the same on all four targets: [the old keys at GitHub go](#what-github-keeps-of-your-keys). It is not `fatal`.
 - A step that fails is a warning, and the deploy goes on. A step marked `fatal`, such as the secrets, stops it.
 - `--no-secrets` skips the whole precheck, and `--direct` never reaches it.
 
@@ -222,14 +259,14 @@ At a brand root the dispatcher hands `omega deploy` to `@omega.js/manager`'s dep
 | No Cloudflare token, or no answer from Cloudflare | Goes on with one warning |
 | This `.env` has no key, and GitHub holds one for the brand's repo | Ends with 1, since the deploy on GitHub would take that one along |
 
-- **A computer whose `.env` lacks the key that GitHub holds** runs `npx omega manage` first, which brings it, then deploys. For a brand that is to have no key, [take it away](../manager/edge.md#the-edge-key) at GitHub too.
+- **A computer whose `.env` lacks the key that GitHub holds** runs `npx omega manage` first, which brings it, then deploys. For a brand that is to have no key, the refusal prints the `gh secret delete` line that takes GitHub's copy away ([the steps](../manager/edge.md#the-edge-key)).
 - A dry run asks the same. `--direct` does not ask GitHub, since it takes this computer's `.env` alone.
-- A server of the brand's own (`projectType: 'custom'`) turns nobody away, so nothing is asked for it.
+- Each backend is asked about by itself. A server of the brand's own (`projectType: 'custom'`) turns nobody away, so nothing is asked for it, also when a Firebase backend stands beside it.
 - A deploy typed inside the target's folder does not ask, and neither does `omega pipeline --deploy`. Deploy at the brand's root.
 
 #### The container lane — a custom-server backend ([#584](https://github.com/omegajs-dev/omega/issues/584))
 
-A backend declaring `targets.backend.projectType: 'custom'` runs its Express app on `PORT` for a container host (Render & co) instead of exporting Cloud Functions, so there is no `firebase deploy` to fan out to, and its framework verb refuses. Its `deploy` script is therefore the brand's own (the framework never writes it in this mode), and the fan-out's one lane runs it exactly as it runs every target's, a custom TARGET's included ([#603](https://github.com/omegajs-dev/omega/issues/603)); the one home of that lane is the manager's `resolveTargetRun`.
+A backend whose own entry says [`projectType: 'custom'`](config.md#a-brand-with-both-kinds) runs its Express app on `PORT` for a container host (Render & co) instead of exporting Cloud Functions, so there is no `firebase deploy` to fan out to, and its framework verb refuses. A brand may have one of each kind, and each takes its own lane. Its `deploy` script is therefore the brand's own (the framework never writes it in this mode), and the fan-out's one lane runs it exactly as it runs every target's, a custom TARGET's included ([#603](https://github.com/omegajs-dev/omega/issues/603)); the one home of that lane is the manager's `resolveTargetRun`.
 
 - **`npm run deploy` in the target dir** — whatever the brand put there IS the deploy: `render deploys create --service-id …`, a `git push` at the host's connected branch, a `docker` build-and-push. OMEGA does not name the host's command, because the host is the brand's choice, not the framework's.
 - **The script runs bare**: only a framework's own `omega deploy` hears the brand's flags (the root's `--snapshot=<sha>` included), so the brand's command receives no arguments it never agreed to. `--dry-run` stops at the PLAN, since a script of the brand's own could not honor it.
@@ -392,7 +429,7 @@ It runs on `--dry-run` too, because it only reads. It runs on the dispatch-only 
 - Both go away by themselves once the brand is back on registry versions, or turns workkit off.
 - A brand without workkit gets neither. Its own workflow runs the runner's command ahead of `npm ci`, and `npx omega snapshot` runs by hand for each push, or from a hook the brand writes.
 - **A pre-push hook of the brand's own stays as it is**, and so does a brand that keeps its hooks in a folder of its own. omega adds none there, and one line says to run `npx omega snapshot` for each push.
-  - A hook of your own may call it. Under a push of omega's the verb ends at once, with exit 0.
+  - A hook of your own may call it, and the line stops once it does. Under a push of omega's the verb ends at once, with exit 0.
 
 #### What a push does
 

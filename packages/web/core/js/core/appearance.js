@@ -1,14 +1,15 @@
 /**
  * Appearance Module
- * Handles theme appearance switching (dark, light, system): `omega.appearance`.
+ * The switcher (dark, light, system) as `omega.appearance`: the visitor's saved choice and
+ * the page's buttons. What the page then looks like is @omega.js/client's one rule, which
+ * the head has run already, before the first paint.
  */
+
+// Libraries
+import { APPEARANCES, pickAppearance, followAppearance } from '@omega.js/client/modules/appearance.js';
 
 // Constants
 const STORAGE_KEY = 'appearance.preference';
-const VALID_VALUES = ['dark', 'light', 'system'];
-
-// Module state
-let mediaQuery = null;
 
 /**
  * Build the appearance API for `omega.appearance` and wire its page controls.
@@ -36,22 +37,16 @@ export function createAppearance(omega) {
      */
     set: (value) => {
       // Validate
-      if (!VALID_VALUES.includes(value)) {
-        console.warn(`Invalid appearance value: ${value}. Must be one of: ${VALID_VALUES.join(', ')}`);
+      if (!APPEARANCES.includes(value)) {
+        console.warn(`Invalid appearance value: ${value}. Must be one of: ${APPEARANCES.join(', ')}`);
         return;
       }
 
       // Save preference
       omega.storage.set(STORAGE_KEY, value);
 
-      // Apply theme
-      applyTheme(value);
-
-      // Update UI elements
-      updateUI(value);
-
-      // Setup or teardown system preference listener
-      setupSystemListener(value === 'system');
+      // Show it
+      paint();
     },
 
     /**
@@ -68,82 +63,34 @@ export function createAppearance(omega) {
      */
     cycle() {
       const current = this.get() || this.getResolved();
-      const order = ['dark', 'light', 'system'];
-      const currentIndex = order.indexOf(current);
-      const nextIndex = (currentIndex + 1) % order.length;
-      this.set(order[nextIndex]);
+      const currentIndex = APPEARANCES.indexOf(current);
+      const nextIndex = (currentIndex + 1) % APPEARANCES.length;
+      this.set(APPEARANCES[nextIndex]);
     },
 
     /**
-     * Clear saved preference (revert to site default)
+     * Clear saved preference (the page shows the brand's own look at once)
      */
     clear: () => {
       omega.storage.remove(STORAGE_KEY);
-      updateUI(null);
-      setupSystemListener(false);
+      paint();
     }
   };
 
   // Initialize UI event listeners
   initializeUI(appearanceAPI);
 
-  // Setup system listener if current preference is 'system'
-  const currentPreference = appearanceAPI.get();
-  if (currentPreference === 'system') {
-    setupSystemListener(true);
-  }
-
-  // Update UI with current state
-  updateUI(currentPreference);
+  // Follow the visitor's choice, else the brand's word, with the buttons after each paint
+  const paint = followAppearance(
+    window,
+    () => pickAppearance(appearanceAPI.get(), omega.config.theme?.appearance),
+    () => updateUI(appearanceAPI.get()),
+  );
 
   console.log('Appearance module loaded');
 
   return appearanceAPI;
 }
-
-/**
- * Apply theme to the document
- * @param {string} preference - 'dark', 'light', or 'system'
- */
-const applyTheme = (preference) => {
-  let theme = preference;
-
-  // Resolve system preference
-  if (preference === 'system') {
-    theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-  }
-
-  // Apply to document
-  document.documentElement.setAttribute('data-bs-theme', theme);
-};
-
-/**
- * Setup or teardown the system preference change listener
- * @param {boolean} enable - Whether to enable the listener
- */
-const setupSystemListener = (enable) => {
-  // Clean up existing listener
-  if (mediaQuery) {
-    mediaQuery.removeEventListener('change', handleSystemChange);
-    mediaQuery = null;
-  }
-
-  // Setup new listener if needed
-  if (enable) {
-    mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
-    mediaQuery.addEventListener('change', handleSystemChange);
-  }
-};
-
-/**
- * Handle system preference change
- * @param {MediaQueryListEvent} event
- */
-const handleSystemChange = (event) => {
-  const theme = event.matches ? 'dark' : 'light';
-  document.documentElement.setAttribute('data-bs-theme', theme);
-  updateUI('system');
-};
 
 /**
  * Initialize UI event listeners

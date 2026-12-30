@@ -246,6 +246,28 @@ const PayPal = {
   },
 
   /**
+   * How a raw PayPal subscription stands (with _plan attached): the two fields of the unified
+   * shape that need no product of the config
+   * @returns {{ status: string, cancellation: { pending: boolean, date: object } }}
+   */
+  toStanding(rawSubscription) {
+    return { status: resolveStatus(rawSubscription), cancellation: resolveCancellation(rawSubscription) };
+  },
+
+  /**
+   * The term a raw PayPal subscription is in. PayPal has one cancel, so `hasPaidTime` says what
+   * it leaves: access to the end of the paid period, or none
+   * @returns {{ trial: object, expires: object, hasPaidTime: boolean }} The first two as the unified shape has them
+   */
+  toTerm(rawSubscription) {
+    return {
+      trial: resolveTrial(rawSubscription),
+      expires: resolveExpires(rawSubscription),
+      hasPaidTime: calculatePeriodEnd(rawSubscription) > new Date(),
+    };
+  },
+
+  /**
    * Transform a raw PayPal subscription object into the unified subscription shape
    *
    * @param {object} rawSubscription - Raw PayPal subscription object (with _plan attached)
@@ -260,8 +282,7 @@ const PayPal = {
     options = options || {};
     const config = options.config || {};
 
-    const status = resolveStatus(rawSubscription);
-    const cancellation = resolveCancellation(rawSubscription);
+    const { status, cancellation } = PayPal.toStanding(rawSubscription);
     const trial = resolveTrial(rawSubscription);
     const frequency = resolveFrequency(rawSubscription);
     const product = resolveProduct(rawSubscription, config);
@@ -652,11 +673,25 @@ function isInTrial(raw) {
 }
 
 /**
+ * Has the payment failed, with none that worked since? PayPal's docs do not say that its count
+ * goes back to 0 after one, and paid time is never taken from somebody who has paid.
+ *
+ * @param {object} raw - Raw PayPal subscription
+ * @returns {boolean}
+ */
+function hasFailedPayment(raw) {
+  const { failed_payments_count: failures, last_payment: paid, last_failed_payment: failed } = raw.billing_info || {};
+  const hasPaidSince = !!paid?.time && !!failed?.time && new Date(paid.time) > new Date(failed.time);
+
+  return failures > 0 && !hasPaidSince;
+}
+
+/**
  * Calculate when the current billing period ends based on last payment + interval
  * Used for cancelled subs to determine remaining access time
  *
  * @param {object} raw - Raw PayPal subscription (with _plan attached)
- * @returns {Date|null} Period end date, or null inside a trial or before any payment
+ * @returns {Date|null} Period end date, or null inside a trial, before any payment or once one failed
  */
 function calculatePeriodEnd(raw) {
   // A TRIAL has no paid period to serve out, so cancelling one ends access NOW
@@ -664,6 +699,10 @@ function calculatePeriodEnd(raw) {
   // convert). This is the ONE place the three cancelled-subscription readers
   // below share, so status, cancellation and expiry can never disagree about it.
   if (isInTrial(raw)) {
+    return null;
+  }
+
+  if (hasFailedPayment(raw)) {
     return null;
   }
 

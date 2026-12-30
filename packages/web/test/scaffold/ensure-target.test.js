@@ -195,7 +195,7 @@ describe('ensure-target', () => {
     assert.strictEqual(fs.readFileSync(manifestPath, 'utf8'), before, 'the manifest is byte-identical');
   });
 
-  test('deploy precheck: --no-secrets runs no step, a bare deploy looks for a newer omega, then publishes the secrets', { skip: NO_RECORDED_TOOLS }, async () => {
+  test('deploy precheck: --no-secrets runs no step, a bare deploy looks for a newer omega, publishes the secrets, then looks for old ones', { skip: NO_RECORDED_TOOLS }, async () => {
     const { projectDir, env, ran } = deployable();
 
     const skipped = await deployPrecheck({ projectDir, options: { secrets: false }, logger: quiet, env });
@@ -203,8 +203,8 @@ describe('ensure-target', () => {
     assert.deepStrictEqual(ran(), [], '--no-secrets publishes nothing');
 
     const result = await deployPrecheck({ projectDir, options: {}, logger: quiet, env });
-    assert.deepStrictEqual(result, { ran: ['omega-release', 'push-secrets'] });
-    assert.deepStrictEqual(ran(), ['gh api user', 'gh secret set MY_KEY --repo acme/fixture-omega', 'gh secret set MY_OTHER_KEY --repo acme/fixture-omega']);
+    assert.deepStrictEqual(result, { ran: ['omega-release', 'push-secrets', 'stale-secrets'] });
+    assert.deepStrictEqual(ran().filter((call) => !call.startsWith('gh secret list ')), ['gh api user', 'gh secret set MY_KEY --repo acme/fixture-omega', 'gh secret set MY_OTHER_KEY --repo acme/fixture-omega']);
   });
 
   // FATAL on all four frameworks: the runner builds with what this step sends,

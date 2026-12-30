@@ -6,6 +6,7 @@
 const { resolvedBrandHost, sourceRepo } = require('@omega.js/config');
 const { getApexDomain } = require('@omega.js/config/apex-domain');
 const { EDGE_KEY, EDGE_KEY_HEADER } = require('@omega.js/config/edge-key');
+const { buildSecretArgs } = require('@omega.js/devkit/actions-secrets');
 const { CloudflareAPI, listAll } = require('./cloudflare-api.js');
 const { baseDiffers, fetchRuleset } = require('./ruleset-helper.js');
 const { runZone, isActive } = require('./run-zone.js');
@@ -43,14 +44,17 @@ function zoneFault(zone) {
   return null;
 }
 
-/** The command that takes away the copy of the key GitHub keeps for its deploys, '' with no repo. */
+/**
+ * The command that takes away the copy of the key GitHub keeps for its deploys, '' with no repo.
+ * It is `gh`'s own: no command of omega deletes it while a backend of the brand asks for the key.
+ */
 function deleteAtGitHub(brandConfig) {
   const repo = sourceRepo(brandConfig);
 
-  return repo ? `gh secret delete ${EDGE_KEY} --repo ${repo.slug}` : '';
+  return repo ? `gh ${buildSecretArgs({ repo: repo.slug, key: EDGE_KEY, verb: 'delete' }).join(' ')}` : '';
 }
 
-/** How the key leaves a brand, as the words behind "take it": a deploy takes no secret away. */
+/** How the key leaves a brand, as the words behind "take it". */
 function outOfTheBrand(brandConfig) {
   const command = deleteAtGitHub(brandConfig);
 

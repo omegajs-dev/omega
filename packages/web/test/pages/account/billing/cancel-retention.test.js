@@ -19,10 +19,6 @@ const TRIGGER = '#cancel-subscription-trigger-btn';
 // A brand that turned the save offer off: every paid cancel is the fallback dialog's.
 const NO_OFFER = { payment: paymentConfig({ enabled: false }) };
 
-// A paid cancel the save offer cannot be made to: no provider details for the
-// apply route to reach. Paid, active, cancellable, and never met with silence.
-const UNREACHABLE = paidAccount({ payment: { frequency: 'monthly', unitAmount: 1000, currency: 'USD' } });
-
 // Which of the three dialogs the state says is owed. The gates are mutually
 // exclusive by construction, so this reads as a list and every assertion below
 // spells out the WHOLE list, because a second entry is the stacking bug.
@@ -56,24 +52,17 @@ describe('billing-cancel-retention', () => {
   });
 
   test('a cancel neither of them speaks to gets the retention warning', async () => {
-    // The two states that must not walk into the questionnaire in silence: a
-    // brand that turned the offer off, and a subscription the apply route cannot reach.
-    const disabled = await billingPage(paidAccount(), NO_OFFER);
-    const click = await disabled.press(TRIGGER);
+    // A paid cancel at a brand that turned the offer off must not walk into the
+    // questionnaire in silence.
+    const { press, flow } = await billingPage(paidAccount(), NO_OFFER);
+    const click = await press(TRIGGER);
 
-    const { state, moves, questionnaireOpen, toggle } = await disabled.flow();
+    const { state, moves, questionnaireOpen, toggle } = await flow();
     assert.deepStrictEqual(dialogsOwed(state), ['retention'], 'the fallback is what is owed');
     assert.deepStrictEqual(moves, ['show:cancel-retention-modal'], 'and it is the one dialog that opened');
     assert.deepStrictEqual(click, { stopped: true, prevented: true }, 'the click ends at the gate, its default action cancelled');
     assert.strictEqual(questionnaireOpen, false, 'the questionnaire waits behind it');
     assert.strictEqual(toggle, null, 'a gated trigger is not a Bootstrap toggle at all');
-
-    const unreachable = await billingPage(UNREACHABLE);
-    await unreachable.press(TRIGGER);
-
-    const met = await unreachable.flow();
-    assert.deepStrictEqual(dialogsOwed(met.state), ['retention'], 'an unreachable subscription is owed it too');
-    assert.deepStrictEqual(met.moves, ['show:cancel-retention-modal'], 'and gets exactly the one dialog');
   });
 
   test('"Cancel anyway" carries on to the questionnaire, and the next click only shuts it', async () => {
@@ -125,12 +114,14 @@ describe('billing-cancel-retention', () => {
   });
 
   test('a state that cannot cancel is never warned about anything', async () => {
-    const [free, cancelling] = await billingStates([
+    const [free, cancelling, byHand] = await billingStates([
       FREE_ACCOUNT,
       paidAccount({ cancellation: { pending: true, date: { timestampUNIX: MONTH_FROM_NOW } } }),
+      paidAccount({ payment: { frequency: 'monthly', unitAmount: 1000, currency: 'USD' } }),
     ]);
 
     assert.deepStrictEqual(dialogsOwed(free), [], 'a free account has no cancel to warn about');
     assert.deepStrictEqual(dialogsOwed(cancelling), [], 'and neither has one already scheduled to end');
+    assert.deepStrictEqual(dialogsOwed(byHand), [], 'nor a plan given by hand, which no payment service charges for');
   });
 });

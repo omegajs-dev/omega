@@ -85,7 +85,7 @@ npx omega deploy --target=backend
 | The DNS record of `api.<domain>` is not proxied | `npx omega manage --service=cloud` |
 | No certificate at Cloudflare reaches the name, or the token may not see one ([a subdomain](#gotcha-a-subdomain-projects-api-host-stays-dns-only-so-it-gets-no-cloudflare-geo-headers)) | Take the key away |
 
-- A brand with a server of its own (`projectType: 'custom'`) gets no such warning, since that server turns nobody away. The step tells it what a brand without a key is told.
+- A brand whose backends are all servers of its own (`projectType: 'custom'`) gets no such warning, since such a server turns nobody away. The step tells it what a brand without a key is told.
 
 - **To change the key**:
   1. put a new value before the old one, `OMEGA_EDGE_KEY="<new>,<old>"`: the backend takes both, and the zone sends the first;
@@ -94,7 +94,7 @@ npx omega deploy --target=backend
   4. take the old value out and deploy the backend again.
 - **To take the key away**, for a brand that is to have none:
   1. take the line out of the `.env`;
-  2. delete the copy GitHub keeps for the deploys, since a deploy takes no secret away: `gh secret delete OMEGA_EDGE_KEY --repo <owner>/<brand.id>-omega`;
+  2. run `gh secret delete OMEGA_EDGE_KEY --repo <owner>/<brand.id>-omega`. No command of omega deletes GitHub's copy [while the brand has a Firebase backend](../shared/deploys.md#what-github-keeps-of-your-keys);
   3. run `npx omega deploy --target=backend`.
 - What a deploy asks before it takes the key along: [deploys.md](../shared/deploys.md#a-deploy-that-would-close-the-api).
 - The key is on no line of a run and in no error. The step's read on disk holds `***` for every header value of this phase.

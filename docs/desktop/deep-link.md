@@ -47,7 +47,7 @@ omega.deepLink.on('user/profile/:id', (ctx) => {
 | Windows | the installer takes no such list, so the app writes every type into the registry each time it starts |
 
 - On macOS and Linux the app never claims an extra type by itself: claiming `mailto` would take it from the mail app the person uses.
-- An extra type may be one without `//`, such as `mailto:ada@brand.com`. Its route is what follows the colon.
+- An extra type may be one without `//`, such as `mailto:ada@example.com`. Its route is what follows the colon.
 - Only a production app claims anything (`omega.isProduction()`), so a development or test run never takes a link type on your machine. Try your routes there with `omega.deepLink.dispatch(url)`.
 
 ## Built-in routes

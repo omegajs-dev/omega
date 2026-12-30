@@ -50,6 +50,7 @@ src/
       sessions.js                     # A person's open sessions, in the rooms a brand's own app writes into
       person/                         # A person's data (personal-data.md)
         records.js                    # The one search: whose `owner` they are, and what else names them
+        may-end.js                    # Whether an account may end: its plans and its checkouts
         erase.js                      # erasePerson(): what goes and what stays without them
         deletion-job.js               # The job of a deleted account, users-deletions/{uid}
         goodbye.js                    # The mailing lists, the referrer's list, the conversion, the on-delete hook
@@ -70,6 +71,7 @@ src/
         products.js                   # The product a payment names, and what was charged for it
         discount-codes.js             # The codes, and what one leaves of a first charge
         winback.js                    # The save offer, as a discount
+        live-subscription.js          # One plan as its payment service has it now
         providers/                   # Payment provider libraries
           stripe.js                   # Stripe SDK init, fetchResource, toUnified*, resolvePriceId
           paypal.js                   # PayPal fetchResource, toUnified* (custom_id parsing)
@@ -94,6 +96,8 @@ src/
         payments-webhooks/              # Webhook processing pipeline
           on-write.js                   # Orchestrator: fetch→transform→transition→write
           analytics.js                  # Payment analytics tracking (GA4, Meta, TikTok)
+          customer-name.js              # The buyer's name, out of what the payment service sent
+          report-turned-off.js          # A payment that came in for an account that is turned off
           transitions/                  # State transition detection + handlers
             index.js                    # Transition detection logic
             send-email.js               # Shared email helper for handlers
@@ -140,8 +144,9 @@ src/
             paypal.js                 # PayPal event parsing + categorization
             test.js                   # Test provider (delegates to Stripe)
         cancel/                       # POST /payments/cancel
+          _ends-now.js                # Which plans end at once, by the service's own word: a trial, and one whose payment failed
           providers/
-            stripe.js                 # Stripe cancel_at_period_end
+            stripe.js                 # Stripe cancel_at_period_end, or the end at once
             paypal.js                 # PayPal subscription cancel
             test.js                   # Test cancel (writes webhook doc)
         refund/                       # POST /payments/refund (subscription or one-time by orderId)

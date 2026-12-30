@@ -113,10 +113,24 @@ async function deletionLane(t, { records = {}, people = [person('ada'), person('
   });
 }
 
-/** Answer the call DELETE /user makes to end every session. Any other request is real. */
+/**
+ * Answer the call DELETE /user makes to end every session. Any other request is real.
+ * @param {object} t - The case
+ * @returns {function(): number} How often the call came so far
+ */
 function answerSessions(t) {
   const real = globalThis.fetch;
-  t.mock.method(globalThis, 'fetch', async (address, init) => (String(address).endsWith('/omega/user/sessions') ? Response.json({}) : real(address, init)));
+  let calls = 0;
+
+  t.mock.method(globalThis, 'fetch', async (address, init) => {
+    // By its path alone: the client adds a query to every address
+    if (new URL(address).pathname !== '/omega/user/sessions') return real(address, init);
+
+    calls += 1;
+    return Response.json({});
+  });
+
+  return () => calls;
 }
 
 module.exports = { deletionLane, answerSessions, recordOf, addressOf, DELETE_USER, DELETIONS };

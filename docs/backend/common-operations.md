@@ -42,6 +42,8 @@ export default async ({ ctx, user }) => {
 - In the database rules the account [has no role](index.md#firestore-rules-compiled-not-managed), an admin's neither. Its own records follow the sign-in token there, which ends within an hour.
 - `disabledAccountError(record)` in [src/omega/libraries/user-doc.js](../../packages/backend/src/omega/libraries/user-doc.js) is the one check, and `ACCOUNT_DISABLED` of `@omega.js/account` the one home of the sentence.
 - **On the emulator a sign-in of such an account is a visitor**, since Firebase itself refuses its token there. Its key is a 401 there as it is live.
+- **An account with a running plan cannot be turned off**, since its person could then neither sign in nor cancel ([when an account may end](personal-data.md#when-an-account-may-end)). End the plan first, with "Cancel plan" on the users page.
+  - A checkout that was open before can still be paid. That payment is stored and [reported](payment-system.md#a-payment-for-an-account-that-is-turned-off).
 
 ### An account always has its record
 
@@ -85,6 +87,7 @@ const { uid } = await omega.createAccount({ kind: 'person', email: 'ann@example.
 - `GET /omega/admin/users` answers an admin alone, in development too.
 - **The list** is the newest first, 20 at a time unless `limit` says another number, in [the shape every list has](routes.md#the-shape-of-a-records-routes).
   - Each row joins the record with what Firebase Auth alone knows: the providers, whether the sign-in is disabled, whether the address is confirmed, and the last sign-in.
+  - `charged` in a row says whether a payment service will still take money for the plan, by the record.
   - `search` finds the addresses that start with it, or the account whose whole uid it is.
 - **`uid` or `email` reads one account**: `user` is its row of the list, with `record`, the whole stored record.
   - A secret in the record reads `null` and its key stays: `api.privateKey`, and each `token` under `connections`.
@@ -113,14 +116,23 @@ const { uid } = await omega.createAccount({ kind: 'person', email: 'ann@example.
 - Each of the two is one line in the log, under the id of the changed account. Turning one off is both: `Changed by <uid>: auth.disabled false to true` for the record, then `Changed by <uid>: disabled false to true` for the sign-in.
   - The admin key has no uid, so its line reads `Changed by the admin key`.
   - A plan that had ended and is given back names its status too: `status cancelled to active`.
-- **No money moves.** A person who pays goes on paying for the plan they bought, and the payment service's next event sets it back. Turning an account off ends no payment either: cancel the plan as well.
+- **While a payment service still charges the account, `disabled: true` and `plan: 'basic'` are refused**: a 400 with the code `plan-running` that names the service and the plan's number there. So neither leaves somebody paying for what they no longer have. An admin reads the same words for an account of their own.
+  - End the plan first: "Cancel plan" on the users page, or [`POST /omega/payments/cancel`](payment-system.md#post-paymentscancel) with the `uid`. The change works right after it.
+  - A service that does not answer is a 503, and nothing changes.
+- **Any other plan moves no money.** A person who pays goes on paying for the plan they bought, and the payment service's next event sets it back.
+- **A plan given over one that nobody charges any more, ended or cancelled with time left, drops the old one's number at the payment service and its pending cancellation.** Else the account would count as charged for good, or the given plan would end on the old one's last day.
+  - The order keeps that number, and the person still counts as one who has paid. A late event of the old plan [changes its order alone](payment-system.md#a-late-word-about-a-plan-that-is-over).
+  - `omega manage` does the same as it gives the brand's admins their plan.
+  - The account page shows none of "Change plan", "Manage billing", "Cancel subscription" and "Undo cancellation" for a plan given by hand, since no payment service holds it.
 - **The end date ends nothing by itself.** A plan counts by its status, so take a given plan back with `plan: 'basic'`.
 - The users page of the admin pages and the tool [`update_user`](mcp.md) change an account through it. On the page, an end date that is emptied changes nothing.
 - A role of a brand's own, and every other field, goes through [`POST /omega/admin/firestore`](firestore.md#the-raw-database-routes).
 
 ## Delete an account
 
-- `DELETE /omega/user` deletes the caller's own account, or for an admin the one whose `uid` it gets. An account with a paid plan is a 400: cancel the plan first.
+- `DELETE /omega/user` deletes the caller's own account, or for an admin the one whose `uid` it gets, an anonymous visitor's sign-in too. A uid nobody has is a 404.
+- **An account that somebody can still be charged for is a 400**, with the code `plan-running` or `checkout-open` and what to do ([the checks](personal-data.md#when-an-account-may-end)).
+- It is the one way: `npx omega auth:delete` and omega's own pages send this request, and Google's own delete is off.
 - Everything stored for the person goes with it, in a brand's own collections too. What stays, how it runs and how to start it again: [personal-data.md](personal-data.md#the-deletion).
 
 ## Read/Write Firestore

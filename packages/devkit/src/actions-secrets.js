@@ -1,7 +1,7 @@
 /**
- * GitHub Actions repo secrets: the one publish boundary for every framework
- * whose CI needs the brand's `.env` keys. `gh secret set` is the only transport
- * (it encrypts locally); without a usable `gh` this fails loudly.
+ * GitHub Actions repo secrets: the one boundary for every framework whose CI needs the
+ * brand's `.env` keys. `gh secret` is the only transport (it encrypts locally); without a
+ * usable `gh` a publish fails loudly. Which ones may go is stale-secrets.js's answer.
  *
  * Two invariants:
  *   - Values travel on STDIN, never in argv: argv is readable in `ps` and lands
@@ -12,7 +12,7 @@
  */
 const { execFileSync } = require('node:child_process');
 
-const { assertGhReady, ghJson, readRefusal } = require('./github-repo.js');
+const { assertGhReady, gh, ghJson, isNotFound, readRefusal } = require('./github-repo.js');
 
 /** Default exec boundary — execFileSync, injectable everywhere below (tests). */
 function defaultExecFn(file, args, options) {
@@ -20,23 +20,24 @@ function defaultExecFn(file, args, options) {
 }
 
 /**
- * The argv for one `gh secret set` call. The VALUE is deliberately absent —
+ * The argv for one `gh secret` call on one key. The VALUE is deliberately absent:
  * it is delivered on stdin by setActionsSecret.
  *
  * @param {object} options
  * @param {string} options.repo - `owner/name`
  * @param {string} options.key - Secret name
+ * @param {string} [options.verb] - `set` (the default) or `delete`
  * @returns {string[]} gh arguments
  */
 function buildSecretArgs(options) {
-  const { repo, key } = options || {};
+  const { repo, key, verb = 'set' } = options || {};
   if (!repo || !/^[^/\s]+\/[^/\s]+$/.test(repo)) {
     throw new Error(`[devkit actions-secrets] repo must be "owner/name", got: ${repo || '(none)'}`);
   }
   if (!key || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
     throw new Error(`[devkit actions-secrets] invalid secret name: ${key || '(none)'}`);
   }
-  return ['secret', 'set', key, '--repo', repo];
+  return ['secret', verb, key, '--repo', repo];
 }
 
 /**
@@ -93,8 +94,20 @@ function refusalReason(error, secret, args, env) {
 }
 
 /**
- * The keys a publish could not send, as the one line an error carries.
- * @param {Array<{ key: string, message: string }>} failed - What publishActionsSecrets answered.
+ * Why a gh() call that sent no value failed, on one line: the permission it lacks, else the
+ * first line gh wrote.
+ * @param {Error} error - What gh() threw.
+ * @returns {string}
+ */
+function ghLine(error) {
+  const [line] = (error.refused ? error.message : error.stderr || error.message).split('\n', 1);
+
+  return line;
+}
+
+/**
+ * The keys a publish or a delete could not do, as the one line an error carries.
+ * @param {Array<{ key: string, message: string }>} failed - What either one answered.
  * @returns {string} `KEY: reason; OTHER_KEY: reason`
  */
 function failedKeys(failed) {
@@ -160,10 +173,41 @@ function listActionsSecrets({ repo, execFn, env }) {
   return secrets.map(({ name }) => name);
 }
 
+/**
+ * Delete Actions repo secrets. Every key is tried, and the failures come back named. One that is
+ * gone already counts as deleted: two targets that deploy at once can both have found it.
+ * @param {object} options
+ * @param {string} options.repo - `owner/name`
+ * @param {string[]} options.keys - The names, as GitHub lists them
+ * @param {function} [options.execFn] - Injectable exec (tests)
+ * @param {object} [options.env] - As setActionsSecret takes it
+ * @returns {{ deleted: string[], failed: Array<{ key: string, message: string }> }}
+ */
+function deleteActionsSecrets({ repo, keys, execFn, env }) {
+  const result = { deleted: [], failed: [] };
+
+  for (const key of keys) {
+    try {
+      gh(buildSecretArgs({ repo, key, verb: 'delete' }), { execFn, env });
+      result.deleted.push(key);
+    } catch (error) {
+      if (isNotFound(error)) {
+        result.deleted.push(key);
+      } else {
+        result.failed.push({ key, message: ghLine(error) });
+      }
+    }
+  }
+
+  return result;
+}
+
 module.exports = {
   buildSecretArgs,
   setActionsSecret,
   publishActionsSecrets,
   listActionsSecrets,
+  deleteActionsSecrets,
   failedKeys,
+  ghLine,
 };

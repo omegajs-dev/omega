@@ -71,7 +71,7 @@ The package's main export IS the instance; a consumer never writes `new` (the cl
 
 | Option | Default | What it does |
 |---|---|---|
-| `projectType` | `targets.backend.projectType` | `'firebase'` or `'custom'`; the config decides, an explicit option wins |
+| `projectType` | The target's own `projectType` in the config | `'firebase'` or `'custom'`; the config decides, an explicit option wins |
 | `resourceZone` | `'us-central1'` | The functions region |
 | `sentry` | `true` | Error reporting through `@omega.js/monitoring`; `reportErrorsInDev` (default `false`) extends it to development; the emulator runtime is a testing run, so it never reports |
 | `firebaseConfig` | `FIREBASE_CONFIG` | The Firebase project the instance reads as `omega.project` |
@@ -152,12 +152,12 @@ export default async ({ ctx, omega, user, data, job, files, progress }) => { }; 
 - A handler's body uses `import` and `import.meta.dirname`; where its loads sit is the load rule below. Helper modules beside it and the entry `src/index.js` stay CommonJS.
 - No top-level `await`: the file is loaded by `require()`, which refuses an async module. An `await` goes inside the default export.
 - The load rule: a runtime module (any file under `packages/backend/src/omega/`, its own routes included) loads what it reads at the top of its file: `require` in a CommonJS module, a static `import` in an ES module handler. A framework file loads its own packages plainly; `omega.require()` is the brand's method.
-  - Three framework sites keep `omega.require()`, each a heavy library one path needs: `routes/admin/posts/images.js` loads `sharp` twice, for an uploaded image alone, and `libraries/email/transactional/index.js` loads `@sendgrid/mail` for a real send alone, never a captured one.
+  - One framework file keeps `omega.require()`, for a heavy library one path needs: `libraries/email/transactional/index.js` loads `@sendgrid/mail` for a real send alone, never a captured one. Devkit's `shrink-photo.js` loads `sharp`, for a photo alone.
   - A brand's own handler is not held to it: a lazy load inside its default export is `await import()`, and no guard scans brand code.
   - A load inside a function carries a one-line comment naming its reason, one of five:
     - a path known only at the call (`loadHandler()`, `loadProvider()`);
     - a circular require (the Omega instance read at call time);
-    - a heavy library one path needs (the Stripe and Anthropic SDKs, `sharp`, the MCP SDK);
+    - a heavy library one path needs (the Stripe and Anthropic SDKs, the MCP SDK);
     - the require cache's current copy;
     - a mode the process may not run (`server.js` for custom-server mode, Sentry, the development checks).
   - A route provider library binds as its whole module (`const StripeLib = require(...)`, never destructured), so a test's method swap on the module reaches it; the lazy load of an SDK belongs to the library (`require('stripe')` inside `init()`).
@@ -241,7 +241,8 @@ The frontend half is `omega.request(WAKEUP_ROUTE, { wakeup: true })` ([docs/clie
 
 ### Custom-server mode — `projectType: 'custom'` ([#584](https://github.com/omegajs-dev/omega/issues/584))
 
-**The brand's config is the switch**, not an init flag: `targets.backend.projectType` in `config/omega.json5` (`'firebase'`, the default, or `'custom'`), resolved by `initialize()` off the loaded config, so a consumer's `src/index.js` stays the same two lines in both modes. An explicit `initialize({ projectType })` wins for a caller that means to override it.
+- **The brand's config is the switch**, not an init flag: the target's own `projectType` in `config/omega.json5`, `'firebase'` (the default) or `'custom'`. [A brand may have one of each](../shared/config.md#a-brand-with-both-kinds).
+- `initialize()` resolves it off the loaded config, so a consumer's `src/index.js` stays the same two lines in both modes. An explicit `initialize({ projectType })` wins for a caller that means to override it.
 
 Custom mode serves the SAME routes, with the same schemas, request pipeline, services and `.env`, on an Express app on the env's `PORT` (the framework's routes mount under `/omega/`, a consumer's at their own path, the URL shape Firebase mode serves) (`src/omega/server.js`, exposed as `omega.server`) for a container host (Render and the like) instead of as Cloud Functions. `firebase-functions` is not even loaded (`omega.firebase.functions` is `null`); `firebase-admin` still is, so Firestore, Auth and the rest of the Admin SDK work exactly as before.
 
@@ -380,7 +381,7 @@ At a brand root, `npx omega <command> --target=<name>` (bins `omega`, `omg`, `mg
 | `update` | Dependency freshness report (installed/wanted/latest + patch/minor/major, a release your own npm would refuse as too new QUARANTINED); a bare run installs the safe set, `--dry-run` names what it would install, `--major` explicit. Aliases: `-u`, `--update` (the same short flags every sibling framework spells, [#81](https://github.com/omegajs-dev/omega/issues/81)). See docs/shared/updates.md in the Omega repo |
 | `mcp` | Start the stdio MCP server (for Claude Code / Claude Desktop). Supports `--token <key>` for user-level connections |
 | `firestore:get/set/query/delete` | Direct Firestore reads/writes from the terminal (emulator unless `--production`) |
-| `auth:get/list/delete/set-claims` | Manage Auth users from the terminal (emulator unless `--production`) |
+| `auth:get/list/delete/set-claims` | Manage Auth users from the terminal (emulator unless `--production`). `auth:delete` goes through the backend and [its checks](personal-data.md#when-an-account-may-end) |
 | `auth:token` | Mint a custom token + one-click sign-in URL (QA "log in as anyone"; emulator by default, `--production` explicit) |
 | `logs:read` / `logs:tail` | Cloud Function logs from Google Cloud Logging |
 | `stripe` | Standalone Stripe CLI webhook forwarding |
@@ -402,6 +403,7 @@ At a brand root, `npx omega <command> --target=<name>` (bins `omega`, `omg`, `mg
 | `omega-release` | One line when `omega update` would find a newer omega. It installs nothing ([updates.md](../shared/updates.md)) | A warning |
 | `verify-deploy-roles` | Reads the rights of the account that deploys, [below](#the-deploy-workflow) | A warning |
 | `push-secrets` | Sends this target's keys to the brand's repo on GitHub, as Actions secrets | The deploy stops ([#891](https://github.com/omegajs-dev/omega/issues/891)) |
+| `stale-secrets` | Deletes each Actions secret there that omega sends for no target ([the rule](../shared/deploys.md#what-github-keeps-of-your-keys)) | A warning |
 
 - What `push-secrets` sends is the env schema's backend set, valued from the composed target env (company ← brand ← target, files only), each key under its name in the brand's `.env`: `GOOGLE_ANALYTICS_SECRET_BACKEND`, never the short name the code reads.
 - With it goes `OMEGA_SERVICE_ACCOUNT_JSON`, the bytes of the key file in the brand's `.omega/secrets/`.

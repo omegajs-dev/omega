@@ -80,6 +80,9 @@ const VERBS = Object.freeze([
   // root: one snapshot holds the packed omega of the whole brand, for its checks on GitHub
   { name: 'snapshot', aliases: [], scope: 'root', owners: [MANAGER],
     fanout: 'root', order: null, dryRun: false, readOnly: false, paths: null },
+  // root: one commit holds the files of the whole brand
+  { name: 'shrink', aliases: [], scope: 'root', owners: [MANAGER],
+    fanout: 'root', order: null, dryRun: false, readOnly: false, paths: null },
   // root: the brand root boots every target's dev at once; a target runs its own framework's in place
   { name: 'dev', aliases: ['--dev', 'serve', 'start'], scope: 'root', owners: ALL,
     fanout: 'root', order: null, dryRun: false, readOnly: false, paths: null },
@@ -202,18 +205,23 @@ function verbOf(argv) {
   return argv.find((arg) => !arg.startsWith('-')) || argv[0] || null;
 }
 
+// The verbs a commit waits for, by their row's name: a git hook starts them
+const COMMIT_VERBS = Object.freeze(['shrink']);
+
 /**
- * Does this invocation promise to leave every file as it was? The verb it
- * selects (verbOf) has a `readOnly` row and it carries no `--execute`, the
- * switch that makes a report-by-default verb write. The boot steps that may
- * write or print (the freshness heal, the preludes) skip it.
+ * Does this invocation run without the boot steps ahead of it (the freshness
+ * heal, the preludes)? They may write, print or ask GitHub. So one that promises
+ * to leave every file as it was skips them: the verb it selects (verbOf) has a
+ * `readOnly` row, and it carries no `--execute`, the switch that makes a
+ * report-by-default verb write. So does a verb a commit waits for.
  *
  * @param {string[]} args - The invocation's arguments, after the bin name.
  * @returns {boolean}
  */
-function isReadOnlyVerb(args) {
+function skipsBootSteps(args) {
   const entry = findVerb(verbOf(args));
-  return entry !== null && entry.readOnly && !args.includes('--execute');
+  if (entry === null) return false;
+  return COMMIT_VERBS.includes(entry.name) || (entry.readOnly && !args.includes('--execute'));
 }
 
 // The environment a verb runs for, by its row's name: the dev loop, a test run, and each
@@ -240,4 +248,4 @@ function verbEnvironment(token, { env = process.env } = {}) {
   return env.OMEGA_ENVIRONMENT ? undefined : VERB_ENVIRONMENTS[findVerb(token)?.name];
 }
 
-module.exports = { VERBS, TARGET_TYPE_TWIN, TARGET_ORDER, SCOPES, FANOUTS, tokensOf, findVerb, verbOf, isReadOnlyVerb, verbEnvironment };
+module.exports = { VERBS, TARGET_TYPE_TWIN, TARGET_ORDER, SCOPES, FANOUTS, tokensOf, findVerb, verbOf, skipsBootSteps, verbEnvironment };

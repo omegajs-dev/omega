@@ -75,6 +75,13 @@ function stripeError(kind, message) {
   return error;
 }
 
+// What Stripe says of an id a key of the other mode asks about, by the mode of that key: the
+// error is `missing`, and the subscription is there
+const OTHER_MODE = {
+  test: "No such subscription: 'sub_1'; a similar object exists in live mode, but a test mode key was used to make this request.",
+  live: "No such subscription: 'sub_1'; a similar object exists in test mode, but a live mode key was used to make this request.",
+};
+
 /**
  * A Stripe account of the case's own, answering in the shape of the stated API version:
  * a charge's `refunds` and an invoice's `payments` come back only when expanded, and an
@@ -347,7 +354,7 @@ function trialCandidate(provider, resourceId, expiredUNIX) {
  * @param {boolean} [options.reporting] - false = no DSN, so `omega.sentry` is null
  * @param {number|null} [options.receivedUNIX] - The second the event ARRIVED, the staleness clock compared against the order
  * @param {boolean} [options.previouslyCompleted] - Whether this doc already completed once (a redelivery, or the retry sweep)
- * @returns {Promise<{ store: Map, logs: string[], calls: object[], captures: object[] }>} `calls` is every line with its level
+ * @returns {Promise<{ store: Map, logs: string[], calls: object[], captures: object[] }>} `calls` is every line with its level, `captures` each `message` Sentry was sent, an error's beside the `error`
  */
 async function runTrigger({ uid, orderId, resourceId, eventId, eventType = 'customer.subscription.updated', resourceType = 'subscription', category = 'subscription', payload = null, raw = null, refundId = null, chargeId = null, seed = {}, failPath = null, authUids = null, reporting = true, provider = 'test', receivedUNIX = null, previouslyCompleted = false, config = CONFIG, env } = {}) {
   const resource = payload || subscriptionPayload({ uid, orderId, resourceId });
@@ -379,7 +386,10 @@ async function runTrigger({ uid, orderId, resourceId, eventId, eventType = 'cust
   const captures = [];
 
   if (reporting) {
-    omega.sentry = { captureMessage: (message, context) => captures.push({ message, ...context }) };
+    omega.sentry = {
+      captureMessage: (message, context) => captures.push({ message, ...context }),
+      captureException: (error) => captures.push({ message: error.message, error }),
+    };
   }
 
   // `before` is what the trigger reads to decide a doc is being REPROCESSED: a
@@ -502,6 +512,7 @@ module.exports = {
   subscriptionPayload,
   stripeAccount,
   stripeError,
+  OTHER_MODE,
   withStripe,
   withPayPalRequest,
   withChargebeeRequest,

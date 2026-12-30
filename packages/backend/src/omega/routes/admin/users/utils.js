@@ -2,7 +2,7 @@
  * What the /admin/users routes share: one account as they answer it, its row of the list with
  * its whole record, and the roles an admin gives.
  */
-const { withoutSecrets } = require('../../../helpers/account.js');
+const { isCharged, withoutSecrets } = require('../../../helpers/account.js');
 const { accountByEmail } = require('../../../libraries/look-up.js');
 
 // The three of the account's schema, and the one the post routes ask for. A brand's own role is
@@ -65,6 +65,7 @@ function rowOf(uid, stored, auth) {
     created: stored.metadata?.created?.timestamp || auth?.metadata?.creationTime || null,
     plan: stored.subscription?.product?.id || 'basic',
     subscriptionStatus: stored.subscription?.status || null,
+    charged: isCharged(stored.subscription),
     roles: stored.roles || {},
     // The auth-record join
     auth: auth

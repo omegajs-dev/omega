@@ -1,13 +1,11 @@
 /**
  * Test: DELETE /user
- * User deletion flow tests
- * Tests:
- * - Users with active subscriptions cannot delete themselves
- * - Users cannot delete other users
- * - Users can delete themselves after subscription is removed
- * - Admins can delete any user
+ * - An account whose plan is still charged, or whose checkout can still be paid, stays, whoever
+ *   asks, and the refusal says why
+ * - Once the plan is over the person can delete it, and an admin can, a visitor's sign-in too.
+ *   Nobody else can
  * - The farewell mail is out before the answer, and nothing the person wrote is a link in it
- * - It says what the brand keeps, and leaves no copy of itself
+ * - It says what the brand keeps, leaves no copy of itself, and goes to nobody who never signed up
  */
 
 const cheerio = require('cheerio');
@@ -19,17 +17,179 @@ const { deepMerge } = require('../../../dist/vendor/config/merge.js');
 const { ownFirestore } = require('../../lib/_own-firestore.js');
 const { ownMailer, ownOmega, ownContext } = require('../../lib/_own-omega.js');
 const { recordingResponse } = require('../../lib/_route-harness.js');
+const { ADMIN, ownBackend } = require('../../lib/_request-lines.js');
+const { answerSessions } = require('../../lib/_deletion-lane.js');
+const { OTHER_MODE, paidSubscription, subscriberDocs, stamp, stripeAccount, stripeError, withStripe } = require('../../lib/_webhook-harness.js');
+
+// Each case is a whole request to a backend of its own, over a project of its own, which holds
+// Ada, an admin and a visitor. The call that ends the sessions is answered, and counted.
+describe('the checks before an account is deleted', () => {
+  const KEY = 'key-of-ada';
+  const ADMIN_KEY = 'admin-key-of-the-case';
+  const HERSELF = { key: KEY };
+  const AN_ADMIN = { key: ADMIN.key };
+
+  const NOW = stamp().timestampUNIX;
+  const IN_A_WEEK = stamp(NOW + (7 * 86400));
+
+  /** Ada's record, her sign-up finished, on the free plan unless the case says otherwise. */
+  const recordOf = (subscription = { product: { id: 'basic', name: 'Basic' }, status: 'active' }) => ({
+    'users/ada': {
+      owner: 'ada',
+      auth: { uid: 'ada', email: 'ada@omegajs-test.dev' },
+      api: { clientId: 'client-of-ada', privateKey: KEY },
+      flags: { signupProcessed: true },
+      subscription,
+    },
+  });
+
+  /** Ada with the plan she bought, on her record and on its order, running unless `state` says otherwise. */
+  function planOf(state = {}, provider = 'test') {
+    const subscription = { ...paidSubscription({ resourceId: 'sub_1', orderId: 'order-1', provider }), ...state };
+
+    return { ...subscriberDocs({ uid: 'ada', ...subscription.payment, subscription }), ...recordOf(subscription) };
+  }
+
+  const CHECKOUT = {
+    'payments-intents/order-9': { id: 'order-9', provider: 'stripe', owner: 'ada', status: 'pending', productId: 'premium', type: 'subscription', raw: { id: 'cs_9', expires_at: NOW + 3600 }, metadata: { created: stamp(NOW - 3600) } },
+  };
+
+  /**
+   * A backend that holds these documents beside Ada's record.
+   * @param {object} t - The case
+   * @param {Object<string, object>} [docs] - The documents, by path
+   * @returns {Promise<object>} ownBackend's answer, and `remove(caller, body)`: one request; `signIns()`, every
+   *   uid with one; `signOuts()`, how often the sessions were ended
+   */
+  async function backendOf(t, docs = {}) {
+    const backend = await ownBackend(t, { docs: { ...ADMIN.docs, ...recordOf(), ...docs }, env: { OMEGA_ADMIN_KEY: ADMIN_KEY, PAYPAL_CLIENT_SECRET: '' } });
+    const { admin, ask } = backend;
+    const { errors } = await admin.auth().importUsers([{ uid: 'ada', email: 'ada@omegajs-test.dev' }, { uid: 'visitor' }]);
+    assert.deepStrictEqual(errors, []);
+
+    return {
+      ...backend,
+      remove: (caller, body = {}) => ask({ path: '/omega/user', method: 'DELETE', body, ...caller }),
+      signIns: async () => (await admin.auth().listUsers()).users.map(({ uid }) => uid).sort(),
+      signOuts: answerSessions(t),
+    };
+  }
+
+  /** That Ada has her sign-in, her sessions and her record, and that nothing else was written. */
+  async function assertUntouched({ signIns, signOuts, changed }) {
+    assert.deepStrictEqual([await signIns(), signOuts(), await changed()], [['ada', 'visitor'], 0, []]);
+  }
+
+  for (const [what, docs, code, words] of [
+    ['whose plan runs', planOf(), 'plan-running', 'Your plan Premium is still being charged.'],
+    ['with no plan and an open checkout', CHECKOUT, 'checkout-open', 'A checkout you opened can still be paid until '],
+  ]) {
+    test(`a person ${what} is refused with the reason, and nothing of theirs is gone`, async (t) => {
+      const backend = await backendOf(t, docs);
+
+      const { status, text, code: said } = await backend.remove(HERSELF);
+
+      assert.deepStrictEqual([status, said], [400, code], text);
+      assert.ok(text.startsWith(words), text);
+      await assertUntouched(backend);
+    });
+  }
+
+  for (const [who, caller] of [['an admin', AN_ADMIN], ['the admin key', { headers: { 'omega-admin-key': ADMIN_KEY } }]]) {
+    test(`${who} is refused for that person too, and reads which plan to end`, async (t) => {
+      const backend = await backendOf(t, planOf());
+
+      const { status, text, code } = await backend.remove(caller, { uid: 'ada' });
+
+      assert.deepStrictEqual([status, code], [400, 'plan-running'], text);
+      assert.ok(text.startsWith('Test still charges this account for Premium (sub_1).'), text);
+      await assertUntouched(backend);
+    });
+  }
+
+  test('a person who names another account is a 403, and neither of the two has changed', async (t) => {
+    const backend = await backendOf(t);
+
+    const { status, text } = await backend.remove(HERSELF, { uid: 'visitor' });
+
+    assert.strictEqual(status, 403, text);
+    await assertUntouched(backend);
+  });
+
+  test('a person whose plan is cancelled with time left goes', async (t) => {
+    const backend = await backendOf(t, planOf({ expires: IN_A_WEEK, cancellation: { pending: true, date: IN_A_WEEK } }));
+
+    const { status, text } = await backend.remove(HERSELF);
+
+    assert.strictEqual(status, 200, text);
+    assert.deepStrictEqual([await backend.signIns(), backend.signOuts()], [['visitor'], 1]);
+    assert.strictEqual((await backend.read('users-deletions/ada'))?.owner, 'ada', 'and the rest of theirs goes with it');
+  });
+
+  for (const [what, stripe] of [
+    ['does not answer', stripeAccount({ unreachable: ['*'] })],
+    ['has the plan in its other mode, where the key does not reach', { subscriptions: { retrieve: async () => { throw stripeError('missing', OTHER_MODE.test); } } }],
+  ]) {
+    test(`a payment service that ${what} is a 503, and nothing has changed`, async (t) => {
+      const backend = await backendOf(t, planOf({}, 'stripe'));
+
+      const { status, text } = await withStripe(stripe, () => backend.remove(HERSELF));
+
+      assert.strictEqual(status, 503, text);
+      await assertUntouched(backend);
+    });
+  }
+
+  // The brand has no key for PayPal, and an old order of Ada's still names it
+  for (const [who, caller, names] of [['the person', HERSELF, []], ['an admin, who reads which service and which plan it is about', AN_ADMIN, ['PayPal', 'Premium']]]) {
+    test(`a payment service that cannot be asked is a 503 for ${who}`, async (t) => {
+      const backend = await backendOf(t, { ...planOf({}, 'paypal'), ...recordOf() });
+
+      const { status, text } = await backend.remove(caller, { uid: 'ada' });
+
+      assert.strictEqual(status, 503, text);
+      assert.deepStrictEqual(names.filter((name) => !text.includes(name)), [], text);
+      await assertUntouched(backend);
+    });
+  }
+
+  test('an admin deletes a visitor\'s sign-in, which has no record, and an id nobody has is a 404', async (t) => {
+    const backend = await backendOf(t);
+
+    const nobody = await backend.remove(AN_ADMIN, { uid: 'nobody' });
+    assert.strictEqual(nobody.status, 404, nobody.text);
+    await assertUntouched(backend);
+
+    const visitor = await backend.remove(AN_ADMIN, { uid: 'visitor' });
+    assert.strictEqual(visitor.status, 200, visitor.text);
+    assert.deepStrictEqual(await backend.signIns(), ['ada']);
+  });
+
+  // Firebase refuses to look for any of them, which says as much as finding nobody
+  test('an id no account can have is a 404 too: one that is too long, and one that is empty or blank', async (t) => {
+    const backend = await backendOf(t);
+
+    for (const uid of ['u'.repeat(129), '', '   ']) {
+      const { status, text } = await backend.remove(AN_ADMIN, { uid });
+
+      assert.strictEqual(status, 404, `"${uid}": ${text}`);
+    }
+    await assertUntouched(backend);
+  });
+});
 
 // The real route over a project of the case's own, its mail through the real mailer up to
 // the capture. The one request it makes, to sign every session out, is answered at `fetch`.
 describe('the mail of a deleted account', () => {
   const UID = '_test-deleted-mail';
-  const personOf = (first) => ({ owner: UID, auth: { uid: UID, email: 'deleted-mail@test.dev' }, personal: { name: { first, last: null } } });
+  const personOf = (first, isFinished = true) => ({
+    owner: UID, auth: { uid: UID, email: 'deleted-mail@test.dev' }, flags: { signupProcessed: isFinished }, personal: { name: { first, last: null } },
+  });
   const exchange = () => ({ req: { method: 'DELETE', headers: {}, query: {}, body: {} }, res: recordingResponse() });
 
-  /** An account with this first name deletes itself for this reason, at a brand whose config says <records>: the answer, the project and the mails that were out by then. */
-  async function deletion(t, { first = null, reason = '', records = {}, send }) {
-    const user = personOf(first);
+  /** An account with this first name, its sign-up finished or not, deletes itself for this reason, at a brand whose config says <records>: the answer, the project and the mails that were out by then. */
+  async function deletion(t, { first = null, isFinished, reason = '', records = {}, send }) {
+    const user = personOf(first, isFinished);
     const own = await ownFirestore({ docs: { [`users/${UID}`]: user }, authUids: [UID] });
     const { req, res } = exchange();
     const { omega, ctx, logs, mails } = ownMailer({ admin: own.admin, exchange: { req, res }, user });
@@ -115,6 +275,14 @@ describe('the mail of a deleted account', () => {
     assert.deepStrictEqual(await copies(), ['emails/message-2']);
   });
 
+  // The cases above are of a finished one, and each has its mail
+  test('is made for nobody who never finished the sign-up, and the account goes all the same', async (t) => {
+    const { own, code, out } = await deletion(t, { isFinished: false });
+
+    assert.deepStrictEqual([code, out], [200, 0]);
+    await assert.rejects(own.admin.auth().getUser(UID), { code: 'auth/user-not-found' });
+  });
+
   test('that fails keeps nobody: the account is gone, and the log says why', async (t) => {
     const { own, code, logs } = await deletion(t, { send: async () => { throw new Error('the mail service is down'); } });
 
@@ -148,16 +316,16 @@ describe('User deletion flow', () => {
     const deleteResponse = await http.as('delete').delete('omega/user', {});
 
     assertError(deleteResponse, 400, 'Deletion should be blocked with active subscription');
-    assert.ok(deleteResponse.error?.includes('paid subscription'), `Error should mention paid subscription: ${deleteResponse.error}`);
+    assert.ok(deleteResponse.error?.includes('is still being charged'), `Error should say that the plan is charged: ${deleteResponse.error}`);
   }));
 
-  // DELETE /user ignores the payload uid for a non-admin and deletes the caller
-  // (resolveUser()), so a "delete other user blocked" case would delete basic
-  // itself. A 403 on a mismatched payload.uid would need the API to check it.
-  test('remove-subscription-from-delete-user', step(async () => {
+  test('end-the-plan-of-the-delete-user', step(async () => {
     const { firestore } = await emulator();
-    // Remove the subscription (set to null to overwrite)
+    const { subscription } = await firestore.get(`users/${state.deleteUid}`);
+
+    // On the record (null, to overwrite) and at the test service, which answers from the order
     await firestore.set(`users/${state.deleteUid}`, { subscription: null }, { merge: true });
+    await firestore.set(`payments-orders/${subscription.payment.orderId}`, { unified: { status: 'cancelled' } }, { merge: true });
   }));
 
   test('delete-user-succeeds', step(async () => {

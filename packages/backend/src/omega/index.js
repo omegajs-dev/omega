@@ -242,7 +242,7 @@ class Omega extends EventEmitter {
     }
 
     // How this backend RUNS: Cloud Functions, or the same app on PORT.
-    // The brand's `targets.backend.projectType` decides; an explicit option wins.
+    // The target's own `projectType` in the config decides; an explicit option wins.
     // firebase-functions loads only for the mode that has functions.
     options.projectType = options.projectType || backendProjectType(this.config);
 

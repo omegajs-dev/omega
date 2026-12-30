@@ -24,7 +24,8 @@ async function getAuthUser(admin, uid) {
   try {
     return await admin.auth().getUser(uid);
   } catch (e) {
-    if (e.code === 'auth/user-not-found') {
+    // Firebase refuses to look for a uid no account can have, so nobody has it
+    if (['auth/user-not-found', 'auth/invalid-uid'].includes(e.code)) {
       return null;
     }
 

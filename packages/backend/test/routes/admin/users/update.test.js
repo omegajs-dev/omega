@@ -1,6 +1,7 @@
 /**
  * Test: PUT /admin/users: an admin changes one account. Its plan and end date, its roles, and
  * whether it is turned off, each alone or with the others: every check comes before any write.
+ * An account that a payment service charges is neither turned off nor given the free plan.
  *
  * Each case is a whole request to a backend of its own, over a project of its own on the
  * emulators, which holds an admin and Ada, whose record and sign-in the case lays out.
@@ -10,6 +11,12 @@ const { describe, test, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const { ADMIN, ownBackend, frontsOf, assertNoneHolds } = require('../../../lib/_request-lines.js');
 const { failWrites } = require('../../../lib/_firestore-faults.js');
 const { tokenHolding } = require('../../../lib/_signup-lane.js');
+const { answerSessions } = require('../../../lib/_deletion-lane.js');
+const { ownContext } = require('../../../lib/_own-omega.js');
+const { subscriberDocs, subscriptionPayload, stamp } = require('../../../lib/_webhook-harness.js');
+const { User } = require('../../../../dist/omega/helpers/account.js');
+const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
+const onWebhook = loadHandler(require.resolve('../../../../dist/omega/events/firestore/payments-webhooks/on-write.js'));
 
 const EMAIL = 'ada@omegajs-test.dev';
 const PASSWORD = 'a-long-password';
@@ -47,13 +54,14 @@ const recordOf = (stored) => ({
  * @param {object} [stored] - The parts of Ada's record the case is about
  * @param {object} [options]
  * @param {object} [options.auth] - What her sign-in holds beside her id and her address
+ * @param {Object<string, object>} [options.docs] - The documents beside the two records, by path
  * @param {Object<string, string>} [options.env] - Vars set on its own env
  * @returns {Promise<object>} ownBackend's answer, and `put(body, key)`: one request, the admin's unless a key
  *   names another caller, `null` nobody, or `ADMIN_KEY` the admin key; `ada()`, her record as it stands
  */
-async function backendOf(t, stored, { auth, env } = {}) {
+async function backendOf(t, stored, { auth, docs, env } = {}) {
   const backend = await ownBackend(t, {
-    docs: { ...ADMIN.docs, 'users/ada': recordOf(stored) },
+    docs: { ...ADMIN.docs, 'users/ada': recordOf(stored), ...docs },
     config: { payment: PAYMENT },
     env: { OMEGA_ADMIN_KEY: ADMIN_KEY, ...env },
   });
@@ -231,6 +239,115 @@ describe('PUT /admin/users: on or off', () => {
     assertRefused(await put({ uid: 'admin-1', disabled: true }), 400, 'You cannot disable your own account.');
     assert.strictEqual((await admin.auth().getUser('admin-1')).disabled, false);
     assert.deepStrictEqual(await changed(), []);
+  });
+});
+
+describe('PUT /admin/users: an account that a payment service charges', () => {
+  // The plan Ada bought at the test service, which answers from the order
+  const ORDER = 'payments-orders/order-1';
+  const { [ORDER]: order, 'users/ada': { subscription } } = subscriberDocs({ uid: 'ada', orderId: 'order-1', resourceId: 'sub_1', provider: 'test' });
+  const CHARGED = 'Test still charges this account for Premium (sub_1).';
+
+  test('it cannot be turned off, alone or beside other changes: the reason is named, and neither its record nor its sign-in has changed', async (t) => {
+    const { put, admin, changed } = await backendOf(t, { subscription }, { docs: { [ORDER]: order } });
+
+    for (const beside of [{}, { roles: { betaTester: true } }, { plan: 'premium', expires: '2027-01-31T23:59:59Z' }]) {
+      const refusal = await put({ uid: 'ada', disabled: true, ...beside });
+
+      assertRefused(refusal, 400, CHARGED);
+      assert.strictEqual(refusal.code, 'plan-running');
+    }
+
+    assert.deepStrictEqual([(await admin.auth().getUser('ada')).disabled, await changed()], [false, []]);
+  });
+
+  test('one that is off already is turned on again', async (t) => {
+    const { put, ada } = await backendOf(t, { auth: { uid: 'ada', email: EMAIL, disabled: true }, subscription }, { docs: { [ORDER]: order }, auth: { disabled: true } });
+
+    assert.strictEqual(answered(await put({ uid: 'ada', disabled: false })).user.auth.disabled, false);
+    assert.strictEqual((await ada()).auth.disabled, false);
+  });
+
+  test('it gets the free plan as soon as the service says that its own is cancelled, and not before', async (t) => {
+    const { put, ada, admin, changed } = await backendOf(t, { subscription }, { docs: { [ORDER]: order } });
+    const request = { uid: 'ada', plan: 'basic' };
+
+    const refusal = await put(request);
+    assertRefused(refusal, 400, CHARGED);
+    assert.deepStrictEqual([refusal.code, await changed()], ['plan-running', []]);
+
+    // At the service alone: the record has not heard of it yet
+    await admin.firestore().doc(ORDER).update({ 'unified.cancellation': { pending: true, date: stamp(stamp().timestampUNIX + 86400) } });
+    answered(await put(request));
+    assert.strictEqual((await ada()).subscription.product.id, 'basic');
+  });
+
+  test('a plan that was given by hand is taken back', async (t) => {
+    const { put, ada } = await backendOf(t, { subscription: { product: { id: 'premium', name: 'Premium' }, status: 'active' } });
+
+    answered(await put({ uid: 'ada', plan: 'basic' }));
+
+    assert.strictEqual((await ada()).subscription.product.id, 'basic');
+  });
+
+  // Ada's plan ended: her record still says since when she paid, to which service and under what number, and so does her order
+  const ENDED = { ...subscription, status: 'cancelled', payment: { ...subscription.payment, startDate: stamp('2026-01-14T12:00:00Z') } };
+  const ENDED_ORDER = { [ORDER]: { ...order, unified: ENDED } };
+
+  test('a plan given after a paid one has ended is not charged, and no longer holds the account, whose person still counts as one who has paid', async (t) => {
+    const { put, ask, ada, read } = await backendOf(t, { subscription: ENDED }, { docs: ENDED_ORDER });
+    answerSessions(t);
+
+    const { user } = answered(await put({ uid: 'ada', plan: 'premium' }));
+    assert.deepStrictEqual([user.plan, user.subscriptionStatus, user.charged], ['premium', 'active', false]);
+    assert.strictEqual(new User(await ada()).everPaid, true);
+
+    answered(await ask({ path: '/omega/user', method: 'DELETE', body: { uid: 'ada' }, key: ADMIN.key }));
+    assert.strictEqual((await read('users-deletions/ada'))?.owner, 'ada');
+  });
+
+  // The same plan before its last day, which no service charges either
+  const LAST_DAY = stamp(stamp().timestampUNIX + 86400);
+  const LEAVING = { ...ENDED, status: 'active', expires: LAST_DAY, cancellation: { pending: true, date: LAST_DAY } };
+
+  for (const [what, old] of [['that has ended', ENDED], ['that is cancelled with time left', LEAVING]]) {
+    test(`a plan given over one ${what} is not cancelled with it, and the old one's last event leaves it as it is`, async (t) => {
+      const { put, ask, omega, admin, read } = await backendOf(t, { subscription: old }, { docs: { [ORDER]: { ...order, unified: old } } });
+      const event = {
+        id: 'evt_late',
+        provider: 'test',
+        status: 'pending',
+        raw: { id: 'evt_late', type: 'customer.subscription.deleted', data: { object: { ...subscriptionPayload({ uid: 'ada', orderId: 'order-1', resourceId: 'sub_1' }), status: 'canceled', canceled_at: stamp().timestampUNIX } } },
+        owner: 'ada',
+        event: { type: 'customer.subscription.deleted', category: 'subscription', resourceType: 'subscription', resourceId: 'sub_1', refundId: null, chargeId: null },
+        metadata: { created: stamp() },
+      };
+      const planOf = ({ plan, subscriptionStatus, charged, record: { subscription: { expires, cancellation } } }) => ({ plan, subscriptionStatus, charged, expires: expires.timestamp, isCancelled: cancellation?.pending === true });
+      const given = { plan: 'premium', subscriptionStatus: 'active', charged: false, expires: '2099-03-15T00:00:00.000Z', isCancelled: false };
+
+      assert.deepStrictEqual(planOf(answered(await put({ uid: 'ada', plan: 'premium', expires: '2099-03-15T00:00:00Z' })).user), given);
+
+      await admin.firestore().doc('payments-webhooks/evt_late').set(event);
+      await onWebhook({ ctx: ownContext(omega).ctx, change: { before: { data: () => undefined }, after: { data: () => event } }, context: { params: { eventId: event.id } } });
+
+      assert.strictEqual((await read('payments-webhooks/evt_late')).status, 'completed', 'the event was run');
+      assert.deepStrictEqual(planOf(answered(await ask({ path: '/omega/admin/users?uid=ada', key: ADMIN.key })).user), given);
+    });
+  }
+
+  test('a plan given while the service still runs one leaves the account charged', async (t) => {
+    const { put } = await backendOf(t, { subscription }, { docs: { [ORDER]: order } });
+
+    assert.strictEqual(answered(await put({ uid: 'ada', plan: 'premium', expires: '2099-03-15T00:00:00Z' })).user.charged, true);
+  });
+
+  test('an open checkout with no plan holds neither the free plan nor turning off', async (t) => {
+    const now = stamp().timestampUNIX;
+    const checkout = { id: 'order-9', provider: 'stripe', owner: 'ada', status: 'pending', productId: 'premium', type: 'subscription', raw: { id: 'cs_9', expires_at: now + 3600 }, metadata: { created: stamp(now - 3600) } };
+    const { put } = await backendOf(t, {}, { docs: { 'payments-intents/order-9': checkout } });
+
+    assert.strictEqual(answered(await put({ uid: 'ada', plan: 'basic' })).user.plan, 'basic');
+    assert.strictEqual(answered(await put({ uid: 'ada', disabled: true })).user.auth.disabled, true);
   });
 });
 

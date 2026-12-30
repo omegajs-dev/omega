@@ -7,9 +7,9 @@
  * 401, re-mint it and update the CLAUDE_CODE_OAUTH_TOKEN secret. The Bearer/beta
  * path is undocumented and may change (docs/backend/ai-library.md).
  */
-const _ = require('lodash');
 const format = require('./anthropic-format.js');
 const { DEFAULT_MODEL, MODEL_TABLE, resolveModel } = require('../claude-models.js');
+const { hideKeyInError } = require('../hide-key.js');
 const { createParts } = require('../parts.js');
 const { emptyTokens, buildTokens, addTokens } = require('../tokens.js');
 const env = require('../../env.js');
@@ -37,8 +37,6 @@ function ClaudeCode(ctx, key) {
 ClaudeCode.prototype.request = async function (options) {
   const self = this;
   const ctx = self.ctx;
-
-  options = _.merge({}, options);
 
   const token = options.apiKey || self.token;
 
@@ -70,7 +68,7 @@ ClaudeCode.prototype.request = async function (options) {
   try {
     raw = await format.sendMessage(client, requestBody, { onText: parts?.text, timeout }, 'claude-code');
   } catch (e) {
-    ctx?.error?.('claude-code request failed:', redactTextForLog(e));
+    ctx?.error?.('claude-code request failed:', redactTextForLog(hideKeyInError(e, token)));
     throw e;
   }
 

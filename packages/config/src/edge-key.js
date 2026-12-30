@@ -10,11 +10,10 @@
 
 const { isDefaultPagesHost } = require('./api-address.js');
 const { resolvedBrandHost } = require('./brand-host.js');
+const { EDGE_KEY } = require('./edge-key-name.js');
 const { SERVICE_SWITCHES, all, hasTarget, realProject } = require('./env-when.js');
 const { backendProjectType } = require('./schema.js');
-const { targetsOfType } = require('./targets.js');
 
-const EDGE_KEY = 'OMEGA_EDGE_KEY';
 const EDGE_KEY_HEADER = 'omega-edge-key';
 const VISITOR_HEADER = 'omega-visitor-ip';
 
@@ -51,12 +50,14 @@ function canHaveEdgeKey(config) {
  * Whether a deployed backend that holds the key turns away who brings none, so that a deploy can
  * close the API: Cloud Functions do, and a server of the brand's own turns nobody away.
  * @param {object} config - The brand's config, or its backend's resolved view.
+ * @param {Array<{ projectType: string }>} [backends] - The backends asked about, each with the
+ *   kind the loader gives it (project-type.js). With none, one that does is assumed.
  * @returns {boolean}
  */
-function enforcesEdgeKey(config) {
-  // A key of the target's own entry beats the shared one beside `targets`, as in the loader
-  return canHaveEdgeKey(config)
-    && targetsOfType(config, 'backend').some((backend) => backendProjectType({ ...config, ...backend }) !== 'custom');
+function enforcesEdgeKey(config, backends = []) {
+  const onlyServers = backends.length > 0 && backends.every((backend) => backendProjectType(backend) === 'custom');
+
+  return canHaveEdgeKey(config) && !onlyServers;
 }
 
 /**

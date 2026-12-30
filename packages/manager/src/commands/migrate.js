@@ -30,7 +30,7 @@ module.exports = async (options = {}) => {
   }
 
   // The picker refuses an unknown name BEFORE anything is written
-  const targets = discoverTargets(brandRoot).filter((entry) => entry.target || entry.custom);
+  const targets = discoverTargets(brandRoot, { env: options.env }).filter((entry) => entry.target || entry.custom);
   const { selected } = selectTargets({ targets, target: options[PICKER_FLAG] });
 
   // A dry run vetoes the conversion, as it does on the migrations service

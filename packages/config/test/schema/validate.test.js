@@ -209,6 +209,29 @@ describe('validate', () => {
     }
   });
 
+  test('git.maxFileMb: a brand that names none has 1, one it names is used, and anything but a whole number over 0 fails the load', () => {
+    const load = (git) => loadStaged(`{ brand: { id: 'acme', name: 'Acme' }${git} }`);
+    const loadWith = (value) => load(`, git: { maxFileMb: ${value} }`);
+
+    const unset = load('');
+    assert.deepStrictEqual(unset.errors, []);
+    assert.strictEqual(unset.config.git?.maxFileMb, 1);
+
+    const named = loadWith(4);
+    assert.deepStrictEqual(named.errors, []);
+    assert.strictEqual(named.config.git.maxFileMb, 4);
+
+    for (const [value, finding] of [
+      ['0', 'config.git.maxFileMb 0 is below the minimum 1'],
+      ['1.5', 'config.git.maxFileMb has wrong type: got number, expected integer'],
+      ['\'4\'', 'config.git.maxFileMb has wrong type: got string, expected integer'],
+    ]) {
+      const { errors } = loadWith(value);
+      assert.strictEqual(errors.length, 1, `${value}: ${errors.join(' | ')}`);
+      assert.ok(errors[0].startsWith(finding), errors[0]);
+    }
+  });
+
   test('connections.<provider>.max is a positive whole number, on a packaged provider and a brand\'s own', () => {
     for (const provider of ['google', 'house-sso']) {
       for (const max of [0, 1.5]) {
@@ -537,15 +560,20 @@ describe('validate', () => {
     assert.deepStrictEqual(validateConfig({ ...VALID, targets }).errors, []);
   });
 
-  test('more than one backend target is a WARNING, never an error', () => {
-    const multi = validateConfig({ ...VALID, targets: { backend: { type: 'backend' }, eu: { type: 'backend' } } });
+  // Two of them would deploy their functions into one Google project; a server deploys none
+  test('two Firebase backends are one WARNING that names both, and any other pair is none', () => {
+    const firebase = { type: 'backend' };
+    const server = { type: 'backend', projectType: 'custom' };
+    const judged = (targets) => validateConfig({ ...VALID, targets });
+    const clean = { errors: [], warnings: [] };
 
-    assert.deepStrictEqual(multi.errors, []);
-    assert.ok(multi.warnings.some((w) => w.includes('2 backend targets') && w.includes('unsupported')));
-
-    const single = validateConfig({ ...VALID, targets: { backend: { type: 'backend' } } });
-    assert.deepStrictEqual(single.errors, []);
-    assert.deepStrictEqual(single.warnings, []);
+    for (const targets of [{ backend: firebase }, { backend: firebase, server }, { server, backend: firebase }, { server, worker: server }]) {
+      assert.deepStrictEqual(judged(targets), clean, Object.keys(targets).join(' + '));
+    }
+    assert.deepStrictEqual(judged({ backend: firebase, server, eu: { ...firebase, projectType: 'firebase' } }), {
+      errors: [],
+      warnings: ['config.targets declares 2 Firebase backends (backend, eu): more than one is unsupported for now (Cloud Functions = one project surface per brand)'],
+    });
   });
 
   // ─── validateConfig: per-target refinements ───

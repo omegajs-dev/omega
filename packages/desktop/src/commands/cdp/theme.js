@@ -6,14 +6,13 @@
 // rewrites <html data-bs-theme>. The choice PERSISTS in storage (wins over
 // config.theme.appearance on later boots) — flip back when you're done.
 
+const { APPEARANCES } = require('@omega.js/client/modules/appearance.js');
 const client = require('./client');
-
-const SOURCES = ['dark', 'light', 'system'];
 
 module.exports = async function (options) {
   const source = options._[2];
-  if (!SOURCES.includes(source)) {
-    throw new Error(`Usage: npx omega cdp theme <${SOURCES.join('|')}>`);
+  if (!APPEARANCES.includes(source)) {
+    throw new Error(`Usage: npx omega cdp theme <${APPEARANCES.join('|')}>`);
   }
 
   const state = await client.evaluate(client.MAIN_VIEW, `window.desktop.theme.set('${source}')`, { env: options.env });

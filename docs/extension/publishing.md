@@ -24,7 +24,7 @@ targets: {
     type: 'extension',
     listings: {
       chrome:  { id: '...', publisher: '...', url: 'https://chromewebstore.google.com/detail/...' },
-      firefox: { id: 'extension@yourbrand.com', url: 'https://addons.mozilla.org/...' },
+      firefox: { id: 'extension@example.com', url: 'https://addons.mozilla.org/...' },
       edge:    { id: '...', url: 'https://microsoftedge.microsoft.com/addons/...' },
     },
   },
@@ -136,7 +136,8 @@ Upload these manually via each store's web dashboard.
 
 ## CI / GitHub Actions
 
-For automated releases, store credentials as encrypted GitHub Actions secrets. A typical workflow:
+- A release on GitHub reads the store keys among the repo's Actions secrets. `omega deploy` sends them there from the `.env`, so set none by hand: [what omega sends for no target is deleted](../shared/deploys.md#what-github-keeps-of-your-keys).
+- The step of the workflow omega writes:
 
 ```yaml
 - name: Build + publish

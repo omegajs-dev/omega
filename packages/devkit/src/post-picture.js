@@ -11,9 +11,24 @@ const PICTURES = '/assets/images/';
 // In this order: the first one with a file is the picture
 const SIZED_ENDINGS = ['.jpg', '.jpeg', '.png'];
 
+// The widths of the sizes a build makes beside a picture's own, for a phone, a tablet and a laptop
+const WIDTHS = [320, 640, 1024];
+
 // The folders whose pictures stay as they are: the head links the favicon set by
 // its exact names, and omega's own core pictures are small already
 const WHOLE_FOLDERS = ['favicon', 'core'];
+
+/**
+ * Is this address in a folder the build makes sizes in? A commit asks it too,
+ * before it makes a photo light.
+ * @param {string} address - the picture's address on a page, a query or not
+ * @returns {boolean} true under `/assets/images/`, but for the folders `core` and `favicon`
+ */
+function inSizedFolder(address) {
+  const [file] = String(address).split(/[?#]/);
+  const [folder] = file.slice(PICTURES.length).split('/');
+  return file.startsWith(PICTURES) && !WHOLE_FOLDERS.includes(folder);
+}
 
 /**
  * Does a build make sizes of this picture (`-640px`, and each as `.webp`)? The
@@ -24,10 +39,7 @@ const WHOLE_FOLDERS = ['favicon', 'core'];
  */
 function hasSizes(address) {
   const [file] = String(address).split(/[?#]/);
-  if (!file.startsWith(PICTURES)) return false;
-
-  const [folder] = file.slice(PICTURES.length).split('/');
-  return !WHOLE_FOLDERS.includes(folder) && SIZED_ENDINGS.some((ending) => file.toLowerCase().endsWith(ending));
+  return inSizedFolder(file) && SIZED_ENDINGS.some((ending) => file.toLowerCase().endsWith(ending));
 }
 
 /**
@@ -77,4 +89,4 @@ function postPicture({ image, id, slug }, hasFile) {
   return pictureAt(`${postPictureFolder(id || slug)}${undated(slug)}`, hasFile);
 }
 
-module.exports = { PICTURES, SIZED_ENDINGS, hasSizes, postPictureFolder, pictureAt, undated, postPicture };
+module.exports = { PICTURES, SIZED_ENDINGS, WIDTHS, inSizedFolder, hasSizes, postPictureFolder, pictureAt, undated, postPicture };

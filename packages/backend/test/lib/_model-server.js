@@ -18,6 +18,21 @@ const REAL_PROVIDERS = ['openai', ...CLAUDE_PROVIDERS];
 /** The tokens a reply reports, unless its turn names its own. */
 const REPLY_TOKENS = { input: 5, output: 7 };
 
+/** How a call ends whose text or picture was found harmful, and one that could not be checked, as `assert.rejects` takes it. */
+const BLOCKED = { code: 451, message: 'Your request was blocked, because it looks harmful. Please change it and try again.' };
+const UNCHECKED = { code: 503, message: 'Your request could not be checked for harmful content just now. Please try again in a moment.' };
+
+/** What OpenAI's check answers: one verdict for each entry of the `input` it was sent, harmful where `isHarmful(entry, index)` says so. */
+const verdicts = ({ input }, isHarmful = () => false) => Response.json({ results: input.map((entry, index) => ({ flagged: isHarmful(entry, index) })) });
+
+// Three checks for modelServer()'s `check`: one that finds harmful each entry that holds `word`, one that
+// is broken at OpenAI, and one whose line stays open until it is given up
+const finds = (word) => (body) => verdicts(body, (entry) => JSON.stringify(entry).includes(word));
+const breaks = () => Response.json({ error: { type: 'server_error', code: null, message: 'The server had an error.' } }, { status: 500 });
+const hangs = (body, signal) => new Promise((resolve, reject) => {
+  signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+});
+
 /** A turn's text, whole: a turn may name the pieces a stream sends it in. */
 const textOf = ({ text, pieces }) => (pieces ? pieces.join('') : text);
 
@@ -165,11 +180,12 @@ function streamed(url, turn, signal) {
  *   The replies in order, a text alone as a string. One with a `status` fails with it and OpenAI's `error`.
  *   `pieces` is the text as a stream sends it, and `ends` how that stream stops short (streamed())
  * @param {object} [options]
- * @param {Array<{ headers: object, body: object }>} [options.moderations] - A list of the case's own, which
- *   gets each check OpenAI makes of a message ahead of its request. A check takes no turn
+ * @param {Array<{ headers: object, body: object }>} [options.moderations] - The case's own list, which gets each check OpenAI makes. A check takes no turn
+ * @param {function(object, AbortSignal): Response|Promise<Response>} [options.check] - Answers one check by its
+ *   body and signal, in place of "not harmful", as `finds()`, `breaks` and `hangs` do
  * @returns {Array<{ headers: object, body: object }>} Each request, in order, filled as they come
  */
-function modelServer(t, turns, { moderations = [] } = {}) {
+function modelServer(t, turns, { moderations = [], check = (body) => verdicts(body) } = {}) {
   const waiting = [...turns];
   const requests = [];
 
@@ -182,7 +198,7 @@ function modelServer(t, turns, { moderations = [] } = {}) {
 
     const body = JSON.parse(init.body);
     (isModeration ? moderations : requests).push({ headers: Object.fromEntries(new Headers(init.headers)), body });
-    if (isModeration) return Response.json({ results: [{ flagged: false }] });
+    if (isModeration) return check(body, init.signal);
     if (!waiting.length) throw new Error(`model server: request ${requests.length} has no turn left to answer it`);
 
     const next = waiting.shift();
@@ -196,19 +212,38 @@ function modelServer(t, turns, { moderations = [] } = {}) {
 }
 
 /**
- * One real `ai.request()` on an instance of the case's own, the model answering `turns`.
+ * An instance of the case's own, so one whose AI remembers no text yet, over the stood-in server.
  * @param {object} t - The case
- * @param {object} options - `turns`, as modelServer() takes them, and the request's own options. One with
- *   no `message` asks a question of the helper's, as a conversation
- * @returns {{ answer: Promise<object>, requests: Array<{ headers: object, body: object }>, calls: Array<{ level: string, line: string }> }}
- *   The request's answer, what the model was sent, and each line the request wrote, as ownContext() records them
+ * @param {object} [options] - `turns`, `check` and `moderations`, as modelServer() takes them, and `env`, as ownOmega() does
+ * @returns {object} `omega`, ownContext()'s `ctx`, `calls` and `logs`, `requests`, what the model was sent, `checks`,
+ *   what the check was, and `reports`, the errors that went to Sentry
  */
-function askModel(t, { turns, ...request }) {
-  const requests = modelServer(t, turns);
-  const { ctx, calls } = ownContext(ownOmega());
-  const question = request.message ? {} : { messages: [{ role: 'user', content: 'Where is order 42?' }] };
+function ownAi(t, { turns = [], check, moderations: checks = [], env } = {}) {
+  const requests = modelServer(t, turns, { check, moderations: checks });
+  const omega = ownOmega({ env });
+  const reports = [];
 
-  return { answer: ctx.ai.request({ ...question, ...request }), requests, calls };
+  // Sentry is a cloud
+  omega.sentry = { captureException: (error) => reports.push(error) };
+
+  return { omega, ...ownContext(omega), requests, checks, reports };
 }
 
-module.exports = { CLAUDE_PROVIDERS, REAL_PROVIDERS, REPLY_TOKENS, modelServer, askModel };
+/**
+ * One real `ai.request()` on an instance of the case's own, the model answering `turns`.
+ * @param {object} t - The case
+ * @param {object} options - ownAi()'s, and the request's own. One with no `message` asks a question of the
+ *   helper's, as a conversation
+ * @returns {object} `answer`, the request's promise, and all that ownAi() answers
+ */
+function askModel(t, { turns, check, moderations, ...request }) {
+  const world = ownAi(t, { turns, check, moderations });
+  const question = request.message ? {} : { messages: [{ role: 'user', content: 'Where is order 42?' }] };
+
+  return { ...world, answer: world.ctx.ai.request({ ...question, ...request }) };
+}
+
+module.exports = {
+  CLAUDE_PROVIDERS, REAL_PROVIDERS, REPLY_TOKENS, BLOCKED, UNCHECKED,
+  verdicts, finds, breaks, hangs, modelServer, ownAi, askModel,
+};

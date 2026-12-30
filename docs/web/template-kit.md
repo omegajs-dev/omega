@@ -75,6 +75,7 @@ Two consumption paths (plan §4 A0):
 - **Which pictures have sizes** is one question, `hasSizes(address)` in `@omega.js/devkit/post-picture`: a `.jpg`, `.jpeg` or `.png` under `/assets/images/`, but for the folders `core` and `favicon`.
   - The build asks it before it makes the sizes, and the image tag and a markdown image before they name one, so a page names no size that is never made.
   - With `imagemin` off in `targets.web`, no picture has sizes.
+  - The photo they are made from is light already, since [a commit makes it so](../shared/pictures.md).
 - **A video has one address.** The build makes no sizes of a video, so `max_width` on `omega_video` does nothing.
 - **White space in an address is written as `%20`**, since a browser ends an address in a list of sizes at a space. A `%20` already there stays.
 - **The picture of a post or a team member** is the one its frontmatter names (`post.image`, `member.image`). `post.image: false` is no picture.

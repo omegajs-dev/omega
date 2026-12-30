@@ -11,6 +11,7 @@ const OpenAI = require('../../dist/omega/libraries/ai/providers/openai.js');
 const assert = require('node:assert/strict');
 const { describe, test, ownEnv } = require('@omega.js/backend/test');
 const { bootOmega } = require('../lib/_boot-omega.js');
+const { modelServer } = require('../lib/_model-server.js');
 const { productionEnv } = require('../lib/_signal-env.js');
 const { parseScript } = TestProvider._internals;
 
@@ -54,6 +55,8 @@ describe('AI test provider (scripted sequences)', () => {
     const messages = [{ role: 'user', content: 'hello there' }];
     const handed = [];
 
+    // It answers the check that goes out ahead of a real provider
+    modelServer(t, []);
     t.mock.method(OpenAI.prototype, 'request', async (options) => {
       handed.push('env' in options);
       return { content: 'answered' };

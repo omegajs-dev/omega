@@ -42,7 +42,7 @@
   - A newsletter the AI writes that names none goes out as a newsletter.
   - A word there that is no role fails the campaign with a coded 400 naming the word (keyed by that word in the results), and nothing is sent on any role.
 - **One publish point**: `sendCampaign()` is the one place a campaign is published, generator campaigns included (the newsletter generator builds the content and creates no post). Its newsletter leg makes one post whose title is the campaign's `subject` (else its `name`), whose tags are the settings' `contentTags`, and which is a draft whenever the run is a testing one (`ctx.isTesting()`), whatever `sendAt` says
-- **A testing run mails no real subscriber**, `--extended` included: a SendGrid campaign goes to omega's own test address alone ([Test mode](#test-mode))
+- **A testing run mails no real subscriber**, `--extended` included: a SendGrid campaign goes to one made-up address that mails nobody ([Test mode](#test-mode))
 - **A newsletter campaign that names a group is email only.** Its Beehiiv post has no copy on the web, since a group means these people and no others, and anyone with the address can read a page. That holds for a group to reach and for one to leave out.
   - The groups to reach go in `recipients.email.include_segment_ids`, those to leave out in `exclude_segment_ids`. With only groups to leave out, the post also names the free tier (`tier_ids: ['free']`), the one Beehiiv picks when nobody names one.
   - A campaign that names no group sends no `recipients`, so it goes to the free tier, on the web and by email.
@@ -85,7 +85,7 @@ Every due campaign is **claimed** before any work happens: the cron transactiona
   - `sendAt`, `type`, `recurrence`, `generator` and `recurringId` are written whole, so a new `recurrence` never keeps a stale `nth` or `month`, and `recurrence: null` makes the campaign a one-off.
   - A settings object (`data`, `utm`, `filters`) is entered key by key: a key the edit does not name inside it is kept, so an edit of `data.content.message` keeps `data.content.title`. An object whose every key is sent empty has each key removed and is kept as an empty map (`settings.utm: {}`), which every reader treats as absent. Any other value, a list included, is replaced whole.
   - `name`, `subject`, `type` and `sendAt` cannot be cleared: an edit sending one of them empty is answered 400 naming it, and nothing is written. An empty `type` is refused by the schema's enum, before the route runs.
-  - `test: true` stamps the editing admin as `_testUid`, as a create does; `test: false` removes the stamp.
+  - `test: true` stamps the editing admin as `_testUid`, as a create does, for [a test push](#test-mode); `test: false` removes the stamp.
   - The write is one `update()` with a `FieldPath` per path, so a key holding a `.` stays one key and `metadata.created` is untouched.
 - The calendar editor sends every field it shows for the campaign's type, blank or not, so emptying a field and saving clears it: no provider ticked sends `providers: []`, which removes the key, so `campaigns` alone sends; an unticked "recurring" sends `recurrence: null`.
   - A stored `template`, `sender` or `nth` its dropdown does not list gets an option of its own while that campaign is open, so a save sends it back.
@@ -205,14 +205,16 @@ See [docs/backend/email-system.md](email-system.md) for the full template system
 
 ## Segments SSOT
 
-The `SEGMENTS` dictionary in `constants.js` holds every definition. OMEGA creates them in SendGrid, @omega.js/backend resolves keys to provider IDs at runtime via `resolveSegmentIds()` (cached).
+- The `SEGMENTS` dictionary in `constants.js` holds every definition, and `segmentsOf(config)` answers them as one brand has them: `{ key, name, display, conditions, logic, skip }` each.
+- `omega manage` makes each one at SendGrid and asks for it at Beehiiv, but on a service its `skip` list names. @omega.js/backend turns a key into the service's own id at runtime with `resolveSegmentIds()` (cached).
+- A segment is listed at a service under its key. `test_admin` alone has the brand's address in its name too, `test_admin <address>`, so a changed address is a segment that is missing.
 
 | Category | Segments |
 |----------|----------|
 | Subscription | `subscription_free`, `subscription_paid`, `subscription_trialing`, `subscription_cancelling`, `subscription_suspended`, `subscription_cancelled`, `subscription_churned_paid`, `subscription_churned_trial`, `subscription_ever_paid`, `subscription_never_paid` |
 | Lifecycle | `lifecycle_7d`, `lifecycle_30d`, `lifecycle_90d`, `lifecycle_6m`, `lifecycle_1y` |
 | Engagement | `engagement_active_30d`, `engagement_active_90d`, `engagement_inactive_90d`, `engagement_inactive_5m`, `engagement_inactive_6m` |
-| Test | `test_admin` |
+| Test | `test_admin`, at Beehiiv alone ([Test mode](#test-mode)). A brand with no `brand.contact.email` has none |
 
 Campaigns reference segments by SSOT key: `segments: ['subscription_free']`. Auto-translated to each role's provider IDs.
 
@@ -247,11 +249,21 @@ Same strategy for exclude segments — a separate temp segment is created and pa
 
 ### Test mode
 
-- A campaign in test mode goes to omega's own test address alone, the `test_admin` segment. It has no brand filter, no lists and no excludes, so the address gets it whichever brand last synced its `brand_id`. Its name starts with `[TEST]`.
-- **It is on for a campaign that says `test: true`, and for every send through the `campaigns` role on a testing run**, `--extended` included, whatever audience the campaign asked for. The rule sits in `sendCampaign()`, so no test, job or admin page on a testing run reaches a brand's real subscribers.
-  - `omega dev` and `omega emulator` are testing runs too, so a campaign sent from a local admin calendar goes to the test address alone.
-- On a testing run a campaign for both roles is a test send whole. Its Beehiiv draft aims at `test_admin` too, and when the publication has no such segment the campaign fails on both roles.
-- A campaign for the `newsletter` role alone keeps its own segments there, and its post is a draft.
+- **A test email campaign goes to the brand's own address alone, `brand.contact.email`**, whatever audience it asked for. It has no lists and no excludes, and its name starts with `[TEST]`.
+- **On a testing run the address is a made-up one**, `_test-campaign@example.com` (`TEST_ADDRESS` in `constants.js`), so SendGrid mails nobody.
+  - `omega dev` and `omega emulator` are testing runs too. To see a test campaign in an inbox, send it from the live site.
+- **Test mode is on for a campaign that says `test: true`, and for every send through the `campaigns` role on a testing run**, `--extended` included. The rule sits in `sendCampaign()`, so no test, job or admin page on a testing run reaches a brand's real subscribers.
+- A test campaign of a live brand with no `brand.contact.email` is refused with the coded 400 `Missing brand.contact.email in config/omega.json5`, and neither service is asked for anything.
+- **At SendGrid the campaign makes a temporary segment of that one address**, and deletes it after the send as every campaign does ([above](#the-workaround-current)). A `test_admin` segment that an older omega left there is not read.
+  - A segment finds only a contact, so SendGrid gets the address as one first. A testing run leaves that step out.
+  - **SendGrid takes a new contact in a little later, so the first test campaign to a new address can come too early.** Send it again.
+  - The contact is on no list. So a campaign to a list or a group passes it by, but one with `all: true` reaches every contact of the account, this one too.
+  - When SendGrid refuses the contact, that role fails with `SendGrid did not take the test address as a contact: <its words>`, and the other role still sends.
+- **At Beehiiv the post goes to the segment `test_admin <address>`**, the address in small letters. [`omega manage` asks for it](../manager/newsletter.md#what-it-reconciles).
+  - A publication without it fails the campaign, on both roles, and the message names `test_admin`.
+  - The segment finds only a reader of the publication. An entry of `account.admins` for the address with `marketing: true` makes it one ([manager/account.md](../manager/account.md#what-it-reconciles)).
+  - On a testing run a campaign for both roles is a test send whole, so its draft aims at that segment too. A campaign for the `newsletter` role alone keeps its own segments there, and its post is a draft.
+- **A test push goes to the devices of the admin who saved the campaign.**
 
 ### Timing
 
@@ -272,10 +284,11 @@ Per-brand subusers provide full contact/segment/field isolation under one billin
 
 | Purpose | File |
 |---------|------|
-| Dynamic segment creation | `sendgrid.js` → `createBrandScopedSegment()` |
+| Dynamic segment creation | `sendgrid.js` → `createBrandScopedSegment()`, and `createAddressSegment()` for a test campaign |
 | Segment query fetch | `sendgrid.js` → `getSegmentQuery()` |
 | Send pipeline integration | `marketing/index.js` → `campaignsAudience()`, `sendCampaignsEmail()` (the `campaigns` row of `ROLE_LEGS`) |
-| Segment SSOT (conditions) | `constants.js` → `SEGMENTS` |
+| Where a test campaign goes | `prepare.js` → `testAddress()`, `marketing/index.js` → `testAudience()` |
+| Segment SSOT (conditions) | `constants.js` → `segmentsOf(config)` |
 | OMEGA segment setup | `@omega.js/manager` `src/services/campaigns/ensure/segments.js` |
 
 ## Contact Pruning
@@ -313,6 +326,10 @@ Pipeline:
 5. Mark used: `trackContentSource()` per source into the local `content-sources` collection — ONLY after generation succeeds. No PUT to the parent; the child tracks its own usage.
 
 > **Step 3 runs concurrently with the linked-article build** (see below) when `article.enabled` is on — both are slow AI calls, so they share one `Promise.all`. The article URL is stamped onto the lead section before steps 4/5 render.
+
+- **A harmful source is left out.** Between the first two steps `filterSources()` asks [the check of a text](ai-library.md#the-check-of-a-text) about each source by itself, and the AI scores the harmless ones.
+  - The log says `Newsletter filter: left out <id>, the check found it harmful`. The source is marked used with the rest, so it does not come back.
+  - With none left there is no newsletter that time. A check that fails ends the run with its 503, as a model that is down does.
 
 ## Newsletter-driven blog article (`article.enabled`)
 

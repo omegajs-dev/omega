@@ -29,7 +29,8 @@
 
 ### The deletion
 
-- A person deletes their account on the account page or on `/agree`. An admin does it with `DELETE /omega/user` and a `uid`. An account with a paid plan [cancels it first](payment-system.md#subscription-statuses).
+- A person deletes their account on the account page or on `/agree`. An admin does it with `DELETE /omega/user` and a `uid`, and `npx omega auth:delete` sends the same request.
+- **An account ends on the backend alone, and only when nobody can still charge its person** ([the checks](#when-an-account-may-end)).
 - **The sign-in goes at once, and the rest right after it.** For most accounts that takes seconds. About 65 minutes later omega [looks a second time](#its-two-looks). The mail, the account page and the privacy page say "up to two hours".
 
 | What | What becomes of it |
@@ -49,6 +50,50 @@
   - a mail that went to several people at once, or that a brand sent to a bare address. Its record in `emails` belongs to nobody, so it stays;
   - a payment that comes in for the account afterwards and names no order. [Its record keeps the account's id](payment-system.md#a-payment-never-creates-a-user-doc) and an alarm goes out, since money came in and a person has to look at it.
 - **A [custom-server backend](index.md#custom-server-mode--projecttype-custom-584) deletes the sign-in alone, and makes no copy.** It has no triggers and no schedules.
+
+### When an account may end
+
+- One list of checks says whether an account may end, in [src/omega/libraries/person/may-end.js](../../packages/backend/src/omega/libraries/person/may-end.js). Turning an account off asks its check of the plans alone, since that locks the person out in the same way.
+
+| What the account has | Can it be deleted? | Can it be turned off? | Why |
+|---|---|---|---|
+| A plan that runs, a free trial included | No | No | The next charge comes by itself |
+| A plan whose payment failed (`suspended`) | No | No | The payment service tries the charge again |
+| A checkout that can still be paid | No | Yes | Its payment would find no account. One that is turned off is still there, and [the payment is reported](payment-system.md#a-payment-for-an-account-that-is-turned-off) |
+| A plan that is cancelled with time left | Yes | Yes | No charge comes any more. The time left ends with the account |
+| A plan that has ended, or one given by hand | Yes | Yes | Nobody charges for it |
+| An order bought once and paid | Yes | Yes | There is no second charge |
+| A dispute, open or not | Yes | Yes | It takes money from the brand, never from the person |
+
+- **The plans it looks at**, each once:
+  - the one on the person's record;
+  - each one among their orders, since an order can name a plan that the record lost;
+  - each one that a payment event of theirs names which omega [could not book](payment-system.md#payments-webhooks-retry-state). It can be charged while neither the record nor an order knows it.
+- **The payment service's word counts.** The record, or an order, that calls its plan `cancelled` is left out. Every plan that is still named is asked at its service, and one that service does not know is charged by nobody.
+  - A plan that an unbooked event names is asked about even when the record or an order calls it `cancelled`, since the word that failed may be the one that it runs again. A plan known by such an event alone is called by its number.
+- **A checkout is open** while its intent is `pending`, until the end the payment service gave it. PayPal names none, so there it is 24 hours.
+- **When a payment service or the database cannot answer, nothing happens**: the answer is a [503](common-operations.md#when-the-caller-cannot-be-looked-up).
+  - So the account stays held while a service cannot be asked, also when an old order, or an event omega could not book, names one whose key is gone. The way out is to put the key back into the `.env` and to deploy.
+- The plans are checked first, then the checkouts. The first that holds is the answer, a 400 with a sentence for people and a code for a page, `error.properties.additional.code`:
+
+| Code | The person reads | An admin reads |
+|---|---|---|
+| `plan-running` | `Your plan <name> is still being charged. Cancel it on your billing page first, then delete the account. If it is not there, contact us.` | The payment service, the plan and its number there, and "Cancel plan" as the way out |
+| `checkout-open` | `A checkout you opened can still be paid until <time>. Try again after that.` | The same, with the payment service |
+
+| Who asks | Where | What is asked |
+|---|---|---|
+| The person, on the account page or `/agree` | `DELETE /omega/user` | The whole list |
+| An admin, or `npx omega auth:delete` | The same, with a `uid` | The whole list |
+| The page that takes back [an account made by accident](../web/libs.md#an-account-made-by-accident) | The same | The whole list |
+| An admin who turns somebody off | `PUT /omega/admin/users`, `disabled: true` | The plans alone |
+| An admin who gives the free plan | The same, `plan: 'basic'` | The plans alone |
+
+- **To end the plan of somebody else**, an admin presses "Cancel plan" on the users page, or calls [`POST /omega/payments/cancel`](payment-system.md#post-paymentscancel) with their `uid`. The account can end right after it.
+  - The row reads `cancelled` when the plan ended at once. When it runs to its last day the row stays, and a message says so.
+- A paid plan younger than a day cannot be cancelled by its person, so their account waits that day too.
+- **Google's own delete is off**, so no page can delete an account past the checks ([the switch](../manager/cloud.md#an-account-is-deleted-by-the-backend-alone)).
+- What still deletes with no check: Google's own console, and code of a brand's own with Google's Admin SDK.
 
 ## How a collection of yours joins in
 
@@ -90,7 +135,9 @@ targets: {
 
 ## How the deletion runs
 
-1. `DELETE /omega/user` ends the sessions, stores a job, `users-deletions/<uid>`, and deletes the sign-in. Then it mails the person. Somebody who asks twice is told twice that it is done, and gets one mail.
+1. `DELETE /omega/user` asks [the checks](#when-an-account-may-end), before it writes anything. Then it ends the sessions, stores a job, `users-deletions/<uid>`, and deletes the sign-in.
+   - Last it mails the person. An account that never finished its sign-up got no welcome mail, and gets none here.
+   - Somebody who asks twice is told twice that it is done, and gets one mail.
 2. `omega_authOnDelete` runs when Google tells of the deleted account, one deleted in Google's own console too. It says the goodbye while everything can still be read: the mailing lists, the referrer's list, the prune's logs, the conversion, the brand's `on-delete` hook. Then it starts the job.
 3. `omega_usersDeletionOnWrite` runs the job, for up to 540 seconds. It asks Firebase first whether the account is gone. An account that still exists loses nothing: the job removes itself, with a warning.
 4. It goes through the collections one after another, 50 documents at a time. First come the person's own documents, `users` before all others: with the record gone no request counts as signed in. Then the documents that name the person, the files and the sessions.
@@ -102,7 +149,7 @@ targets: {
   - With `onDelete: Completed for <uid>` after it the second try worked, and there is nothing to do.
   - Without that line the function ended in this error. For an account deleted with `DELETE /omega/user` the job stands from before, and the sweep starts it.
   - For one deleted in Google's own console there is no job, so what the person owns stays. By hand: call `DELETE /omega/user` with their `uid` as an admin. It stores the job, and the sweep starts it about half an hour later.
-  - An account with no record, such as an anonymous visitor's, gets a 404 there: take out by hand what it owns.
+  - That needs their record. One that had none, such as an anonymous visitor's, is a 404 once its sign-in is gone: take out by hand what it owns. While the sign-in is there, the same call deletes it as any other.
 - **It costs little**: about six reads for each collection of the project, and a few for each document of the person. Each look also reads every waiting mail and every campaign once, since an id may stand deep in them.
 
 ### Its two looks

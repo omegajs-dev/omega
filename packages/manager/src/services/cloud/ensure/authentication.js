@@ -83,15 +83,16 @@ module.exports = async function ensureAuthentication(context) {
     console.log(`      ${chalk.green('✓')} Identity Platform enabled`);
   }
 
-  // Helper: one identity-config slice, patched when it differs. Answers whether it is in place
-  const patchConfig = async (label, needsUpdate, payload) => {
+  // Helper: one identity-config slice, patched when it differs, by its top keys or by the nested
+  // `fields` named. Answers whether it is in place
+  const patchConfig = async (label, needsUpdate, payload, fields) => {
     if (!needsUpdate) {
       console.log(`      ${chalk.green('✓')} ${label} already configured`);
       return true;
     }
     const made = await change(context, {
       what: `configure ${label}`,
-      write: () => api.updateIdentityConfig(projectId, payload),
+      write: () => api.updateIdentityConfig(projectId, payload, fields),
       known: needsBlaze,
     });
     return Boolean(made);
@@ -111,6 +112,12 @@ module.exports = async function ensureAuthentication(context) {
   await patchConfig('Email privacy', !config.emailPrivacyConfig?.enableImprovedEmailPrivacy, {
     emailPrivacyConfig: { enableImprovedEmailPrivacy: true },
   });
+
+  // === Google's own delete (off: a page deletes through the backend, which checks the plan first) ===
+  // Only this field is written: `client` holds the switch of Google's own sign-up too
+  await patchConfig('Account deletion by the backend alone', config.client?.permissions?.disabledUserDeletion !== true, {
+    client: { permissions: { disabledUserDeletion: true } },
+  }, ['client.permissions.disabledUserDeletion']);
 
   // === Auto-delete anonymous users (30 days) ===
   await patchConfig('Anonymous-user auto-delete', !config.autodeleteAnonymousUsers, {

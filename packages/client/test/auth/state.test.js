@@ -33,7 +33,7 @@ describe('auth', () => {
 
     const identity = auth._identity({
       uid: 'user-1',
-      email: 'user@test.com',
+      email: 'user@example.com',
       displayName: null,
       photoURL: null,
       providerData: [{ displayName: 'Provider Name', photoURL: 'https://example.com/p.png' }],
@@ -41,7 +41,7 @@ describe('auth', () => {
 
     assert.deepStrictEqual(identity, {
       uid: 'user-1',
-      email: 'user@test.com',
+      email: 'user@example.com',
       displayName: 'Provider Name',
       photoURL: 'https://example.com/p.png',
       emailVerified: false,

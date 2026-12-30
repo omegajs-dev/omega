@@ -34,7 +34,7 @@
 ```javascript
 const { user } = omega.auth;
 // Stored document as own fields: user.auth.uid, user.subscription.status, user.roles.admin
-// Getters: authenticated, uid, email, plan, active, trialing, cancelling, everPaid, agreed
+// Getters: authenticated, uid, email, plan, active, trialing, cancelling, everPaid, charged, agreed
 // From the sign-in: user.profile.{ displayName, photoURL, emailVerified }
 ```
 
@@ -55,6 +55,7 @@ const { user } = omega.auth;
 - `trialing`: In an active trial (status `'active'` + `trial.claimed` + unexpired `trial.expires`)
 - `cancelling`: Cancellation pending (status `'active'` + `cancellation.pending` + NOT trialing)
 - `everPaid`: A payment start date exists
+- `charged`: A payment service will still take money for the plan: it runs, a trial included, or its payment failed. False for one that is cancelled with time left, given by hand, or `basic`
 - `toJSON()`: the stored document alone, never the getters or the profile
 - `owner` is a stored field: the person's own uid, as [every document of theirs](../backend/firestore.md#the-fields-every-document-shares) has it. Ask `uid` for who is signed in, never `owner`
 - A brand's own top-level keys ride through: the account schema's root is passthrough, so a key the brand stores on `users/{uid}` (`notes`) lands on `auth.user` as stored, on every surface (`ctx.user` on the backend, desktop main, the extension background). A stored key named like a `User` property (a getter, `toJSON`, `profile`; `User.RESERVED_KEYS` lists them) throws, naming the key; the framework rules refuse a client write of one. Any OTHER key the brand adds is client-writable: the framework rules let a signed-in user write their own `users/{uid}` document, so a brand key that must not be forged by its owner (a credit balance, a flag the backend trusts) needs the brand's own `match /users/{uid}` block in its Firestore rules to tighten the match (the rules compiler ANDs it onto the framework's), or a backend route to write it
@@ -748,6 +749,25 @@ Untrusted text as safe markup — an escape-first mini renderer for API answers 
 
 - **Exports**: `createLogger(module)`, the client's binding of the one runtime logger, printing `[@omega.js/client:<module>]` ([shared/logging.md](../shared/logging.md#the-two-surfaces)). It is the default export too.
 - `runtimeLogger(packageName)` is that factory passed on for the web's core js, which ships as source and has no `@omega.js/config` to import from.
+
+## The look of a page (`appearance.js`)
+
+- The ONE rule for a light or a dark page, which a website, a desktop app and an extension all run. The page's `<html>` carries `data-bs-theme`, `light` or `dark`, and every style reads that mark.
+
+| Export | What it is |
+|---|---|
+| `APPEARANCES` | `['dark', 'light', 'system']`: what a person or a brand can name, in the order `omega.appearance.cycle()` goes through them |
+| `pickAppearance(chosen, named)` | The choice: what the person chose, else what the brand named, else `system`. A word that is no mode counts as none |
+| `followAppearance(win, mode, painted)` | Marks the page now, and again at each change of the computer's setting. It answers a function that paints now |
+
+- `mode` is a function that answers one of the three words. It is asked at every paint, so a choice made later counts.
+  - A `mode` that answers nothing leaves the page alone: no mark is written and `painted` does not run.
+- `painted` is optional and runs after each paint. The mark is written only when it changes, so whoever watches it hears each change once.
+- **Where the words come from**:
+  - **A website**: the visitor's saved choice, else the page's `theme.appearance`. The head runs the rule before the first paint. `omega.appearance` runs it again once the main script is there, and its `clear()` shows the brand's own look at once.
+  - **An extension**: `theme.appearance` alone, since it keeps no choice of a person ([extension/themes.md](../extension/themes.md#-themeappearance-)).
+  - **A desktop app**: its main process picks, and a page asks the computer alone ([desktop/themes.md](../desktop/themes.md#how-it-propagates)).
+- @omega.js/web prints the source of all three into every page's head (`appearanceRule`), so the two functions read `APPEARANCES` and nothing else from outside themselves.
 
 ## Motion (`motion.js`)
 

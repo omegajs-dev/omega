@@ -3,10 +3,11 @@
  * framework's `omega deploy` network precheck.
  *
  * The STEPS are each framework's, but the runner's own first one, `omega-release`,
- * which names a newer omega and installs none. The guarantees tested here are the
- * runner's: that step, the `--no-secrets` opt-out, list order, a soft failure (a
- * throwing step warns and the run continues, because a precheck reports), a FATAL
- * step that stops the run instead, and the `dryRun` every step receives.
+ * which names a newer omega and installs none, and its last, `stale-secrets`, which
+ * deletes the keys at GitHub that omega sends for no target. The guarantees tested
+ * here are the runner's: those two, the `--no-secrets` opt-out, list order, a soft
+ * failure (a throwing step warns and the run continues, because a precheck reports),
+ * a FATAL step that stops the run instead, and the `dryRun` every step receives.
  */
 
 const assert = require('node:assert/strict');
@@ -16,12 +17,15 @@ const { omegaOut } = require('@omega.js/devkit/test/omega-out');
 const { recordTools, INSTALL_TOOLS, NO_RECORDED_TOOLS } = require('@omega.js/devkit/test/recorded-tools');
 
 const { runDeployPrecheck } = require('../../../src/deploy-precheck');
+const { publishTargetSecrets } = require('../../../src/target-secrets.js');
 const { hangingNpu } = require('../../lib/_hanging-npu.js');
+const { keyedBrand, SOURCE, MADE_KEYS, LIVE_PROJECT } = require('../../lib/_keyed-brand.js');
 
 const FRAMEWORK = '@omega.js/web';
 
-// The runner's own step, ahead of every framework's
+// The runner's own steps, ahead of every framework's and behind them. The last says nothing of a folder with no config
 const FIRST = 'omega-release';
+const LAST = 'stale-secrets';
 
 function recorder() {
   const lines = { log: [], warn: [] };
@@ -102,7 +106,7 @@ describe('deploy-precheck', () => {
       "omega 0.58.0 is out, and this target has 0.57.0, which is what this deploy sends out. To move every target: npx omega update at the project's root.",
       'the first step speaks',
     ]);
-    assert.deepStrictEqual(result.ran, [FIRST, 'first', 'second']);
+    assert.deepStrictEqual(result.ran, [FIRST, 'first', 'second', LAST]);
     assert.deepStrictEqual(installs, []);
   });
 
@@ -116,7 +120,7 @@ describe('deploy-precheck', () => {
   test('a registry that does not answer is one warning, and every step runs', { skip: NO_RECORDED_TOOLS }, async (t) => {
     const { result, lines } = await precheckBehind(t, '0.57.0', '0.58.0', { setting: NO_REGISTRY });
 
-    assert.deepStrictEqual(result.ran, ['first', 'second']);
+    assert.deepStrictEqual(result.ran, ['first', 'second', LAST]);
     assert.strictEqual(lines.warn.length, 1, lines.warn.join('\n'));
     assert.ok(lines.warn[0].startsWith(`${FIRST} failed during the deploy precheck (non-fatal): `), lines.warn[0]);
   });
@@ -160,7 +164,7 @@ describe('deploy-precheck', () => {
     const result = await precheck({ logger, steps: list });
 
     assert.deepStrictEqual(ran, ['first', 'second', 'third']);
-    assert.deepStrictEqual(result.ran, [FIRST, ...ran]);
+    assert.deepStrictEqual(result.ran, [FIRST, ...ran, LAST]);
   });
 
   test('a throwing step is a warning, not a stop: a precheck reports', async () => {
@@ -170,7 +174,7 @@ describe('deploy-precheck', () => {
     const result = await precheck({ logger, steps: list });
 
     assert.deepStrictEqual(ran, ['first', 'third'], 'the run continues past the failure');
-    assert.deepStrictEqual(result.ran, [FIRST, 'first', 'third'], 'a failed step is not reported as run');
+    assert.deepStrictEqual(result.ran, [FIRST, 'first', 'third', LAST], 'a failed step is not reported as run');
     assert.match(lines.warn.join('\n'), /boom failed during the deploy precheck \(non-fatal\): boom exploded/);
   });
 
@@ -210,10 +214,10 @@ describe('deploy-precheck', () => {
       message: 'push-secrets failed during the deploy precheck: ONE: HTTP 403: no access; TWO: HTTP 422: too long',
     });
 
-    assert.deepStrictEqual(await precheck({ logger, steps: [{ name: 'soft', run }] }), { ran: [FIRST] });
+    assert.deepStrictEqual(await precheck({ logger, steps: [{ name: 'soft', run }] }), { ran: [FIRST, LAST] });
     assert.strictEqual(lines.warn.length, 1);
     // Nothing failed is a step that ran
-    assert.deepStrictEqual(await precheck({ logger, steps: [{ name: 'all sent', fatal: true, run: () => ({ published: ['GOOD'], failed: [] }) }] }), { ran: [FIRST, 'all sent'] });
+    assert.deepStrictEqual(await precheck({ logger, steps: [{ name: 'all sent', fatal: true, run: () => ({ published: ['GOOD'], failed: [] }) }] }), { ran: [FIRST, 'all sent', LAST] });
   });
 
   test('dryRun reaches every step, and defaults to false', async () => {
@@ -225,5 +229,111 @@ describe('deploy-precheck', () => {
     await precheck({ logger, steps: list });
 
     assert.deepStrictEqual(seen, [true, false]);
+  });
+});
+
+describe('the last step of a deploy\'s check: the keys GitHub keeps', { skip: NO_RECORDED_TOOLS }, () => {
+  const KEYS = { ...MADE_KEYS, MY_KEY: 'made-up-own' };
+  const WITH_OLD_KEY = [...Object.keys(KEYS), 'OLD_KEY'];
+  const WITH_EDGE_KEY = [...WITH_OLD_KEY, 'OMEGA_EDGE_KEY'];
+
+  /** A brand with a website and a backend on a live project, whose repo holds the key of each, and an old one. */
+  const brandWithOldKey = (options) => keyedBrand({ web: 'web', backend: 'backend' }, { lines: LIVE_PROJECT, keys: KEYS, held: WITH_OLD_KEY, ...options });
+
+  /** The lines that name each of these. */
+  const naming = (said, ...words) => said.filter((line) => words.every((word) => line.includes(word)));
+
+  /** The check of the website's deploy, whose own step sends its keys as every framework's does: its answer, and all it said. */
+  async function deployWebsite(brand, given) {
+    const { logger, lines } = recorder();
+    const send = {
+      name: 'push-secrets',
+      fatal: true,
+      run: ({ projectDir, log, warn, dryRun, env }) => publishTargetSecrets({ targetDir: projectDir, target: 'web', logger: { log, warn, error: warn }, dryRun, env }),
+    };
+    const result = await precheck({ projectDir: brand.dirOf('web'), env: { ...brand.env, ...NO_REGISTRY }, logger, steps: [send], ...given });
+    return { result, lines, said: [...lines.log, ...lines.warn] };
+  }
+
+  /** What was written at GitHub, in order. */
+  const writesOf = (brand) => brand.gh().filter((call) => /^secret (set|delete) /.test(call));
+
+  test('a key that omega sends for no target is deleted after the keys are sent, one line names it, and the backend\'s keys stay', async () => {
+    const brand = brandWithOldKey();
+
+    const { result, said } = await deployWebsite(brand);
+
+    assert.deepStrictEqual(result.ran, [FIRST, 'push-secrets', LAST]);
+    assert.deepStrictEqual(writesOf(brand), [`secret set MY_KEY --repo ${SOURCE}`, `secret delete OLD_KEY --repo ${SOURCE}`]);
+    assert.strictEqual(naming(said, 'OLD_KEY', SOURCE).length, 1, said.join('\n'));
+  });
+
+  // The next backend deploy from here stops on that key, and only while GitHub lists it
+  test('the edge key that this .env lacks stays at GitHub, though the other old key goes: one line names it with the way to bring it and to drop it by hand, and no value is shown', async () => {
+    const brand = brandWithOldKey({ held: WITH_EDGE_KEY });
+
+    const { result, said } = await deployWebsite(brand);
+
+    assert.deepStrictEqual(result.ran, [FIRST, 'push-secrets', LAST]);
+    assert.deepStrictEqual(writesOf(brand), [`secret set MY_KEY --repo ${SOURCE}`, `secret delete OLD_KEY --repo ${SOURCE}`]);
+    assert.strictEqual(naming(said, 'OLD_KEY', SOURCE).length, 1, said.join('\n'));
+    assert.strictEqual(naming(said, 'Copy it here', `gh secret delete OMEGA_EDGE_KEY --repo ${SOURCE}`).length, 1, said.join('\n'));
+    assert.deepStrictEqual(Object.values(KEYS).filter((value) => said.some((line) => line.includes(value))), []);
+  });
+
+  test('where the edge key is all that this .env lacks, a deploy deletes nothing', async () => {
+    const brand = brandWithOldKey({ held: [...Object.keys(KEYS), 'OMEGA_EDGE_KEY'] });
+
+    const { result } = await deployWebsite(brand);
+
+    assert.deepStrictEqual(result.ran, [FIRST, 'push-secrets', LAST]);
+    assert.deepStrictEqual(writesOf(brand), [`secret set MY_KEY --repo ${SOURCE}`]);
+  });
+
+  test('a dry run plans the same delete by name, never the edge key\'s, and writes nothing', async () => {
+    const brand = brandWithOldKey({ held: WITH_EDGE_KEY });
+
+    const { said } = await deployWebsite(brand, { dryRun: true });
+
+    const plans = naming(said, 'Dry run: would delete');
+    assert.strictEqual(plans.length, 1, said.join('\n'));
+    assert.deepStrictEqual(['OLD_KEY', 'OMEGA_EDGE_KEY'].map((name) => plans[0].includes(name)), [true, false], plans[0]);
+    assert.deepStrictEqual(writesOf(brand), []);
+  });
+
+  test('--no-secrets asks GitHub nothing, so nothing is deleted', async () => {
+    const brand = brandWithOldKey();
+
+    await deployWebsite(brand, { options: { secrets: false } });
+
+    assert.deepStrictEqual(brand.gh(), []);
+  });
+
+  test('where GitHub refuses one of two deletes, one line names the key that went and one warning the refused key and the reason, and the deploy goes on', async () => {
+    const brand = brandWithOldKey({ held: [...WITH_OLD_KEY, 'OLDER_KEY'], answers: { 'secret delete OLD_KEY': { status: 1, stderr: 'HTTP 403: Must have admin rights to Repository.\n' } } });
+
+    const { result, lines } = await deployWebsite(brand);
+
+    assert.strictEqual(naming(lines.log, 'OLDER_KEY').length, 1, lines.log.join('\n'));
+    assert.deepStrictEqual(result.ran, [FIRST, 'push-secrets']);
+    assert.strictEqual(lines.warn.length, 1, lines.warn.join('\n'));
+    for (const words of ['OLD_KEY', 'HTTP 403: Must have admin rights']) assert.ok(lines.warn[0].includes(words), lines.warn[0]);
+  });
+
+  test('a send that GitHub refuses stops the deploy, and nothing is deleted', async () => {
+    const brand = brandWithOldKey({ answers: { 'secret set MY_KEY': { status: 1, stdin: true, stderr: 'HTTP 403: no access\n' } } });
+
+    await assert.rejects(deployWebsite(brand), { message: 'push-secrets failed during the deploy precheck: MY_KEY: HTTP 403: no access' });
+
+    assert.deepStrictEqual(writesOf(brand), [`secret set MY_KEY --repo ${SOURCE}`]);
+  });
+
+  test('where the keys that may stay cannot be told, nothing is deleted, one line says why, and the deploy goes on', async () => {
+    const brand = brandWithOldKey({ keys: MADE_KEYS });
+
+    const { said } = await deployWebsite(brand);
+
+    assert.strictEqual(naming(said, '.env', 'MY_KEY', 'OLD_KEY').length, 1, said.join('\n'));
+    assert.deepStrictEqual(writesOf(brand), []);
   });
 });

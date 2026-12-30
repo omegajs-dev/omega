@@ -10,7 +10,7 @@
  * test/events/payments/cancel/journey-uncancel.test.js.
  */
 const { buildUser, callHandler, recordingResponse } = require('../../../lib/_route-harness.js');
-const { stamp } = require('../../../lib/_webhook-harness.js');
+const { stamp, subscriptionPayload, withStripe } = require('../../../lib/_webhook-harness.js');
 
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../../dist/omega/routes/payments/uncancel/post.js'));
@@ -193,6 +193,32 @@ describe('Payment uncancel endpoint: guards + provider capability gate', () => {
     assert.strictEqual(sent.code, 400, `Expected the capability gate, got ${sent.code}`);
     assert.strictEqual(properties?.additional?.code, 'not-supported-by-provider', `Expected a branchable code on omega-properties, got: ${JSON.stringify(properties?.additional)}`);
   });
+
+  // ─── Stripe, which ends a plan by a flag or by a date ───
+  const TERM_END = Math.floor(Date.now() / 1000) + (25 * 24 * 60 * 60);
+  for (const [how, ending] of [
+    ['at-the-end-of-its-period', { cancel_at_period_end: true, cancel_at: null }],
+    ['on-the-last-day-of-its-period', { cancel_at_period_end: false, cancel_at: TERM_END }],
+  ]) {
+    test(`a-stripe-plan-that-ends-${how}-goes-on`, async () => {
+      const { omega } = await emulator();
+      const user = pendingSubscriber(omega, { uid: '_test-uncancel-stripe', provider: 'stripe', resourceId: 'sub_1' });
+      const held = { ...subscriptionPayload({ uid: '_test-uncancel-stripe', orderId: null, resourceId: 'sub_1' }), ...ending };
+      held.items.data[0].current_period_end = TERM_END;
+      // Stripe is a cloud: the plan it holds takes what it is sent, an empty date taking one off
+      const stripe = {
+        subscriptions: {
+          retrieve: async () => structuredClone(held),
+          update: async (id, params) => structuredClone(Object.assign(held, params, 'cancel_at' in params && { cancel_at: params.cancel_at || null })),
+        },
+      };
+
+      const sent = await withStripe(stripe, () => uncancel(omega, user));
+
+      assert.strictEqual(sent.code, 200, JSON.stringify(sent.body));
+      assert.deepStrictEqual([held.cancel_at_period_end, held.cancel_at], [false, null]);
+    });
+  }
 
   // ─── the capability TABLE: the export list IS the contract ───
   test('every-provider-module-loads', async () => {

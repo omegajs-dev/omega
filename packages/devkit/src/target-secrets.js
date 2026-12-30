@@ -17,7 +17,7 @@ const { isCI } = require('./ci.js');
 const { dryRunLine } = require('./dry-run.js');
 const { assertOriginMatches } = require('./git-remote.js');
 const { findInstallRoot } = require('./local.js');
-const { targetSeams, productionConfig } = require('./target-seams.js');
+const { targetSeams, productionConfig, SERVICE_ACCOUNT_KEY } = require('./target-seams.js');
 
 /**
  * The target's COMPOSED env, the derivations applied to it, for the required-key
@@ -109,6 +109,64 @@ function missingRequiredSecrets(options) {
 }
 
 /**
+ * Everything one send of a target holds: the collected keys, then the extras, which are valued
+ * already and travel verbatim, since `resolveValue` would only mangle them.
+ * @param {object} options - collectTargetSecrets's, and `extraSecrets`, the seam's already-valued keys.
+ * @returns {Object<string, string>} As collectTargetSecrets answers.
+ */
+function composeSecrets({ extraSecrets, ...options }) {
+  const valued = Object.entries(extraSecrets || {}).filter(([, value]) => value);
+
+  return { ...collectTargetSecrets(options), ...Object.fromEntries(valued) };
+}
+
+/**
+ * The names GitHub may hold for one target: the ones a send of it holds, the ones its config
+ * requires and no file gives, and a backend's deploy credential, whose file may be on another
+ * computer. The same functions the send asks, so the two never differ.
+ * @param {object} options
+ * @param {string} options.targetDir - The target root.
+ * @param {string} options.target - Target name.
+ * @param {object} [options.env] - As publishTargetSecrets takes it.
+ * @returns {string[]} `.env` names, never a value.
+ * @throws {Error} What the send throws on a key it cannot work out.
+ */
+function sentSecretNames({ targetDir, target, env = process.env }) {
+  const { extraSecrets } = targetSeams({ target, targetDir, env });
+
+  return [...new Set([
+    ...Object.keys(composeSecrets({ targetDir, target, extraSecrets, env })),
+    ...missingRequiredSecrets({ targetDir, target, env }).map(({ key }) => key),
+    ...(target === 'backend' ? [SERVICE_ACCOUNT_KEY] : []),
+  ])];
+}
+
+/**
+ * The repo a brand's keys go to, or why they go to none. The ONE origin gate: the brand root's
+ * own origin must BE the derived source repo, or this REFUSES. No `.git` AT the brand root is
+ * nothing to compare (a NESTED brand's remote is the enclosing repo's).
+ * @param {object} options
+ * @param {string} options.dir - Any folder of the brand.
+ * @param {object|null} options.config - The production config, null for one that does not load.
+ * @param {object} options.env - The environment git runs in.
+ * @returns {{ repo: string }|{ skipped: string, line: string }} The `owner/name`, or the skip and what to print.
+ * @throws {Error} The drift line, on another repo's origin.
+ */
+function secretsRepo({ dir, config, env }) {
+  const source = config ? sourceRepo(config) : null;
+  if (!source) {
+    return { skipped: 'no-declared-repo', line: `Skipping secret publication: this brand names no GitHub repo in config. ${repoMissing('source')} Then re-run \`omega deploy\`.` };
+  }
+
+  const origin = assertOriginMatches({ dir: findInstallRoot(dir), config, env });
+  if (origin.reason === 'no-origin' || origin.reason === 'foreign-remote') {
+    return { skipped: 'no-remote', line: `Skipping secret publication: no GitHub remote here (${origin.reason})` };
+  }
+
+  return { repo: source.slug };
+}
+
+/**
  * The `omega deploy` precheck: publish the target's `.env` values as Actions secrets.
  * @param {object} options - Beside the keys below, the tests' overrides: `resolveValue`, `deriveValues`
  *   and `extraSecrets` for the target's own seams, and `execFn` for the `gh` call.
@@ -138,9 +196,7 @@ function publishTargetSecrets(options) {
     return { skipped: 'ci' };
   }
 
-  // The config's OWN requirements first: a half set is never published. Then the
-  // schema's set plus the already-valued extras, which travel verbatim:
-  // `resolveValue` is the COMPOSED half's seam and would only mangle them.
+  // The config's OWN requirements first: a half set is never published.
   const missing = missingRequiredSecrets({ targetDir, target, deriveValues, env });
   if (missing.length > 0) {
     // ONE line shape per key, whatever answers it: `<KEY> (required by <path>): <the fix>`.
@@ -156,35 +212,18 @@ function publishTargetSecrets(options) {
     ), { missing });
   }
 
-  const secrets = { ...collectTargetSecrets({ targetDir, target, resolveValue, deriveValues, logger, env }) };
-  for (const [key, value] of Object.entries(extraSecrets || {})) {
-    if (value) secrets[key] = value;
-  }
-
+  const secrets = composeSecrets({ targetDir, target, resolveValue, deriveValues, extraSecrets, logger, env });
   const keys = Object.keys(secrets);
   if (!keys.length) {
     logger.warn('Skipping secret publication — no keys composed for this target from the .env cascade (company/brand/target)');
     return { skipped: 'no-secrets' };
   }
 
-  const config = productionConfig({ targetDir, target, env });
-  const source = config ? sourceRepo(config) : null;
-  if (!source) {
-    logger.warn(`Skipping secret publication: this brand names no GitHub repo in config. ${repoMissing('source')} Then re-run \`omega deploy\`.`);
-    return { skipped: 'no-declared-repo' };
+  const { repo, skipped, line } = secretsRepo({ dir: targetDir, config: productionConfig({ targetDir, target, env }), env });
+  if (skipped) {
+    logger.warn(line);
+    return { skipped };
   }
-
-  // The ONE origin gate: the brand root's own origin must BE the derived source repo,
-  // or the publish REFUSES. No `.git` AT the brand root is nothing to compare (a
-  // NESTED brand's remote is the enclosing repo's). A checkout with no GitHub origin
-  // has no repo to arm, so it skips.
-  const origin = assertOriginMatches({ dir: findInstallRoot(targetDir), config, env });
-  if (origin.reason === 'no-origin' || origin.reason === 'foreign-remote') {
-    logger.warn(`Skipping secret publication: no GitHub remote here (${origin.reason})`);
-    return { skipped: 'no-remote' };
-  }
-
-  const repo = source.slug;
 
   // The PLAN, by key NAME. After the refusal and the two guards on purpose, all of
   // them READS: a plan naming keys the real run would skip is a promise the deploy
@@ -202,4 +241,4 @@ function publishTargetSecrets(options) {
   return result;
 }
 
-module.exports = { collectTargetSecrets, missingRequiredSecrets, publishTargetSecrets };
+module.exports = { collectTargetSecrets, missingRequiredSecrets, sentSecretNames, secretsRepo, publishTargetSecrets };

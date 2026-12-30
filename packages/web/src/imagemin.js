@@ -1,8 +1,8 @@
 /**
  * Responsive image matrix: a build-only pass that rewrites every jpg/jpeg/png
- * under dist/assets/images into widths 320/640/1024 + the original, each in
- * the source format AND webp at quality 80, so every variant name exists and
- * `@srcset` markup never 404s. Other formats stay verbatim, the favicon and
+ * under dist/assets/images into devkit's WIDTHS + the original, each in the
+ * source format AND webp by devkit's one encoder, so every variant name exists
+ * and `@srcset` markup never 404s. Other formats stay verbatim, the favicon and
  * core dirs are exempt, and a file sharp can't decode warns and stays verbatim.
  * Cache: content-addressed entries under <brand>/.omega/cache/imagemin, never
  * committed (the build workflow restores it via actions/cache); a source-byte
@@ -14,7 +14,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const jetpack = require('fs-jetpack');
 const { isInside } = require('@omega.js/devkit/typed-path');
-const { PICTURES, SIZED_ENDINGS, hasSizes } = require('@omega.js/devkit/post-picture');
+const { PICTURES, SIZED_ENDINGS, WIDTHS, hasSizes } = require('@omega.js/devkit/post-picture');
+const { QUALITY, encode } = require('@omega.js/devkit/shrink-photo');
 const { onUnlessOff } = require('@omega.js/config/env-when');
 const { decodeEscapes, toPosix } = require('./link-resolver.js');
 
@@ -32,15 +33,13 @@ const siteHasSizes = (config) => (imageSizesOn(config) ? hasSizes : () => false)
 /** The address of a file by its path, each name in it coded. */
 const addressOf = (file) => file.split('/').map(encodeURIComponent).join('/');
 
-// The matrix: 3 fixed widths + the original size, source format
-// + webp each → 8 outputs per source image
-const WIDTHS = [320, 640, 1024];
-const QUALITY = 80;
-// Bump to invalidate every cache entry when encoder settings change
-const FORMAT_VERSION = 1;
+// Bump to invalidate every cache entry when encoder settings change. The cache key of
+// scaffold/.github/workflows/build.yml names the same number, or GitHub never saves the new entries
+const FORMAT_VERSION = 2;
 
 /**
- * The output plan for one source image: 8 variants, each with its final
+ * The output plan for one source image: each of the WIDTHS and the original
+ * size, in the source format + webp, so 8 variants, each with its final
  * on-disk name and its content-addressed name inside the cache entry. An image
  * keeps the name its brand gave it, capitals in the ending included; the cache
  * writes the ending in lower case, so one image has one entry.
@@ -61,22 +60,6 @@ function variantPlan(base, ext) {
 }
 
 /**
- * Apply the format encoder to a sharp pipeline.
- * @param {import('sharp').Sharp} pipeline
- * @param {string} format - lowercased extension (with dot)
- * @returns {import('sharp').Sharp}
- */
-function encode(pipeline, format) {
-  if (format === '.png') {
-    return pipeline.png({ quality: QUALITY });
-  }
-  if (format === '.webp') {
-    return pipeline.webp({ quality: QUALITY });
-  }
-  return pipeline.jpeg({ quality: QUALITY, progressive: true, mozjpeg: true });
-}
-
-/**
  * Content-addressed cache key for one source image: the bytes plus the
  * matrix settings, so a settings change re-processes everything.
  * @param {Buffer} bytes
@@ -92,9 +75,8 @@ function entryHash(bytes) {
 
 /**
  * Process every eligible image under imagesDir in place: originals are
- * re-encoded at quality 80 under their own name and the -320px/-640px/-1024px +
- * webp variants land beside them. Cache-first; stale cache entries prune at the
- * end.
+ * re-encoded under their own name and the `-<width>px` + webp variants land
+ * beside them. Cache-first; stale cache entries prune at the end.
  * @param {object} options
  * @param {string} options.imagesDir - the built site's assets/images dir
  * @param {string} options.cacheDir - content-addressed cache root (never committed)
@@ -254,4 +236,4 @@ function formatBytes(bytes) {
   return `${parseFloat((bytes / 1024 ** order).toFixed(1))} ${units[order]}`;
 }
 
-module.exports = { processImages, devImageFallback, imageSizesOn, siteHasSizes, WIDTHS, QUALITY };
+module.exports = { processImages, devImageFallback, imageSizesOn, siteHasSizes, FORMAT_VERSION };

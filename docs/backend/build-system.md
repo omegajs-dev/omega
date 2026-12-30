@@ -66,8 +66,6 @@ The @omega.js/backend library itself has one build step: `npm run prepare` copie
 
 **The framework package is never a stage target.** Its root looks like a target root to the stage (a `package.json` beside a `src/`), and an `omega` verb run from inside the framework itself reaches the host CLI. Staged there, it would replace the framework's OWN `dist/`, the very CLI it runs from ([#308](https://github.com/omegajs-dev/omega/issues/308)). So `stageFunctions` refuses by name before it writes anything (`Refusing to stage <dir>: that is the @omega.js/backend framework package itself…`). The framework self-test is unaffected: `npx omega test` here retargets to the bundled fixture project before anything stages ([test-boot-layer.md](test-boot-layer.md)).
 
-At publish time, a `prepublishOnly` script first removes the self-test fixture's runtime `node_modules` — its `@omega.js/backend` symlink points back at the repo root, which would send prepare-package's publish-time cleanup walk into an infinite cycle. The symlinks are throwaway; the next `npx omega test` self-test regenerates them (see [test-boot-layer.md](test-boot-layer.md)).
-
 ## Log files
 
 CLI commands tee output to `dist/*.log` (`dev.log`, `emulator.log`, `production.log`). firebase-tools keeps [debug logs of its own](logging.md#the-debug-logs-of-firebase-tools). Full reference: [logging.md](logging.md).

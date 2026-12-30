@@ -235,6 +235,7 @@ Behavior:
 - A key the config REQUIRES that neither the tree nor the `.env` answers STOPS the deploy (the step is `fatal`) and nothing is sent. The line names both tier paths it looked in and `omega manage --service certificates`.
 - A typed path that names no file, or climbs out with `../`, stops it too, on a dry run as well: `CSC_LINK: no file at <path> or <path> or <path>. Nothing was published.`
 - Logs key NAMES only; never a value.
+- Once they are sent, each secret there that omega sends for no target is deleted, one set by hand too ([the rule](../shared/deploys.md#what-github-keeps-of-your-keys)).
 
 The corresponding decode step in CI looks like:
 
@@ -261,7 +262,7 @@ This is wired up automatically in the `.github/workflows/build.yml` template (la
 
 ## CI integration
 
-GitHub Actions secrets you'll need (per repo):
+- The Actions secrets the workflow reads. `omega deploy` sends each one from the `.env` ([above](#pushing-secrets-to-github-actions)), so set none by hand:
 
 | Secret | Purpose |
 |---|---|

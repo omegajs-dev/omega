@@ -74,7 +74,7 @@ async function runPassThrough(token, argv, deps = {}) {
   const options = parseArgv(rest, { booleans: ['dryRun'] });
   const dryRun = !!options.dryRun;
 
-  const targets = discoverTargets(brandRoot).filter((entry) => entry.target || entry.custom);
+  const targets = discoverTargets(brandRoot, { env }).filter((entry) => entry.target || entry.custom);
   const { selected: picked } = selectTargets({ targets, target: tokens.join(',') });
   const owns = (entry) => row.owners.includes(frameworkOf(entry));
 

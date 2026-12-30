@@ -50,7 +50,6 @@ const WEBHOOK_KEY = 'fixture-webhook-key';
 const WEBHOOK_URL = `https://api.${DOMAIN}/omega/marketing/webhook/forward?provider=sendgrid&key=${WEBHOOK_KEY}`;
 
 const SENDGRID_FIELDS = fieldsFor('sendgrid');
-const SENDGRID_SEGMENTS = segmentsFor('sendgrid');
 const GROUP_KEYS = Object.keys(GROUP_DEFINITIONS);
 
 // The account's ASM groups as SendGrid answers them — id 100 + index, so an
@@ -110,6 +109,8 @@ function brandConfig({ url = `https://${DOMAIN}`, company = null, webhooks = tru
     targets: { web: { type: 'web' } },
   };
 }
+
+const SENDGRID_SEGMENTS = segmentsFor('sendgrid', brandConfig());
 
 // What omega needs of a key, in SendGrid's words, and one it does not
 const WHOLE_KEY = [
@@ -1197,6 +1198,42 @@ describe('campaigns', () => {
     assert.deepStrictEqual(api.callsTo('deleteSegment')[0].args, ['tmp1']);
     assert.deepStrictEqual(api.callsTo('updateSegment')[0].args, ['seg1', SENDGRID_SEGMENTS[1].name, expectedDsl(1)]);
     assert.deepStrictEqual(api.callsTo('createSegment')[0].args, [SENDGRID_SEGMENTS[0].name, expectedDsl(0)]);
+  });
+
+  test('segments: an account with none gets every group of the brand but the test one', async () => {
+    const made = [];
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getSegments: () => made.map((name, i) => ({ id: `seg${i}`, name })),
+      createSegment: (name) => { made.push(name); return { id: `seg${made.length}`, name }; },
+    });
+
+    const result = await runService(brandConfig(), { sendgrid: api });
+
+    assert.strictEqual(result.status, 'success', JSON.stringify(result.failed));
+    // Beehiiv keeps all of them
+    const everyGroup = segmentsFor('beehiiv', brandConfig()).map(({ name }) => name);
+    assert.deepStrictEqual(everyGroup.filter((name) => !made.includes(name)), [`test_admin support@${DOMAIN}`]);
+    assert.deepStrictEqual(made.filter((name) => !everyGroup.includes(name)), []);
+  });
+
+  // Another brand on the account, on an older omega, may still send its tests to it
+  test('segments: an old test_admin that asks for another address is left as it is, and all are said to exist', async (t) => {
+    const lines = captureConsole(t);
+    const { getSegments: listed, getSegment } = convergedResponses();
+    const api = fakeSendgrid({
+      ...convergedResponses(),
+      getSegments: [...listed.filter(({ name }) => name !== 'test_admin'), { id: 'seg_old', name: 'test_admin' }],
+      getSegment: (id) => (id === 'seg_old'
+        ? { id, name: 'test_admin', query_dsl: 'SELECT contact_id, updated_at FROM contact_data WHERE email = \'stranger@other-company.test\'' }
+        : getSegment(id)),
+    });
+
+    const result = await runService(brandConfig(), { sendgrid: api });
+
+    assert.deepStrictEqual(api.mutations(), []);
+    assert.strictEqual(result.status, 'success');
+    assert.ok(lines.map(stripVTControlCharacters).some((line) => /All \d+ segments exist/.test(line)), lines.join('\n'));
   });
 
   test('segments: SendGrid refusing the change itself (400) gets the segment deleted and made again, and a busy or broken one (429, 500) leaves it as it is', async (t) => {

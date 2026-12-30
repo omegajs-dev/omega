@@ -7,6 +7,7 @@
 ## HARD RULES
 
 1. 🚫 **The legacy repos are READ-ONLY.** Never modify `omega-manager`, `backend-manager`, `ultimate-jekyll-manager`, `browser-extension-manager`, `electron-manager`, `mobile-app-manager`, `web-manager`, `jekyll-uj-powertools`, or any consumer brand repo. They are reference/history and keep serving production. All work happens HERE.
+   - The one exception: a place that [the check after a commit](docs/shared/local-dev.md#the-brands-on-this-computer-after-a-commit) names in a consumer brand is changed there, as its note says. No commit, no deploy and no step at a service.
 2. **Every package here is `@omega.js/*`-named, and the seven publishables are on npm at ONE family version.** Old-name releases ship from the LEGACY repos; the monorepo's `pre-*-rename` tags are the backup lane.
    - A release is the hand bump in its own `chore(release): <x.y.z>` commit; any 0.x number publishes when Ian wants it, and 1.0.0 never publishes without his explicit word ([docs/shared/publishing.md](docs/shared/publishing.md)).
 3. **Publish policy — internal by default**: private shared packages (`account`, `analytics`, `config`, `devkit`, `monitoring`, `template-kit`) are vendored into published frameworks at prepare time and never publish.
@@ -29,6 +30,7 @@
   - The rule (and its "within reason" line) lives in [docs/shared/local-dev.md](docs/shared/local-dev.md) and ships to brand sessions via the brand guide.
 - Root `npm test` is the whole battery on the kit's runner (`workkit test --pool=1`, a slow file stating its own limit with `suiteTimeout(<ms>)`): the root's own suites (guards, corpus, the pack smoke, the end-to-end files, which skip on CI), then every workspace package one at a time.
   - A package narrows with `npm test -- <files>` in its folder, a root suite with `npm test -- <file>` at the root. The tiers and when each gates: [docs/shared/testing.md](docs/shared/testing.md).
+- After a commit, `node scripts/brand-check.js` names each brand on this computer that still holds an old shape, and ends red until each is changed or left out with a reason ([how to work it off](docs/shared/local-dev.md#the-brands-on-this-computer-after-a-commit)).
 - **Code comments**: the length limit, and what a comment never holds, live in [CONTRIBUTING.md § Code comments](CONTRIBUTING.md#code-comments); a root suite fails on each comment that breaks them.
 
 ## Project state

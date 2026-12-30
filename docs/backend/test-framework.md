@@ -14,7 +14,7 @@ Tests run against a **real Firebase emulator** (real Firestore/Auth). **Do NOT h
   - The upload of a newsletter's files, whose repo is fixed in shipped code, runs there too: `inPlaceOf()` puts the live repo in place of the public one at the test's own `fetch`, and stops a request for any other repo before it leaves.
   - The first live run makes the repo. So does an `--extended` run of omega's own tests in any brand, on that token's account.
   - A repo of that name that was not made for this is refused, never cleared: it is told by its description.
-- **A live campaign goes to omega's own test address and leaves nothing at SendGrid**, however an earlier run ended ([A live campaign](#a-live-campaign)).
+- **A live campaign goes to a made-up address, so to nobody, and leaves nothing at SendGrid**, however an earlier run ended ([A live campaign](#a-live-campaign)).
 
 If you're writing `const mockX = {...}` to satisfy a function under test, STOP and pass the real `omega` or `ctx` from `emulator()` instead.
 
@@ -410,7 +410,7 @@ Several routes/handlers skip external API calls (Beehiiv, Stripe webhooks, dispu
 - Four things stay off in extended mode, since each would go public or reach a brand's real subscribers:
   - an AI-written article is written for real and never published ([ghostii.md](ghostii.md#architecture));
   - a newsletter is written for real, its post is a draft, and its files are never uploaded ([marketing-campaigns.md](marketing-campaigns.md#asset-hosting-production-cron-flow));
-  - a SendGrid campaign is sent for real, to omega's own test address alone, whatever audience it asked for ([marketing-campaigns.md](marketing-campaigns.md#test-mode));
+  - a SendGrid campaign is sent for real, to one made-up address, whatever audience it asked for ([marketing-campaigns.md](marketing-campaigns.md#test-mode));
   - the monthly prune of a brand's contacts does nothing ([marketing-campaigns.md](marketing-campaigns.md#contact-pruning)).
 
 **@omega.js/backend propagates the mode to BOTH spawned environments, the distinctive @omega.js/backend detail.** The mode reaches (1) the **kit's runner and every suite process** (`runScopes` hands them the command's env, so `TEST_EXTENDED_MODE` carries through) AND (2) the **running emulator's function workers** (via the stack's own [`.temp/test-mode-<hub port>.json`](#two-runs-at-once), written by `src/test/utils/test-mode-file.js`, allowlisted in `SYNCED_ENV_KEYS`). That's why a single `--extended` on the test command flips both the runner's in-source gates and the live emulator without restarting it.
@@ -481,7 +481,7 @@ await http.as('signup-emails').post('omega/user/activity', { consent });
 // The job of the sign-up sends them: wait until users-signups/{uid} reads `completed`
 
 const sent = capture.readCaptured(omega);
-// [{ to: ['a@b.dev'], template: 'card', subject: 'Welcome to …!', summary: '…', sendAt: null }]
+// [{ to: ['ada@example.com'], template: 'card', subject: 'Welcome to …!', summary: '…', sendAt: null }]
 ```
 
 | Field | What it is |
@@ -706,6 +706,7 @@ All email tests live under `test/email/`, mirroring `src/omega/libraries/email/`
 | `validation/rules.test.js` | Email format/disposable/corporate/local-part/typo/dns checks | No |
 | `transactional/send.test.js` | Single transactional send via SendGrid | Yes |
 | `campaigns/send.test.js` | One real campaign, and the clear that leaves nothing of it at SendGrid ([below](#a-live-campaign)) | Only its two live cases |
+| `campaigns/test-address.test.js` | Where a test campaign goes, at SendGrid and at Beehiiv, on a testing run and off it | No |
 | `campaigns/provider-off.test.js` | A due campaign or newsletter whose roles are off, and one of omega's own whose `recurring` switch is: nothing is written or asked, and the reason names the line or the key. A campaign that names no list goes out through SendGrid alone | No |
 | `campaigns/recurring.test.js` | Which of omega's own campaigns a run makes and puts right, by their switches, and what a run of the AI newsletter leaves | Only its live run |
 | `transactional/feedback-and-plain-send.test.js` | Feedback + plain template visual test sends | Yes |
@@ -723,7 +724,7 @@ All email tests live under `test/email/`, mirroring `src/omega/libraries/email/`
 - `test/lib/_mail-colors.js` reads the colors of a drawn mail: `colorOf($, words)` and `buttonsOf($)`.
 - **The extended case of `campaigns/recurring.test.js` deletes the Beehiiv draft it made**, by the id its own run stored, and only while the post is a draft. A run cut off before that leaves the draft, which nobody gets.
 - **A campaign that a suite seeds for the emulator's own jobs carries `providers: []`**, which sends it through no role, so a run never uses a brand's own key. Such a campaign ends as `failed`, with empty results.
-- Extended email tests send to `_test-<purpose>@{domain}` addresses, `{domain}` the brand's own; the live campaign alone goes to omega's test address. The full email reference: [email-system.md](email-system.md).
+- Extended email tests send to `_test-<purpose>@{domain}` addresses, `{domain}` the brand's own; the live campaign alone goes to `_test-campaign@example.com`. The full email reference: [email-system.md](email-system.md).
 
 ### A live campaign
 
@@ -732,8 +733,8 @@ All email tests live under `test/email/`, mirroring `src/omega/libraries/email/`
 - `clearLiveCampaigns()` ([test/lib/_live-campaign.js](../../packages/backend/test/lib/_live-campaign.js)) deletes every campaign and segment with the mark, before the send and again at the end, also when a check failed.
   - It deletes the campaigns before the segments, since SendGrid refuses to delete a segment that a campaign still uses.
   - It answers once SendGrid lists none. A call that SendGrid refuses throws and names itself, never reads as nothing left, and so does a missing `SENDGRID_API_KEY`.
-- After the send the case waits until SendGrid says the campaign is `triggered`, which means it went out.
-- A run cut off halfway leaves at most that one campaign and one segment, both for the test address alone. The next live run deletes them.
+- After the send the case waits until SendGrid says the campaign is `triggered`, which means it went out. Nobody is in its segment, since SendGrid never gets the made-up address as a contact.
+- A run cut off halfway leaves at most that one campaign and one segment, both for the made-up address alone. The next live run deletes them.
 
 ## Rules Tests
 

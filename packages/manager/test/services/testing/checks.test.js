@@ -6,7 +6,7 @@
  * gates, the working tree and GitHub Actions outcomes, and a dry run that asks nobody.
  */
 const assert = require('node:assert/strict');
-const { describe, test, captureConsole, ownEnv } = require('@omega.js/devkit/test');
+const { describe, test, captureConsole, freePort, ownEnv } = require('@omega.js/devkit/test');
 const { join } = require('node:path');
 const jetpack = require('fs-jetpack');
 
@@ -166,6 +166,17 @@ describe('testing', () => {
       { name: 'web: homepage', error: `${HOMEPAGE} → other side closed` },
     ]);
     assert.match(report.error, /web: homepage/);
+  });
+
+  test('testing: a name with two addresses that both refuse still says why', async () => {
+    const root = stageBrand();
+    seedDeployRecord(root, 'web');
+    const targets = [stageWebTarget(root)];
+    const closed = `http://localhost:${await freePort()}`;
+
+    const report = await runService(brandConfig(), { root, targets, fetch: () => fetch(closed), exec: fakeExec({ [GIT_CMD]: '' }) });
+
+    assert.deepStrictEqual(report.output.results.failed.map(({ error }) => error), [`${HOMEPAGE} → ECONNREFUSED`]);
   });
 
   test('testing: homepage 500 then 200 — non-2xx retries and recovers', async (t) => {

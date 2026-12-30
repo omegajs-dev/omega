@@ -1,6 +1,6 @@
-// The failed-delete backstop for a reversed accidental signup: when the .delete()
-// in reverseAccidentalSignup (oauth.js) fails, the account survives live, with no
-// consent record.
+// The end of an account that a sign-in made by accident, and the backstop for one that did not
+// go: when the request in reverseAccidentalSignup (oauth.js) fails, the account survives live,
+// with no consent record.
 //
 // NEVER infer an orphan from the account: every account is empty and consent-less
 // for the seconds after a signup. Only the browser that failed the delete knows,
@@ -8,6 +8,7 @@
 
 // Libraries
 import omega from '@omega.js/web/runtime';
+import { requestDeletion } from '__main_assets__/js/libs/auth/request-deletion.js';
 import { isSomebodyElse } from '__main_assets__/js/libs/auth/somebody-else.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 
@@ -67,29 +68,22 @@ export function retryOrphanCleanup(state) {
 }
 
 /**
- * Delete an account, and end its session alone. Firebase's delete() ends with a sign-out of
- * whoever is there by then, so one of somebody else is refused while it runs.
- * @param {object} account - Firebase's own user, signed in or just followed by somebody else
+ * Have an account that a sign-in made by accident deleted, and end its session alone, whatever
+ * the request brought. Somebody else who signs in while it is on its way stays signed in.
+ * @param {string} uid - whose account it is
  * @returns {Promise<void>} settles once the account is gone; rejects when it is not
  */
-export async function deleteOnly(account) {
-  const { getAuth, beforeAuthStateChanged } = await import('@firebase/auth');
-  const auth = getAuth();
-  const letGo = beforeAuthStateChanged(auth, (next) => {
-    if (!next && auth.currentUser?.uid !== account.uid) {
-      throw new Error('Somebody else is signed in');
-    }
-  });
-
+export async function deleteAccidental(uid) {
   try {
-    await account.delete();
-  } catch (error) {
-    // The refusal above, which comes only once the account is gone
-    if (error.code !== 'auth/login-blocked') {
-      throw error;
-    }
+    await requestDeletion(uid);
   } finally {
-    letGo();
+    const { getAuth, signOut } = await import('@firebase/auth');
+    const auth = getAuth();
+
+    // Firebase holds the next person a moment before the page does
+    if (auth.currentUser?.uid === uid) {
+      await signOut(auth);
+    }
   }
 }
 
@@ -113,14 +107,11 @@ async function cleanUp({ user, stale }) {
     return false;
   }
 
-  // The listener's user is the client's own projection, which carries no
-  // delete(): only the SDK's currentUser can delete itself, and only while it
-  // still IS the marked account.
-  const { getAuth, signOut } = await import('@firebase/auth');
-  const auth = getAuth();
-  const account = auth.currentUser;
+  // Somebody else can have signed in while the terms were asked about, and an account goes
+  // only on its own session
+  const { getAuth } = await import('@firebase/auth');
 
-  if (account?.uid !== uid) {
+  if (getAuth().currentUser?.uid !== uid) {
     return false;
   }
 
@@ -135,7 +126,7 @@ async function cleanUp({ user, stale }) {
   }
 
   try {
-    await deleteOnly(account);
+    await deleteAccidental(uid);
     omega.storage.remove(key);
     logger.warn('Deleted an orphaned account on return: the reversal at signin never landed');
   } catch (e) {
@@ -143,11 +134,6 @@ async function cleanUp({ user, stale }) {
     // tries again.
     logger.error('Failed to delete the orphaned account again:', e);
     omega.sentry.captureException(new Error('Failed to delete an orphaned account on return', { cause: e }));
-
-    // Firebase holds the next person a moment before the page does
-    if (auth.currentUser?.uid === uid) {
-      await signOut(auth);
-    }
   }
 
   // Whoever has signed in since stays, and the words below are not for them

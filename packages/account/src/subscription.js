@@ -55,13 +55,45 @@ function resolveSubscription(account, { stale = false } = {}) {
 }
 
 /**
+ * Whether a payment service will still take money for a subscription: a plan that runs, a
+ * trial included, or one whose payment failed, which the service tries again. A plan that is
+ * cancelled with time left, or given by hand, takes none.
+ * @param {object} [subscription] - an account's `subscription`, or what a service says of one.
+ *   One that names no product counts as paid for
+ * @returns {boolean}
+ */
+function isCharged(subscription) {
+  const { product, status, cancellation, payment } = subscription || {};
+
+  if (!payment?.resourceId || product?.id === FREE_PLAN.id) {
+    return false;
+  }
+
+  return status === 'suspended' || (status === 'active' && !cancellation?.pending);
+}
+
+/**
  * What a plan given by hand writes into a subscription: the plan, with its name, and the
  * status that makes it count at once, whatever ended the plan before it.
  * @param {{ id: string, name?: string }} product - the plan, a product of the brand's config
- * @returns {{ product: { id: string, name: string }, status: string }} a product with no name takes its id
+ * @param {object} [current] - the subscription as it stands. The number of a plan that no service
+ *   charges for goes, or the given one would count as charged for good. Its pending
+ *   cancellation goes too, or the given one would end on the old one's last day
+ * @returns {{ product: { id: string, name: string }, status: string, payment?: { resourceId: null }, cancellation?: { pending: false } }}
+ *   a product with no name takes its id
  */
-function givenPlan({ id, name }) {
-  return { product: { id, name: name || id }, status: 'active' };
+function givenPlan({ id, name }, current) {
+  const given = { product: { id, name: name || id }, status: 'active' };
+
+  if (!current?.payment?.resourceId || isCharged(current)) {
+    return given;
+  }
+
+  return {
+    ...given,
+    payment: { resourceId: null },
+    ...(current.cancellation?.pending && { cancellation: { pending: false } }),
+  };
 }
 
-module.exports = { FREE_PLAN, resolveSubscription, renewalDate, givenPlan };
+module.exports = { FREE_PLAN, resolveSubscription, renewalDate, isCharged, givenPlan };

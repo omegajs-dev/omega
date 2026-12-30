@@ -7,7 +7,7 @@ const { describe, test, ownEnv, applyEnv, captureConsole } = require('@omega.js/
 const { stripVTControlCharacters } = require('node:util');
 
 const opener = require('@omega.js/devkit/open');
-const { operationsOf } = require('../../../lib/changes.js');
+const { operationsOf, ended, wordsOf, unsaid } = require('../../../lib/changes.js');
 const {
   PROJECT, INTERNAL_BRAND, NO_EMAIL_SIGN_IN,
   tmpRoot, brandConfig, fakeFirebase, convergedResponses, handlerContext, runOnly, denied,
@@ -35,6 +35,37 @@ describe('cloud', () => {
     assert.strictEqual(patches.length, 1);
     assert.strictEqual(patches[0].args[1].signIn.email.enabled, true);
     assert.strictEqual(api.callsTo('initializeIdentityPlatform').length, 0); // config existed
+  });
+
+  // Google names a switch only where somebody set it
+  const SETTLED = convergedResponses().getIdentityConfig;
+  const NEVER_SET = { ...SETTLED, client: undefined };
+  const SWITCHED_ON = { ...SETTLED, client: { permissions: { disabledUserSignup: true, disabledUserDeletion: false } } };
+
+  for (const [what, getIdentityConfig] of [['nobody ever set the switch', NEVER_SET], ['somebody switched it on', SWITCHED_ON]]) {
+    test(`authentication: Google's own delete is on, since ${what}: one write turns that off alone, and says nothing of the sign-up`, async () => {
+      const api = fakeFirebase({ ...convergedResponses(), getIdentityConfig, updateIdentityConfig: {} });
+
+      await runOnly('authentication', api);
+
+      assert.deepStrictEqual(api.mutations().map(({ method, args }) => [method, ...args]), [
+        ['updateIdentityConfig', PROJECT, { client: { permissions: { disabledUserDeletion: true } } }, ['client.permissions.disabledUserDeletion']],
+      ]);
+    });
+  }
+
+  test('authentication: where Google\'s own delete is off nothing is written, and a dry run where it is on writes nothing and names the change', async (t) => {
+    const lines = captureConsole(t);
+    const settled = fakeFirebase(convergedResponses());
+    const drifted = fakeFirebase({ ...convergedResponses(), getIdentityConfig: SWITCHED_ON });
+
+    await runOnly('authentication', settled);
+    const planned = await runOnly('authentication', drifted, { options: { dryRun: true } });
+
+    assert.deepStrictEqual([settled.mutations(), drifted.mutations()], [[], []]);
+    assert.deepStrictEqual(ended(planned), ['planned']);
+    assert.match(wordsOf(planned, 'planned')[0], /delet/i);
+    assert.deepStrictEqual(unsaid(planned, lines), [], 'and the run prints it');
   });
 
   test('authentication: wrong-project OAuth client is flagged', async () => {

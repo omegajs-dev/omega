@@ -3,10 +3,10 @@
  * an env map, a verb and an optional target, every key the verb owes and the
  * env leaves empty. Each caller decides what a miss costs; none keeps a list.
  *
- * A row's `need` says why it is owed: `required` (the config depends on it:
- * the schema's `required` and `requiredWhen`), `asked` (the feature is on, so
- * `omega manage` asks: `askedWhen`, one row per asking service), or `ship` (a
- * declared format cannot publish without it: the format table in platforms.js).
+ * A row's `need` says why it is owed: `required` (the schema's `required`,
+ * `requiredWhen` or `requiredBeside`), `asked` (the feature is on, so `omega manage`
+ * asks: `askedWhen`, one row per asking service), or `ship` (a declared format
+ * cannot publish without it: the format table in platforms.js).
  * A key read only by targets the brand lacks is never required; an ask states
  * its own target rule, since a service may ask for a key for its own work.
  */
@@ -14,6 +14,7 @@
 const { ENV_SCHEMA, envSchemaEntry } = require('./env-schema.js');
 const { hasValue } = require('./env-has-value.js');
 const { SERVICE_SWITCHES, targetViews } = require('./env-when.js');
+const { getAtPath } = require('./paths.js');
 const { PLATFORMS, FORMATS, enabledFormats, formatKeys } = require('./platforms.js');
 const { hasTargetOfType } = require('./targets.js');
 
@@ -41,6 +42,9 @@ const VERB_DELIVERY = {
 // The manager service that collects the ship keys, and its switch
 const SHIP_SERVICE = 'publishing';
 const SHIPPING_ON = SERVICE_SWITCHES[SHIP_SERVICE];
+
+// A provider's own place, off the path of its switch: `captcha.providers.recaptcha.enabled`
+const PROVIDER_PATH = /^.+\.providers\.[^.]+/;
 
 /**
  * Whether the brand (or the one target asked about) reads a key at all.
@@ -74,8 +78,25 @@ function isRequired(entry, config, target) {
 }
 
 /**
+ * The key of the env that requires this one beside it (`requiredBeside`): one with a value that
+ * the target asked about reads.
+ * @param {object} entry - The schema entry.
+ * @param {object} config - The config.
+ * @param {object} env - Env var map.
+ * @param {string} [target] - A target type.
+ * @returns {string|undefined} Its name.
+ */
+function requiringKey(entry, config, env, target) {
+  return (entry.requiredBeside || []).find((name) => {
+    const other = envSchemaEntry(name);
+
+    return hasValue(env, other) && readBy(other, config, target);
+  });
+}
+
+/**
  * One owed key and what a caller prints for it: `path` is what requires it
- * (a config statement, or the declared format for a ship key), null for a
+ * (a config statement, a key beside it, or the declared format for a ship key), null for a
  * key every brand owes, and `text` is the one line every refusal names it by.
  * @param {string} key - The key.
  * @param {string} need - 'required', 'asked' or 'ship'.
@@ -171,8 +192,13 @@ function missingEnvKeys(config, env, { target, verb } = {}) {
     if (delivered && !delivered(entry.delivery && entry.delivery[target])) continue;
 
     if (need === 'required') {
-      if (readBy(entry, brand, target) && isRequired(entry, brand, target)) {
+      if (!readBy(entry, brand, target)) continue;
+
+      const beside = requiringKey(entry, brand, values, target);
+      if (isRequired(entry, brand, target)) {
         rows.push(row(entry.name, need, entry.owner, entry.requiredWhen ? entry.requiredWhen.text : null, entry.requiredWhen));
+      } else if (beside) {
+        rows.push(row(entry.name, need, entry.owner, beside));
       }
       continue;
     }
@@ -191,18 +217,20 @@ function missingEnvKeys(config, env, { target, verb } = {}) {
 
 /**
  * What every brand owes a verb, whatever its config. An empty config makes no
- * key mandatory, so its answer is exactly the keys no config can switch off.
+ * key mandatory, so its answer is exactly the keys no config can switch off. One that a key
+ * beside it requires is left out: no brand owes it by itself.
  * @param {object} env - Env var map.
  * @param {{ verb: string, target?: string }} options - As missingEnvKeys.
  * @returns {object[]} Rows.
  */
 function baseMissingKeys(env, { target, verb } = {}) {
-  return missingEnvKeys({}, env, { target, verb });
+  return missingEnvKeys({}, env, { target, verb })
+    .filter(({ key, need }) => need !== 'required' || !envSchemaEntry(key).requiredBeside);
 }
 
 /**
- * What THIS config makes a verb owe beyond what every brand owes: the rows an
- * empty config would not return. For the lanes that report what the config
+ * What THIS brand's config and keys make a verb owe beyond what every brand owes: the
+ * rows baseMissingKeys does not return. For the lanes that report what the brand
  * added, where the keys every brand owes are another lane's to name.
  * @param {object} config - The brand config, or a target's resolved view.
  * @param {object} env - Env var map.
@@ -227,4 +255,22 @@ function serviceAskedKeys(config, service) {
     .map((entry) => entry.key));
 }
 
-module.exports = { ENV_VERBS, SHIP_SERVICE, missingEnvKeys, baseMissingKeys, missingConfigKeys, serviceAskedKeys };
+/**
+ * The keys of the services a config has on, present or not. Narrower than what `omega manage` asks
+ * for, which offers each provider nobody turned off (`payment.providers.stripe`): here the config
+ * must hold a value at a provider that a service's switch names, the schema's own default included.
+ * @param {object} config - A target's resolved view.
+ * @returns {string[]} Key names.
+ */
+function namedServiceKeys(config) {
+  return missingEnvKeys(config, {}, { verb: 'manage' })
+    .filter(({ key, service }) => {
+      const switches = envSchemaEntry(key).askedWhen?.services[service]?.switches || [];
+      const providers = switches.map((path) => PROVIDER_PATH.exec(path)?.[0]).filter(Boolean);
+
+      return providers.every((path) => Boolean(getAtPath(config, path)));
+    })
+    .map(({ key }) => key);
+}
+
+module.exports = { ENV_VERBS, SHIP_SERVICE, missingEnvKeys, baseMissingKeys, missingConfigKeys, serviceAskedKeys, namedServiceKeys };

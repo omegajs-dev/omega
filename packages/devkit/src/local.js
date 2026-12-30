@@ -18,7 +18,7 @@ const { startProgram } = require('./start-program');
 const { stopError } = require('./stop-signals');
 const { isGone } = require('./process-tree');
 const { FRESHNESS_VENDORABLES, readPackageManifest, buildOf, distStaleReason, isDistFresh } = require('./dist-freshness');
-const { isReadOnlyVerb } = require('./verbs');
+const { skipsBootSteps } = require('./verbs');
 const Logger = require('./logger');
 const { writeJson } = require('./write-json');
 const { readableTargets, specFlip } = require('./spec-flip');
@@ -1253,14 +1253,14 @@ let freshnessBootRan = false;
  * `@omega.js/*` runtime closure, deps first. A rebuild anywhere in it, whoever built it, leaves this
  * process on the stale dist, so the same invocation is started again, once (OMEGA_FRESH_REEXEC guards
  * the loop), and this process ends with its code: the promise it answers then never settles. A dist
- * nobody built ('stale-linked', a failed heal) prints why and exits 1 before the verb runs. A
- * read-only invocation (`isReadOnlyVerb`) skips the check: it leaves every file as it was.
+ * nobody built ('stale-linked', a failed heal) prints why and exits 1 before the verb runs. An
+ * invocation that skips the boot steps (`skipsBootSteps`) runs on the dist as it is.
  * @param {object} options - Same as ensureFreshLocalDist (packageName = the host).
  * @returns {Promise<{status: string, by?: string, packageName: string, dir?: string}>} The host's result.
  */
 async function freshnessBoot({ env = process.env, ...options }) {
-  if (isReadOnlyVerb(process.argv.slice(2))) {
-    return { status: 'read-only', packageName: options.packageName };
+  if (skipsBootSteps(process.argv.slice(2))) {
+    return { status: 'skipped', packageName: options.packageName };
   }
   if (freshnessBootRan) {
     return { status: 'already-checked', packageName: options.packageName };

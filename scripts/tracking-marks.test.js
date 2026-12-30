@@ -3,13 +3,14 @@
  * into a brand, holds a tracking mark (docs/shared/logging.md § No tracking marks
  * in a message, a brand file or a comment). Source is read for its strings, a written file whole,
  * and every tracked file's comments for marks and length (CONTRIBUTING.md § Code comments).
+ * Every file of both kinds is read whole for a mail address at a host somebody could own too.
  * Run: npm test -- scripts/tracking-marks.test.js
  */
 const assert = require('node:assert/strict');
 const { describe, test, trackedFiles, writeTree } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { marksIn, marksInStrings, marksInFile, marksInComments } = require('./tracking-marks.js');
+const { marksIn, marksInStrings, marksInFile, marksInComments, realAddressesIn } = require('./tracking-marks.js');
 const { longRuns, NOT_OURS } = require('./code-comments.js');
 
 const ROOT = path.join(__dirname, '..');
@@ -24,7 +25,7 @@ const SOURCE = [
 const WRITTEN = [
   ...['config', 'defaults', 'gulp/templates', 'omega/routes/admin/posts/templates', 'services/seo/templates'].map((tree) => `:(glob)packages/*/src/${tree}/**`),
   ':(glob)packages/backend/templates/**',
-  ...['defaults', 'scaffold', 'themes', 'core/_includes', 'core/_layouts'].map((tree) => `:(glob)packages/web/${tree}/**`),
+  ...['defaults', 'scaffold', 'themes', 'translations', 'core/_includes', 'core/_layouts'].map((tree) => `:(glob)packages/web/${tree}/**`),
   ':(glob)packages/web/core/css/main.scss',
 ];
 
@@ -242,6 +243,31 @@ const FAIR = {
   'a section with its page named': ['docs/web/omega-sections-spec.md § 8', '§ Plan limits'],
 };
 
+// The files whose sample addresses need a host somebody owns, each with its reason. Any other sample is at example.com.
+const SAMPLE_HOSTS = {
+  'packages/backend/src/omega/libraries/prompts/infer-contact.md': 'the AI learns a company from the host of the address',
+  'packages/backend/src/test/signup-accounts.js': 'the test account signs up from a throwaway host, which the validation knows by name',
+};
+
+// A mail address at a host somebody could own, in each kind of file that ships.
+const PLANTED_ADDRESSES = {
+  'send.js': ['const a = 1;', "const to = 'sales@omegajs-test.dev';", '// Ask jane.doe+omega@omegajs-test.dev first', '// or somebody@myexample.com, not jane@mail.example.com'],
+  'page.html': ['<form>', '  <input type="email" placeholder="you@omegajs-test.dev">', '</form>'],
+  'prompt.md': ['# Who wrote it', '', '- jane@omegajs-test.dev is Jane, and joe@mail.omegajs-test.dev is Joe'],
+  '.github/workflows/build.yml': ['steps:', '  - run: git config --global user.email "bot@omegajs-test.dev"'],
+};
+
+// What reads like a person's address and is nobody's.
+const NOBODYS = [
+  // A host nobody can own
+  'you@example.com', 'jane@mail.example.com', 'jane@example.org', 'jane@example.net', 'support@acme.example', 'support@acme.test',
+  'nobody@acme.invalid', 'root@app.localhost', 'me@printer.local',
+  // A robot of Google's, GitHub's no-reply address and git's sign-in name
+  '1234-compute@developer.gserviceaccount.com', '"$GITHUB_ACTOR@users.noreply.github.com"', 'git@github.com:owner/repo.git',
+  // The key of an error report's address, and a picture's size
+  "dsn: 'https://0123456789abcdef@o1.ingest.omegajs-test.dev/42'", 'icon@2x.png',
+];
+
 /** Every mark `scan` reads in `files`, as `file:line mark`. */
 function scanFiles(root, files, scan) {
   return files.flatMap((file) => scan(file, fs.readFileSync(path.join(root, file), 'utf8')).map((hit) => `${file}:${hit}`));
@@ -387,5 +413,35 @@ describe('tracking-marks', () => {
 
     assert.ok(files.length > 0, 'the listing found the files');
     assert.deepStrictEqual(scanFiles(ROOT, files, marksInFile), [], 'a file a brand receives carries a tracking mark: drop it and keep the sentence whole');
+  });
+
+  test('an address at a host somebody could own is named with its line, in a string, a comment, a page, a prompt and a scaffold file', () => {
+    const root = writeTree(joined(PLANTED_ADDRESSES), 'tracking-marks-');
+
+    assert.deepStrictEqual(scanFiles(root, Object.keys(PLANTED_ADDRESSES), realAddressesIn), [
+      'send.js:2 sales@omegajs-test.dev',
+      'send.js:3 jane.doe+omega@omegajs-test.dev',
+      // Its host only ends in the letters of example.com, so somebody could own it
+      'send.js:4 somebody@myexample.com',
+      'page.html:2 you@omegajs-test.dev',
+      'prompt.md:3 jane@omegajs-test.dev',
+      'prompt.md:3 joe@mail.omegajs-test.dev',
+      '.github/workflows/build.yml:2 bot@omegajs-test.dev',
+    ]);
+  });
+
+  test("a host nobody can own, a robot, git's sign-in name, a key in a web address and a picture's size are no real address", () => {
+    assert.deepStrictEqual(NOBODYS.filter((text) => realAddressesIn('page.html', text).length > 0), []);
+  });
+
+  test('no file that ships holds a real mail address, but the samples that need a real host', () => {
+    const files = listed([...SOURCE, ...WRITTEN, ':(glob)docs/**', ':(glob)packages/*/README.md']).filter((file) => !Object.hasOwn(SAMPLE_HOSTS, file));
+
+    assert.ok(files.length > 0, 'the listing found the files');
+    assert.deepStrictEqual(scanFiles(ROOT, files, realAddressesIn), [], 'a real address ships: read it from the config, or write the sample at example.com');
+  });
+
+  test('each file of SAMPLE_HOSTS still holds such an address', () => {
+    assert.deepStrictEqual(Object.keys(SAMPLE_HOSTS).filter((file) => scanFiles(ROOT, [file], realAddressesIn).length === 0), [], 'take the file off the list');
   });
 });

@@ -9,6 +9,7 @@
  * OpenAI is the default provider because its JSON-schema output is more reliable.
  */
 const { resolveNewsletterTemplate: resolveTemplate } = require('./templates/index.js');
+const { sourceText } = require('./source-text.js');
 
 /**
  * BASE_SCHEMA — the universal contract that EVERY newsletter must satisfy
@@ -140,7 +141,6 @@ async function generateStructure({ sources, brand, newsletterConfig, ai, ctx }) 
     schema,
     maxTokens: 3000,
     temperature: 0.7,
-    moderate: false,
   });
 
   const structure = result.content;
@@ -236,28 +236,7 @@ function buildClassicSystemPrompt(brand, config) {
 }
 
 function buildClassicUserPrompt(sources) {
-  // Note: we intentionally do NOT pass through the source publication name (raw.from)
-  // to the AI prompt. Removing it means the AI literally cannot leak it into the body.
-  // The "from" field is metadata about WHERE the research came from, not content to reference.
-  const summaries = sources
-    .map((s, i) => {
-      const raw = s.source || {};
-      const headline = s.ai?.headline || raw.subject || s.subject || `Topic ${i + 1}`;
-      const summary = s.ai?.summary || '';
-      const takeaways = (s.ai?.takeaways || []).join('; ');
-      const rawContent = !summary && raw.content
-        ? raw.content.slice(0, 1500)
-        : '';
-
-      return [
-        `[Research ${i + 1}]`,
-        `Topic: ${headline}`,
-        summary ? `Summary: ${summary}` : '',
-        takeaways ? `Key takeaways: ${takeaways}` : '',
-        rawContent ? `Raw content (excerpt):\n${rawContent}` : '',
-      ].filter(Boolean).join('\n');
-    })
-    .join('\n\n');
+  const summaries = sources.map(sourceText).join('\n\n');
 
   return `Write a newsletter using the following research as background. Do not name or reference these research items — synthesize the ideas into original content.\n\n${summaries}`;
 }

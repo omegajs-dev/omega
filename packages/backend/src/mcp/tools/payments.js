@@ -12,7 +12,7 @@ module.exports = [
   },
   {
     name: 'cancel_subscription',
-    description: 'Cancel a subscription at the end of the current billing period. Requires the authenticated user to have an active subscription.',
+    description: 'Cancel the subscription of the user with this uid at its payment service. A paid one runs to the end of the current billing period. A trial, and one whose payment failed, end at once. The person gets the usual mail.',
     role: 'admin',
     method: 'POST',
     path: '/omega/payments/cancel',

@@ -14,7 +14,7 @@
 const { isDeepStrictEqual } = require('node:util');
 
 const { appleAppErrors } = require('./apple-apps.js');
-const { TARGETS, assertTargetType, SHARED_SCHEMA, TARGET_SCHEMAS, isCustomTargetEntry } = require('./schema.js');
+const { TARGETS, assertTargetType, SHARED_SCHEMA, TARGET_SCHEMAS, isCustomTargetEntry, backendProjectType } = require('./schema.js');
 const { findSecretKeys } = require('./secrets.js');
 const { keyPath, itemPath, getAtPath, offAt } = require('./paths.js');
 const { CLIENT_FACT_KEYS } = require('./client-config.js');
@@ -692,7 +692,7 @@ function validateConfig(config, options) {
   // ─── targets sanity ────────────────────────────────────────────────────
   const targets = config ? config.targets : undefined;
   if (isPlainObject(targets)) {
-    const backends = [];
+    const firebaseBackends = [];
 
     Object.keys(targets).forEach((key) => {
       const entry = targets[key];
@@ -725,13 +725,13 @@ function validateConfig(config, options) {
         return;
       }
 
-      if (entry.type === 'backend') backends.push(key);
+      if (entry.type === 'backend' && backendProjectType(entry) === 'firebase') firebaseBackends.push(key);
     });
 
-    // Backend stays single-target in practice (one Cloud Functions surface per
-    // brand), so more than one is a warning, not an error.
-    if (backends.length > 1) {
-      warnings.push(`config.targets declares ${backends.length} backend targets (${backends.join(', ')}): multiple backends are unsupported for now (Cloud Functions = one project surface per brand)`);
+    // Two of them deploy their functions into one Google project, a warning and not an
+    // error. A server of the brand's own beside one shares nothing with it.
+    if (firebaseBackends.length > 1) {
+      warnings.push(`config.targets declares ${firebaseBackends.length} Firebase backends (${firebaseBackends.join(', ')}): more than one is unsupported for now (Cloud Functions = one project surface per brand)`);
     }
   }
 

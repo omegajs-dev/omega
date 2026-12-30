@@ -131,7 +131,7 @@ targets: {
     type: 'extension',
     listings: {
       chrome:  { id: '...', publisher: '...' },
-      firefox: { id: 'extension@yourbrand.com' },
+      firefox: { id: 'extension@example.com' },
       edge:    { id: '...' },
     },
   },

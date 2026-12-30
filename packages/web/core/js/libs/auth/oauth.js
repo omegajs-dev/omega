@@ -8,10 +8,11 @@ import { ACCOUNT_DISABLED } from '@omega.js/client/modules/disabled-account.js';
 import omega from '@omega.js/web/runtime';
 import { signInWithEmail } from '__main_assets__/js/libs/auth/email.js';
 import { extractBlockingFunctionMessage, isUserError } from '__main_assets__/js/libs/auth/errors.js';
-import { deleteOnly, markOrphanedAccount } from '__main_assets__/js/libs/auth/orphan.js';
+import { deleteAccidental, markOrphanedAccount } from '__main_assets__/js/libs/auth/orphan.js';
 import { providerName } from '__main_assets__/js/libs/auth/provider-name.js';
 import { followReturnUrl } from '__main_assets__/js/libs/auth/return-url.js';
 import { pageOf } from '__main_assets__/js/libs/auth/routes.js';
+import { isSomebodyElse } from '__main_assets__/js/libs/auth/somebody-else.js';
 import { trackLogin, trackSignup } from '__main_assets__/js/libs/auth/tracking.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
 
@@ -76,53 +77,62 @@ function takePendingRedirect() {
 }
 
 /**
+ * Whether an account was made by accident, for somebody who only meant to sign in. A website
+ * with no backend has no server to ask for its deletion and no terms to hold, so it stays there.
+ * @param {boolean} [isNewUser] - whether the sign-in made the account
+ * @param {boolean} isSigningIn - whether the person was signing in, not up
+ * @returns {boolean}
+ */
+function isAccidental(isNewUser, isSigningIn) {
+  return isNewUser === true && isSigningIn && omega.config.backend === true;
+}
+
+/**
  * Google's signInWithPopup/Redirect auto-creates accounts. If a user lands on
  * /signin with a Google account that doesn't exist yet, Firebase creates one
- * before we can stop it. This reverses that: delete the auth user, sign out,
- * surface an inline error. Somebody another tab signs in meanwhile stays.
+ * before we can stop it. This reverses that: have the backend delete the account,
+ * sign out, surface an inline error. Somebody another tab signs in meanwhile stays,
+ * hears nothing of it, and is led on as anybody who signs in on this page.
  */
 export async function reverseAccidentalSignup(ctx, newUser) {
   logger.warn('Reversing accidental signup from /signin (new Google account created with no consent on record)');
 
   // SYNCHRONOUSLY flag the reversal, or the listener in core/auth.js sees the
   // account about to be deleted and redirects before the user reads the inline
-  // error. Cleared in the finally block, after signOut() has fired the follow-up
-  // state change.
+  // error. Cleared at the end, after the sign-out has fired the follow-up state change.
   window.__OMEGA_REVERSING_SIGNUP = true;
 
   try {
-    await deleteOnly(newUser);
+    await deleteAccidental(newUser.uid);
   } catch (e) {
     // A failed delete leaves a live account with no consent on record, and nothing
     // about the account says so later, so the uid is marked HERE, in the only place
-    // that knows. libs/auth/orphan.js retries the delete on a later visit, and
-    // signs the user out if that fails too.
+    // that knows. libs/auth/orphan.js retries the delete on a later visit.
     logger.error('Failed to delete accidental account:', e);
     markOrphanedAccount(newUser.uid);
     omega.sentry.captureException(new Error('Failed to reverse accidental signup', { cause: e }));
   }
 
-  try {
-    const { getAuth, signOut } = await import('@firebase/auth');
-    const auth = getAuth();
-
-    // A clean delete has ended its session already
-    if (auth.currentUser?.uid === newUser.uid) {
-      await signOut(auth);
-    }
-  } catch (e) {
-    logger.error('Failed to sign out after accidental signup:', e);
-  }
+  const isOvertaken = await isSomebodyElse(newUser.uid);
 
   if (ctx.formManager) {
-    ctx.formManager.showError(`This account doesn't exist. Try signing up first or use a different account.`);
+    if (!isOvertaken) {
+      ctx.formManager.showError(`This account doesn't exist. Try signing up first or use a different account.`);
+    }
+
     ctx.formManager.ready();
   }
 
-  // Clear the flag now that the delete, or signOut() after a failed one, has
-  // fired its auth-state-change with user=null. Future state changes (e.g. user re-clicks Continue
-  // with Google after seeing the error) get normal listener processing.
+  // Clear the flag now that the sign-out has fired its auth-state-change with
+  // user=null. Future state changes (e.g. user re-clicks Continue with Google
+  // after seeing the error) get normal listener processing.
   window.__OMEGA_REVERSING_SIGNUP = false;
+
+  // The listener passed over whoever signed in meanwhile too, and Firebase tells nobody
+  // twice: their account is landed again, and it leads them on
+  if (isOvertaken) {
+    await omega.auth.reload();
+  }
 }
 
 /**
@@ -298,8 +308,8 @@ export async function handleRedirectResult(ctx) {
 
     // Google quirk: if a new account was auto-created during a signin attempt
     // (user came back from OAuth via the redirect path on /signin, not /signup),
-    // reverse it — they have no consent on record.
-    if (isNewUser && !isSignupPage) {
+    // reverse it: they have no consent on record.
+    if (isAccidental(isNewUser, !isSignupPage)) {
       await reverseAccidentalSignup(ctx, result.user);
       return true;
     }
@@ -392,8 +402,8 @@ export async function signInWithProvider(ctx, providerId, action = 'signin') {
 
         // Google quirk: signInWithPopup auto-creates accounts. If a brand-new visitor
         // clicks "Sign in with Google" on the SIGNIN page (not signup), reverse the
-        // auto-creation — they have no consent on record and never asked to create one.
-        if (isNewUser && action === 'signin') {
+        // auto-creation: they have no consent on record and never asked to create one.
+        if (isAccidental(isNewUser, action === 'signin')) {
           await reverseAccidentalSignup(ctx, result.user);
           return;
         }

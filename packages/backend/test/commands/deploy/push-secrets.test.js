@@ -199,7 +199,7 @@ describe('backend secrets: the composed env plus the service-account FILE', () =
 
       const withSecrets = await deployPrecheck({ projectDir: targetDir, options: {}, logger: quiet, env });
 
-      assert.deepStrictEqual(withSecrets.ran.slice(-2), ['verify-deploy-roles', 'push-secrets'], 'the default runs both, the cheap read before the publish');
+      assert.deepStrictEqual(withSecrets.ran.slice(-3), ['verify-deploy-roles', 'push-secrets', 'stale-secrets'], 'the default runs all, the cheap read before the publish and the look for old keys behind it');
       assert.ok(ran().includes('gh secret set OMEGA_ADMIN_KEY --repo acme/fixture-omega'), `and publishes, got: ${ran().join(' | ')}`);
     } finally {
       jetpack.remove(root);

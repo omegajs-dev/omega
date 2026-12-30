@@ -264,7 +264,8 @@ class Utilities {
     $notification.className = `alert alert-${type} alert-dismissible fade show position-fixed`;
     // A screen reader reads what went wrong at once, and the rest once it is through with its line
     $notification.setAttribute('role', ['danger', 'warning'].includes(type) ? 'alert' : 'status');
-    $notification.style.cssText = 'z-index: 9999; top: 1rem; left: 50%; transform: translateX(-50%); width: calc(100% - 2rem); max-width: 500px;';
+    // It lies over a desktop window's drag strip, where a click would move the window and never reach its button
+    $notification.style.cssText = 'z-index: 9999; top: 1rem; left: 50%; transform: translateX(-50%); width: calc(100% - 2rem); max-width: 500px; -webkit-app-region: no-drag;';
 
     const $text = document.createElement('span');
     $text.textContent = text;

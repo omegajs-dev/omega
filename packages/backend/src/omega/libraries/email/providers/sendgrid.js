@@ -127,7 +127,7 @@ async function resolveSegmentIds() {
       _segmentIdCache[segment.name] = segment.id;
     }
 
-    console.log(`SendGrid resolveSegmentIds: ${Object.keys(_segmentIdCache).length} segments loaded:`, _segmentIdCache);
+    console.log(`SendGrid resolveSegmentIds: ${Object.keys(_segmentIdCache).length} segments loaded:`, redactTextForLog(_segmentIdCache));
 
     return _segmentIdCache;
   } catch (e) {
@@ -138,7 +138,7 @@ async function resolveSegmentIds() {
   }
 }
 
-// --- Dynamic Segments (brand-scoped temp segments) ---
+// --- Dynamic Segments (the brand's temp segments) ---
 
 /**
  * Fetch a segment's query_dsl by ID.
@@ -153,15 +153,67 @@ async function getSegmentQuery(segmentId) {
 }
 
 /**
+ * Make a temporary segment of the brand's, under the name the manager's sweep knows. Usable
+ * at once, since SendGrid evaluates it at dispatch (docs/backend/marketing-campaigns.md).
+ *
+ * @param {string} brandId - The brand's id, which its name starts with
+ * @param {string} where - The conditions a contact has to meet
+ * @returns {Promise<{ segmentId: string, cleanup: () => Promise<void> }>}
+ */
+async function createTempSegment(brandId, where) {
+  const query = `SELECT contact_id, updated_at FROM contact_data WHERE ${where}`;
+  const name = `${tempSegmentPrefix(brandId || 'global')}${Date.now()}`;
+
+  console.log('SendGrid createTempSegment: creating temp segment', { name, query: redactTextForLog(query) });
+
+  const start = Date.now();
+  const data = await fetch(`${BASE_URL}/marketing/segments/2.0`, {
+    method: 'post',
+    response: 'json',
+    headers: headers(),
+    timeout: SENDGRID_TIMEOUT_MS,
+    body: { name, query_dsl: query },
+  });
+
+  console.log(`SendGrid createTempSegment: created in ${Date.now() - start}ms`, { id: data.id, contacts_count: data.contacts_count });
+
+  return {
+    segmentId: data.id,
+    cleanup: async () => {
+      try {
+        await fetch(`${BASE_URL}/marketing/segments/2.0/${data.id}`, {
+          method: 'delete',
+          headers: headers(),
+          timeout: SENDGRID_TIMEOUT_MS,
+        });
+        console.log(`SendGrid cleanup: deleted temp segment ${data.id} (${name})`);
+      } catch (e) {
+        console.error(`SendGrid cleanup: failed to delete temp segment ${data.id}:`, redactTextForLog(e.message));
+      }
+    },
+  };
+}
+
+/**
+ * Create a temporary segment of one address alone, whichever brand's contact it is.
+ *
+ * @param {string} address - The address, in small letters as SendGrid keeps one
+ * @param {string} brandId - The brand the segment is made for
+ * @returns {Promise<{ segmentId: string, cleanup: () => Promise<void> }>}
+ */
+function createAddressSegment(address, brandId) {
+  return createTempSegment(brandId, `email = '${address.replaceAll("'", "''")}'`);
+}
+
+/**
  * Create a temporary segment that ANDs existing segment queries with a brand_id filter:
- * SendGrid's send_to.segment_ids is a UNION (OR), never an intersection. Usable at
- * once, since SendGrid evaluates it at dispatch (docs/backend/marketing-campaigns.md).
+ * SendGrid's send_to.segment_ids is a UNION (OR), never an intersection.
  *
  * @param {string[]} segmentIds - Original segment IDs to combine (ANDed together)
  * @param {string} brandId - Brand ID to scope to (injected as AND brand_id = '<brandId>')
  * @param {object} [options]
- * @param {boolean} [options.skipBrandFilter] - If true, don't add brand_id condition (used for test mode)
- * @returns {{ segmentId: string, cleanup: () => Promise<void> }}
+ * @param {boolean} [options.skipBrandFilter] - If true, don't add brand_id condition (used for the segments to leave out)
+ * @returns {Promise<{ segmentId: string, cleanup: () => Promise<void> }|null>} null when a segment has no condition
  */
 async function createBrandScopedSegment(segmentIds, brandId, options = {}) {
   console.log('SendGrid createBrandScopedSegment: starting', { segmentIds, brandId, options });
@@ -196,37 +248,7 @@ async function createBrandScopedSegment(segmentIds, brandId, options = {}) {
     return null;
   }
 
-  const combinedQuery = `SELECT contact_id, updated_at FROM contact_data WHERE ${whereParts.join(' AND ')}`;
-  const name = `${tempSegmentPrefix(brandId || 'global')}${Date.now()}`;
-
-  console.log('SendGrid createBrandScopedSegment: creating temp segment', { name, combinedQuery: redactTextForLog(combinedQuery) });
-
-  const start = Date.now();
-  const data = await fetch(`${BASE_URL}/marketing/segments/2.0`, {
-    method: 'post',
-    response: 'json',
-    headers: headers(),
-    timeout: SENDGRID_TIMEOUT_MS,
-    body: { name, query_dsl: combinedQuery },
-  });
-
-  console.log(`SendGrid createBrandScopedSegment: created in ${Date.now() - start}ms`, { id: data.id, contacts_count: data.contacts_count });
-
-  return {
-    segmentId: data.id,
-    cleanup: async () => {
-      try {
-        await fetch(`${BASE_URL}/marketing/segments/2.0/${data.id}`, {
-          method: 'delete',
-          headers: headers(),
-          timeout: SENDGRID_TIMEOUT_MS,
-        });
-        console.log(`SendGrid cleanup: deleted temp segment ${data.id} (${name})`);
-      } catch (e) {
-        console.error(`SendGrid cleanup: failed to delete temp segment ${data.id}:`, redactTextForLog(e.message));
-      }
-    },
-  };
+  return createTempSegment(brandId, whereParts.join(' AND '));
 }
 
 // --- Contact Management ---
@@ -760,6 +782,7 @@ module.exports = {
 
   // Contacts
   addContact,
+  upsertContacts,
   findContact,
   removeContact,
   getSegmentContacts,
@@ -769,9 +792,10 @@ module.exports = {
   // Lists
   getListId,
 
-  // Dynamic segments (brand-scoped temp segments)
+  // Dynamic segments (the brand's temp segments)
   getSegmentQuery,
   createBrandScopedSegment,
+  createAddressSegment,
 
   // Campaigns (Single Sends)
   createSingleSend,

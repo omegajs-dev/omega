@@ -1,16 +1,13 @@
 /**
  * Transition: subscription-cancelled
- * Triggered when a subscription is fully cancelled (any non-cancelled → cancelled)
+ * Triggered when a subscription is fully cancelled (any non-cancelled → cancelled). Its mail
+ * promises no access: a cancelled plan gives none, also in the middle of its term
  */
 import { sendOrderEmail, formatDate } from '../send-email.js';
+import { endedInItsTrial } from '../../analytics.js';
 
 export default async function ({ ctx, before, after, order, uid, userDoc }) {
   ctx.log(`Transition [subscription/subscription-cancelled]: uid=${uid}, previousProduct=${before?.product?.id}, previousStatus=${before?.status}`);
-
-  // Check if subscription has a future expiry (e.g., cancelled at period end)
-  // Trials don't get future access — cancelling a trial revokes access immediately
-  const isTrial = after.trial?.claimed;
-  const hasFutureExpiry = !isTrial && after.expires?.timestamp && new Date(after.expires.timestamp) > new Date();
 
   return sendOrderEmail({
     template: 'order',
@@ -23,9 +20,7 @@ export default async function ({ ctx, before, after, order, uid, userDoc }) {
         ...order,
         _computed: {
           date: formatDate(new Date().toISOString()),
-          ...(hasFutureExpiry && {
-            expiresDate: formatDate(after.expires.timestamp),
-          }),
+          endedInTrial: endedInItsTrial(after, before),
         },
       },
     },

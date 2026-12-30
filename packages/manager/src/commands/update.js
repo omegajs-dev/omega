@@ -41,7 +41,7 @@ module.exports = async (options = {}) => {
   // was checked, what it reported, what installed.
   attachLogFile(path.join(brandRoot, 'logs', 'update.log'), { env });
 
-  const targets = discoverTargets(brandRoot).filter((entry) => entry.target);
+  const targets = discoverTargets(brandRoot, { env }).filter((entry) => entry.target);
   const { selected } = selectTargets({ targets, target: options[PICKER_FLAG] });
 
   if (selected.length === 0) {

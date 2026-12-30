@@ -24,8 +24,8 @@
         "value": "9.99"
       },
       "payee": {
-        "email_address": "itw.creative.works-facilitator@gmail.com",
-        "merchant_id": "C92NPPXDJSMXE",
+        "email_address": "sb-merchant@business.example.com",
+        "merchant_id": "MERCHANTID123",
         "display_data": {
           "brand_name": "Test Brand"
         }

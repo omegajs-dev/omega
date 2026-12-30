@@ -204,7 +204,7 @@ module.exports = async (argv = {}) => {
   const deployTargets = String(argv.deploy || '').split(',').map((s) => s.trim()).filter(Boolean);
   for (const target of deployTargets) {
     const leg = deployLeg(target);
-    const entry = discoverTargets(brandRoot).find((item) => item.target === target);
+    const entry = discoverTargets(brandRoot, { env }).find((item) => item.target === target);
 
     if (!leg || !entry) {
       const deployable = TARGET_TYPE_ROWS.filter((row) => row.deploy).map((row) => row.id);

@@ -456,7 +456,7 @@ const REQUIRES = {
   // A brand that calls neither AI provider must never be gated on a key it
   // will not use; the ai service asks for them in place.
   ai: {
-    why: 'lets the backend call OpenAI/Anthropic (contact inference, content + newsletter generation)',
+    why: 'lets the backend call OpenAI/Anthropic (contact inference, content + newsletter generation), and has OpenAI check every text ahead of either',
     label: 'AI providers',
     disablePath: SERVICE_SWITCHES.ai.path,
     prompted: true,

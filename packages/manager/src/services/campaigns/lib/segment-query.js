@@ -36,39 +36,17 @@ function fieldConditionToWhere(condition) {
   }
 }
 
-/** Contact conditions use built-in contact_data columns (email, first_name, …). */
-function contactConditionToWhere(condition) {
-  switch (condition.op) {
-    case 'email_is':
-      return `email = '${condition.value}'`;
-    case 'email_like':
-      return `email LIKE '${condition.value}'`;
-    default:
-      throw new Error(`Unsupported contact condition op "${condition.op}"`);
-  }
-}
-
-function conditionToWhere(condition) {
-  if (condition.type === 'engagement') {
-    return null; // Handled separately in buildQueryDsl
-  }
-  if (condition.type === 'contact') {
-    return contactConditionToWhere(condition);
-  }
-  return fieldConditionToWhere(condition);
-}
-
 /**
  * Build a complete query_dsl from @omega.js/backend segment conditions. Engagement
- * conditions need event_data (JOIN or subqueries); field/contact conditions
- * query contact_data directly.
+ * conditions need event_data (JOIN or subqueries); field conditions query
+ * contact_data directly.
  */
 function buildQueryDsl(conditions, logic) {
   const engagementConditions = conditions.filter((c) => c.type === 'engagement');
-  const nonEngagementConditions = conditions.filter((c) => c.type !== 'engagement');
+  const fieldConditions = conditions.filter((c) => c.type !== 'engagement');
   const joiner = logic === 'or' ? ' OR ' : ' AND ';
 
-  const fieldWhereParts = nonEngagementConditions.map((c) => conditionToWhere(c)).filter(Boolean);
+  const fieldWhereParts = fieldConditions.map(fieldConditionToWhere);
 
   // No engagement — simple contact_data query
   if (engagementConditions.length === 0) {
@@ -116,7 +94,7 @@ function buildQueryDsl(conditions, logic) {
         const totalDays = timeEng ? parseInt(timeEng.value, 10) : 180;
         const windowSize = Math.floor(totalDays / minCount);
 
-        return '(' + Array.from({ length: minCount }, (_, i) => {
+        const windows = Array.from({ length: minCount }, (_, i) => {
           const start = i * windowSize;
           const end = (i + 1) * windowSize;
           return `contact_id IN (`
@@ -124,7 +102,9 @@ function buildQueryDsl(conditions, logic) {
             + ` AND timestamp > timestampadd(day, -${end}, CURRENT_TIMESTAMP)`
             + ` AND timestamp <= timestampadd(day, -${start}, CURRENT_TIMESTAMP)`
             + `)`;
-        }).join(' AND ') + ')';
+        });
+
+        return `(${windows.join(' AND ')})`;
       }
       default:
         throw new Error(`Unsupported engagement op "${engagement.op}"`);

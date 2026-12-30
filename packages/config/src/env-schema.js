@@ -6,9 +6,9 @@
  *     group: 'captcha', secret: true, delivery: { backend: 'env' },
  *     requiredWhen: holds('captcha.providers.recaptcha.siteKey'),
  *     askedWhen: asks({ captcha: SERVICE_SWITCHES.captcha }), label, url, hint, description }
- * `answerLevel: 'company'` has one paste serve every brand of a company; without it the key is
- * the brand's. A row can also be a file omega keeps (`heldAt`) or a sign-in (`signIn`), and rows
- * of one kind sit in env-schema-*.js. Every field: docs/shared/config.md § The env schema.
+ * `answerLevel: 'company'`: one paste serves every brand of a company. `deployReads: true`: omega's
+ * own deploy reads the key, and no line of the config says so. A row can also be a file omega
+ * keeps (`heldAt`) or a sign-in (`signIn`). Every field: docs/shared/config.md § The env schema.
  */
 const { randomBytes, randomUUID } = require('node:crypto');
 const { SERVICE_SWITCHES, holds, onUnlessOff, chosen, hasTarget, ships, namesAppleApps, realProject, all, any, asks } = require('./env-when.js');
@@ -91,6 +91,7 @@ const ENV_SCHEMA = [
     group:       'license',
     secret:      true,
     required:    false,
+    deployReads: true,
     delivery:    { web: 'ci', backend: 'ci', desktop: 'ci', extension: 'ci' },
     description: 'The omegajs.dev account API key that licenses this brand: a deploy checks it with the omega backend and bakes the verdict into the artifact, payments live and no omega attribution, or payments gated and attribution shown. It travels CLI → server at deploy time ONLY: every delivery is `ci`, on all four targets, because every deploy now runs on a runner (the backend included, whose `omega deploy --direct` step reads the key out of the workflow env and would otherwise stamp every CI deploy `keyless`). It never bakes, and `ci` is what keeps it out of every backend `.env`: the workflow writes only `env` deliveries, and the stage strips the runner-only keys out of the composed values, so it can never land in the .env the functions artifact ships with.',
   },
@@ -343,12 +344,14 @@ const ENV_SCHEMA = [
     group:       'backend-services',
     secret:      true,
     required:    false,
+    // The backend has OpenAI check every text of a person's, whichever AI gets it
+    requiredBeside: ['ANTHROPIC_API_KEY'],
     askedWhen:   asks({ ai: SERVICE_SWITCHES.ai }),
     delivery:    { web: 'env', backend: 'env', extension: 'env' },
     label:       'OpenAI API key',
     url:         'https://platform.openai.com/api-keys',
-    hint:        'A secret key on the account that should be billed for the brand\'s OpenAI calls',
-    description: 'The OpenAI key wherever the backend calls OpenAI, and what the shared translation engine needs when translation.providers names chatgpt (the default "claude" provider needs none): the brand .env wins, a company .env serves every brand that sets none. Every delivery is `env`, the composed .env on the developer\'s own machine, because translation runs locally by default and CI reads the committed cache: no workflow line delivers this key to a runner.',
+    hint:        'A secret key on the account that should be billed for the brand\'s OpenAI calls. OpenAI checks every text with it before any AI gets it, Claude too, and that costs nothing',
+    description: 'The OpenAI key: the backend has OpenAI check every text a person wrote before any AI gets it, Claude too, and calls OpenAI\'s own models with it. The shared translation engine needs it when translation.providers names chatgpt (the default "claude" provider needs none). The brand .env wins, a company .env serves every brand that sets none. Every delivery is `env`: a backend\'s deploy sends it along, and on web and the extension it stays in the composed .env on the developer\'s own machine, because translation runs locally by default and CI reads the committed cache.',
   },
   {
     name:        'ANTHROPIC_API_KEY',
@@ -489,6 +492,19 @@ function generatedEnvKeys() {
 }
 
 /**
+ * Whether omega writes a key by itself, never a person: one it mints, or one of the `machine`
+ * group, its pattern rows included. A `.env` with no other key is as good as empty.
+ *
+ * @param {string} name - The env var name.
+ * @returns {boolean}
+ */
+function isMadeByOmega(name) {
+  const entry = envSchemaEntry(name);
+
+  return Boolean(entry && (entry.generated || entry.group === 'machine'));
+}
+
+/**
  * Group id → its keys in schema order, every declared group present.
  *
  * @returns {Object<string, string[]>} Group id → env var names.
@@ -512,5 +528,6 @@ module.exports = {
   isMachineLocal,
   envKeysForTarget,
   generatedEnvKeys,
+  isMadeByOmega,
   envKeysByGroup,
 };

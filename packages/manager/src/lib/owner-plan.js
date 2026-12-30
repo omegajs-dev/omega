@@ -3,8 +3,9 @@
  * account that owns the brand's document on the product has the configured plan, as an
  * internal comp.
  *
- * Only the leaves of the subscription are compared and written, so the ones the product's
- * own backend keeps (trial, cancellation flags) survive. A missing user document is made.
+ * Only the leaves of the subscription are compared and written, so the ones the product's own
+ * backend keeps (the trial, the dates) survive. A cancellation of the plan before it is never
+ * left pending, or the given plan would read as ending. A missing user document is made.
  */
 const chalk = require('chalk').default;
 
@@ -15,6 +16,7 @@ const SUBSCRIPTION_FIELD_PATHS = [
   'subscription.product.id',
   'subscription.product.name',
   'subscription.status',
+  'subscription.cancellation.pending',
   'subscription.payment.provider',
   'subscription.payment.frequency',
   'subscription.payment.unitAmount',
@@ -52,6 +54,7 @@ async function ensureOwnerPlan(context, { docPath, plan, planPath, label }) {
     desired: {
       subscription: {
         ...givenPlan(plan),
+        cancellation: { pending: false },
         payment: {
           provider: 'internal',
           frequency: 'annually',

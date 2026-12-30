@@ -35,6 +35,7 @@ const {
 } = require('./helpers.js');
 
 const { computeIssueNumber } = require('../editorial/helpers.js');
+const { sourceText } = require('../../source-text.js');
 
 // Field-report-specific paper background — slight ivory tint, never pure white.
 const PAPER = '#f7f3ec';
@@ -440,25 +441,7 @@ function buildPrompt({ brand, newsletterConfig, sources }) {
     '- Respond with valid JSON only. No markdown fences. No preamble.',
   ].filter(Boolean).join('\n');
 
-  const summaries = (sources || [])
-    .map((s, i) => {
-      const raw = s.source || {};
-      const headline = s.ai?.headline || raw.subject || s.subject || `Topic ${i + 1}`;
-      const summary = s.ai?.summary || '';
-      const takeaways = (s.ai?.takeaways || []).join('; ');
-      const rawContent = !summary && raw.content
-        ? raw.content.slice(0, 1500)
-        : '';
-
-      return [
-        `[Research ${i + 1}]`,
-        `Topic: ${headline}`,
-        summary ? `Summary: ${summary}` : '',
-        takeaways ? `Key takeaways: ${takeaways}` : '',
-        rawContent ? `Raw content (excerpt):\n${rawContent}` : '',
-      ].filter(Boolean).join('\n');
-    })
-    .join('\n\n');
+  const summaries = (sources || []).map(sourceText).join('\n\n');
 
   const user = `File a wire-service-style issue using the following research as background. Do not name or reference these research items — synthesize each topic into a dispatch as if you reported it yourself.\n\n${summaries}`;
 

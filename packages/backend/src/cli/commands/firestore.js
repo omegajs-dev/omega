@@ -8,6 +8,10 @@ const { resolveTarget } = require('../utils/target');
 const firestoreJson = () => require('../../omega/helpers/firestore-json.js');
 
 class FirestoreCommand extends BaseCommand {
+  /**
+   * Run the subcommand.
+   * @returns {Promise<number|undefined>} The exit code 1 after an error
+   */
   async execute() {
     const argv = this.main.argv;
     const args = argv._ || [];
@@ -27,8 +31,7 @@ class FirestoreCommand extends BaseCommand {
         env: this.env,
       });
     } catch (error) {
-      this.logError(`Firebase init failed: ${error.message}`);
-      return;
+      return this.fail(`Firebase init failed: ${error.message}`);
     }
 
     const { admin, projectId } = firebase;
@@ -45,8 +48,7 @@ class FirestoreCommand extends BaseCommand {
       case 'delete':
         return await this.del(admin, args, isEmulator, target);
       default:
-        this.logError(`Unknown firestore subcommand: ${action}`);
-        this.log(chalk.gray('  Available: firestore:get, firestore:set, firestore:query, firestore:delete'));
+        return this.fail(`Unknown firestore subcommand: ${action}`, 'Available: firestore:get, firestore:set, firestore:query, firestore:delete');
     }
   }
 
@@ -58,29 +60,25 @@ class FirestoreCommand extends BaseCommand {
     const docPath = args[1];
 
     if (!docPath) {
-      this.logError('Missing document path. Usage: npx omega firestore:get <path>');
-      return;
+      return this.fail('Missing document path. Usage: npx omega firestore:get <path>');
     }
 
     // Validate path is a document (even number of segments), not a collection
     const segments = docPath.split('/').filter(Boolean);
     if (segments.length % 2 !== 0) {
-      this.logError(`Path "${docPath}" points to a collection, not a document.`);
-      this.log(chalk.gray('  Use firestore:query to list collection documents.'));
-      return;
+      return this.fail(`Path "${docPath}" points to a collection, not a document.`, 'Use firestore:query to list collection documents.');
     }
 
     try {
       const doc = await admin.firestore().doc(docPath).get();
 
       if (!doc.exists) {
-        this.logWarning(`Document does not exist: ${docPath}`);
-        return;
+        return this.fail(`Document does not exist: ${docPath}`);
       }
 
       this.output({ id: doc.id, path: doc.ref.path, data: firestoreJson().toJson(doc.data()) }, argv);
     } catch (error) {
-      this.logError(`Failed to read document: ${error.message}`);
+      return this.fail(`Failed to read document: ${error.message}`);
     }
   }
 
@@ -93,16 +91,14 @@ class FirestoreCommand extends BaseCommand {
     const jsonString = args[2];
 
     if (!docPath || !jsonString) {
-      this.logError('Usage: npx omega firestore:set <path> \'<json>\' [--production]');
-      return;
+      return this.fail('Usage: npx omega firestore:set <path> \'<json>\' [--production]');
     }
 
     let data;
     try {
       data = JSON.parse(jsonString);
     } catch (error) {
-      this.logError(`Invalid JSON: ${error.message}`);
-      return;
+      return this.fail(`Invalid JSON: ${error.message}`);
     }
 
     const merge = argv.merge !== false; // merge by default, --no-merge to overwrite
@@ -113,7 +109,7 @@ class FirestoreCommand extends BaseCommand {
       this.logSuccess(`Document written to ${target}: ${docPath} (merge: ${merge})`);
       this.output(data, argv);
     } catch (error) {
-      this.logError(`Failed to write document: ${error.message}`);
+      return this.fail(`Failed to write document: ${error.message}`);
     }
   }
 
@@ -125,8 +121,7 @@ class FirestoreCommand extends BaseCommand {
     const collectionPath = args[1];
 
     if (!collectionPath) {
-      this.logError('Usage: npx omega firestore:query <collection> [--where "field==value"] [--limit N]');
-      return;
+      return this.fail('Usage: npx omega firestore:query <collection> [--where "field==value"] [--limit N]');
     }
 
     try {
@@ -164,7 +159,7 @@ class FirestoreCommand extends BaseCommand {
       this.log(chalk.gray(`  Found ${results.length} document(s)\n`));
       this.output(results, argv);
     } catch (error) {
-      this.logError(`Query failed: ${error.message}`);
+      return this.fail(`Query failed: ${error.message}`);
     }
   }
 
@@ -176,8 +171,7 @@ class FirestoreCommand extends BaseCommand {
     const docPath = args[1];
 
     if (!docPath) {
-      this.logError('Usage: npx omega firestore:delete <path> [--production] [--yes]');
-      return;
+      return this.fail('Usage: npx omega firestore:delete <path> [--production] [--yes]');
     }
 
     if (!isEmulator) {
@@ -198,7 +192,7 @@ class FirestoreCommand extends BaseCommand {
       await admin.firestore().doc(docPath).delete();
       this.logSuccess(`Document deleted from ${target}: ${docPath}`);
     } catch (error) {
-      this.logError(`Failed to delete document: ${error.message}`);
+      return this.fail(`Failed to delete document: ${error.message}`);
     }
   }
 

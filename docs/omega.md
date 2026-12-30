@@ -18,7 +18,7 @@ The `@omega.js` framework ecosystem in one repo: npm workspaces, one family vers
 - **This file is the one map, and every agent entry imports it.** Knowledge lives in `docs/`, never in an AGENTS.md.
   - In the monorepo, the root `AGENTS.md` opens with an import of this file, then adds the rules for working on omega itself.
   - `@omega.js/manager` ships this whole docs tree plus a one-line `AGENTS.md` importing this file. Every project root's `AGENTS.md`, a brand's or one framework used alone, imports `@node_modules/@omega.js/manager/AGENTS.md` in its Default section (its own notes sit under the Custom marker), so its agent reaches this map in two imports across three files.
-  - A locally linked brand's manager docs are synced from the monorepo before every omega verb but a read-only one, so it reads the live map; a published install reads the copy that matches its version. Contract: [shared/agent-docs.md](shared/agent-docs.md).
+  - A locally linked brand's manager docs are synced from the monorepo before nearly every omega verb, so it reads the live map; a published install reads the copy that matches its version. Contract: [shared/agent-docs.md](shared/agent-docs.md).
   - Brand-root knowledge (the target table, the verbs, the brand hard rules, upstream-first) lives in [manager/brand.md](manager/brand.md).
   - The supported shape (a brand monorepo, versus one framework used alone): [shared/agent-docs.md § Supported shape](shared/agent-docs.md#supported-shape).
 - **Loading is deterministic, not preloaded.** The omega Claude plugin's hooks detect where the chat is working (a `packages/<framework>/` tree in the monorepo, or a target's tree in a brand) and inject the relevant docs then. Nobody reads guides "just in case".
@@ -100,6 +100,7 @@ Single config format everywhere: shared sections (brand, cloud, analytics, payme
 - [deploys.md](shared/deploys.md): the deliberate `omega deploy` verb on every target (no push triggers, ever). **A brand deploy never needs a publish** (Ian 2026-09-12): the snapshot lane packs every `file:`-linked `@omega.js/*` package into tarballs that ride the pushed mirror, so the runner installs the framework code as it sits in this working tree
 - [updates.md](shared/updates.md): the `omega update` dependency-update contract
 - [publishing.md](shared/publishing.md): the publish runbook and the lockstep release (run: the seven publishables are on npm at 0.57.0)
+- [pictures.md](shared/pictures.md): how a photo is made light when it is committed, the limit for one file in git, and a clone without the old pictures
 - [icons.md](shared/icons.md): the one Font Awesome mechanism on every surface
 - [logging.md](shared/logging.md): the one log-tag contract (`[@omega.js/<package>:<module>]`) and its guard
 - [theming.md](shared/theming.md): the `--omega-*` design-system contract, shell chrome, motion

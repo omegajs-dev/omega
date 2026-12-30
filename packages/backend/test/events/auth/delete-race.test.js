@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const { describe, test, emulator, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const Context = require('../../../dist/omega/context.js');
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
+const { WAITING } = require('../../../dist/omega/libraries/person/deletion-job.js');
 const onDelete = loadHandler(require.resolve('../../../dist/omega/events/auth/on-delete.js'));
 
 const WAIT = { timeout: SPAWN_TIMEOUT, interval: 200 };
@@ -27,12 +28,15 @@ function ready(t, userRef) {
 /** Pass once a document is gone, which the deletion's job alone removes. */
 const gone = (t, ref) => t.waitFor(async () => assert.ok(!(await ref.get()).exists, `${ref.path} is gone`), WAIT);
 
+/** Pass once the deletion's job waits for its second look: until then a next deletion of the id finds it running. */
+const settled = (t, ref) => t.waitFor(async () => assert.strictEqual((await ref.get()).data()?.status, WAITING, `${ref.path} waits`), WAIT);
+
 /** An account of the case's own on the run's stack, which ends with it. */
 async function ownAccount(t, uid) {
   const { omega } = await emulator();
   const admin = omega.firebase.admin;
   const userRef = admin.firestore().doc(`users/${uid}`);
-  const email = `${uid.replace('-', '.')}@test.com`;
+  const email = `${uid.replace('-', '.')}@example.com`;
   t.after(async () => {
     await admin.auth().deleteUser(uid).catch(() => {});
     await gone(t, userRef);
@@ -73,6 +77,7 @@ describe('an account that is deleted and made again under its id', () => {
 
     await admin.auth().deleteUser(uid);
     await gone(t, userRef);
+    await settled(t, admin.firestore().doc(`users-deletions/${uid}`));
     await create();
     const second = await ready(t, userRef);
 

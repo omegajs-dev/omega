@@ -314,6 +314,41 @@ describe('env-needs', () => {
     assert.deepStrictEqual(added.filter((row) => base.has(row.key)), []);
   });
 
+  // ─── A key required beside another ───────────────────────────────────
+  const CLAUDE_BRAND = { brand: { id: 'acme', name: 'Acme' }, cloud: DEMO_PROJECT, targets: { web: { type: 'web' }, backend: { type: 'backend' } } };
+  const CLAUDE_ENV = { ...MINTED_ENV, ANTHROPIC_API_KEY: 'made-up' };
+  const openaiRows = (rows) => rows.filter((row) => row.key === 'OPENAI_API_KEY').map((row) => row.text);
+
+  test('Anthropic\'s key with no OpenAI key: a backend\'s deploy and start owe OpenAI\'s, and the row names the key that asks for it', () => {
+    for (const verb of ['deploy', 'start']) {
+      for (const missing of [missingEnvKeys, missingConfigKeys]) {
+        assert.deepStrictEqual(openaiRows(missing(CLAUDE_BRAND, CLAUDE_ENV, { target: 'backend', verb })), ['OPENAI_API_KEY (required by ANTHROPIC_API_KEY)'], `${missing.name} for ${verb}`);
+      }
+    }
+  });
+
+  test('that key is owed by no brand as such, by no website and by no brand without a backend', () => {
+    const { backend: _backend, ...targets } = CLAUDE_BRAND.targets;
+
+    for (const verb of ['deploy', 'start']) {
+      assert.deepStrictEqual(openaiRows(baseMissingKeys(CLAUDE_ENV, { target: 'backend', verb })), [], verb);
+      assert.deepStrictEqual(openaiRows(missingEnvKeys(CLAUDE_BRAND, CLAUDE_ENV, { target: 'web', verb })), [], `${verb} on web`);
+      assert.deepStrictEqual(openaiRows(missingEnvKeys({ ...CLAUDE_BRAND, targets }, CLAUDE_ENV, { verb })), [], `${verb} with no backend`);
+    }
+  });
+
+  for (const [what, keys] of [
+    ['both keys', { ANTHROPIC_API_KEY: 'made-up', OPENAI_API_KEY: 'made-up' }],
+    ['OpenAI\'s key alone', { OPENAI_API_KEY: 'made-up' }],
+    ['neither key', {}],
+  ]) {
+    test(`a backend with ${what} owes no OpenAI key`, () => {
+      for (const verb of ['deploy', 'start']) {
+        assert.deepStrictEqual(openaiRows(missingEnvKeys(CLAUDE_BRAND, { ...MINTED_ENV, ...keys }, { target: 'backend', verb })), [], verb);
+      }
+    });
+  }
+
   // ─── The delivery name ──────────────────────────────────────────────
   test('a key present under its delivery name counts as present', () => {
     const config = { brand: { id: 'acme', name: 'Acme' }, cloud: REAL_PROJECT, ...GA_ID, targets: { extension: { type: 'extension' }, backend: { type: 'backend' } } };

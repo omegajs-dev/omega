@@ -58,7 +58,6 @@ async function inferContactWithAI(email, ctx, apiKey) {
       model: 'gpt-5.4-mini',
       timeout: 60000,
       maxTokens: 1024 * 2,
-      moderate: false,
       response: 'json',
       prompt: {
         path: PROMPT_PATH,

@@ -27,14 +27,17 @@ module.exports = {
     // We look up the subscription to find the Chargebee customer_id.
     const admin = ctx.omega.firebase.admin;
     const userDoc = await admin.firestore().doc(`users/${uid}`).get();
-    const subscription = userDoc.data()?.subscription;
+    const { resourceId, orderId } = userDoc.data()?.subscription?.payment || {};
+    // A plan given by hand after one that ended names no subscription, and the order still does
+    const order = !resourceId && orderId ? await admin.firestore().doc(`payments-orders/${orderId}`).get() : null;
+    const subscriptionId = resourceId || order?.data()?.unified?.payment?.resourceId;
 
-    if (!subscription?.payment?.resourceId) {
+    if (!subscriptionId) {
       throw new Error('No active subscription found for portal access');
     }
 
     // Fetch the subscription to get the customer_id
-    const subResult = await ChargebeeLib.request(`/subscriptions/${subscription.payment.resourceId}`, { env });
+    const subResult = await ChargebeeLib.request(`/subscriptions/${subscriptionId}`, { env });
     const customerId = subResult.subscription?.customer_id;
 
     if (!customerId) {

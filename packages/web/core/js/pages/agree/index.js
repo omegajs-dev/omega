@@ -7,7 +7,7 @@ import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import { PERSON_CHANGED, WAKEUP_ROUTE } from '@omega.js/client/modules/request.js';
 import omega from '@omega.js/web/runtime';
 import { event } from '__main_assets__/js/libs/analytics.js';
-import { setupDeleteForm } from '__main_assets__/js/libs/auth/delete-account.js';
+import { isPlanRunning, setupDeleteForm } from '__main_assets__/js/libs/auth/delete-account.js';
 import { followReturnUrl } from '__main_assets__/js/libs/auth/return-url.js';
 import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
 import { clearConsentErrorOnChange, readTicks, validateConsent } from '__main_assets__/js/libs/auth/terms.js';
@@ -55,9 +55,8 @@ export default async function () {
     submittedText: 'Thank you!',
   });
   const deleteForm = setupDeleteForm('#agree-delete-form', {
-    // The backend's one 400 here is a paid plan still attached, which the billing page behind
-    // the terms would cancel
-    onRefused: (error) => say(error.message, { contact: error.code === 400 }),
+    // The billing page, where a plan is cancelled, lies behind the terms: we do it for them
+    onRefused: (error) => say(error.message, { contact: isPlanRunning(error) }),
   });
 
   agreeForm.on('validation', validateConsent);

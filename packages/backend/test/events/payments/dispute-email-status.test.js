@@ -21,7 +21,7 @@ const ALERT = {
   card: { last4: '4242', brand: 'visa' },
   transactionDate: '2026-01-15',
   reasonCode: 'fraudulent',
-  customerEmail: '_test.dispute@test.com',
+  customerEmail: '_test.dispute@example.com',
   isRefunded: false,
 };
 

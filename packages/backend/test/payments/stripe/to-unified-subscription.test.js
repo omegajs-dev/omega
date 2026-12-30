@@ -267,6 +267,21 @@ describe('Stripe toUnifiedSubscription() transformation', () => {
     assert.strictEqual(result.cancellation.pending, true, 'Should be pending');
   });
 
+  // A plan can be ended by a date alone, with no word about the period: it is over unless a charge still comes before it
+  const TERM_END = Math.floor(Date.now() / 1000) + (86400 * 30);
+  for (const [when, cancelAt, pending] of [
+    ['on-the-last-day-of-the-paid-period', TERM_END, true],
+    ['before-that-day', TERM_END - (86400 * 10), true],
+    ['after-that-day-when-a-charge-still-comes', TERM_END + (86400 * 10), false],
+  ]) {
+    test(`cancellation-${pending ? 'pending' : 'none'}-when-stripe-ends-it-${when}`, async () => {
+      const { status, cancellation } = toUnifiedSubscription({ status: 'active', cancel_at_period_end: false, cancel_at: cancelAt, ...item({ end: TERM_END }) });
+
+      assert.deepStrictEqual([status, cancellation.pending], ['active', pending]);
+      if (pending) assert.strictEqual(cancellation.date.timestampUNIX, cancelAt);
+    });
+  }
+
   test('cancellation-already-cancelled', async () => {
     const pastTimestamp = Math.floor(Date.now() / 1000) - 86400;
     const result = toUnifiedSubscription({

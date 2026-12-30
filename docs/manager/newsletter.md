@@ -22,6 +22,8 @@ publication webhook pointed at the parent backend's forwarder.
   interactive runs offer to drive the dashboard UI through the OMEGA Companion extension
   (trusted-event browser automation) or to open the dashboard for manual creation. Non-interactive
   and dry runs never mutate: missing segments warn with human-readable conditions.
+  - Beehiiv answers a segment's name and not its condition, so a segment is known by its name alone.
+  - The test group's name holds the brand's address, `test_admin <brand.contact.email>`. After the address changed, the group with the new name is missing. A brand with no address is asked for none ([test mode](../backend/marketing-campaigns.md#test-mode)).
   - A segment counts as made only when Beehiiv lists it. One the extension could not make fails the step, and the others are still tried.
   - An extension that is not connected, or a segment with a "NOT within last" condition, warns and names what to do by hand.
   - A segment that asks for a field Beehiiv refused waits, and a line names the field.

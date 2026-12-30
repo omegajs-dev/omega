@@ -14,6 +14,9 @@ Return shape (same for all providers): `{ content, output, tokens, raw }`, plus 
 
 API keys: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` (process.env or config).
 
+- A call's own `apiKey` is that call's alone.
+- A key that cannot be sent, such as one with a line break, shows as `***` in the error and the log.
+
 **A model can decline a request.** That is an error on every provider, never an empty answer, and `retries` never asks again.
 
 - On the two Claude providers it reads `<provider>: <model> refused the request (category: <category>)`.
@@ -35,7 +38,42 @@ API keys: `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` (process.env or config).
 
 - **An address never leaves the backend.** A backend with no `OMEGA_ADMIN_KEY` sends nothing for a visitor.
 - For another account than the caller's, hand its `User` over: `ctx.ai.request({ user })`, and `ctx.ai.image({ user })` alike.
-- The check of a text before it is sent (moderation) and the two Claude providers get no such code.
+- [The check of a text](#the-check-of-a-text) and the two Claude providers get no such code.
+
+## The check of a text
+
+- **Nothing a person says reaches an AI before OpenAI's moderation, a free check, finds it harmless.** It stands ahead of `ctx.ai.request()` and `ctx.ai.image()`, whichever provider the call names. So a new provider is checked with no code of its own, and no option turns the check off.
+- Where it does not say "harmless", nothing is sent to the AI:
+
+| The check | The call ends with | What the person reads |
+|---|---|---|
+| Finds it harmful | 451 | `Your request was blocked, because it looks harmful. Please change it and try again.` |
+| Fails twice | 503, and one report with the reason | `Your request could not be checked for harmful content just now. Please try again in a moment.` |
+| Has no key to ask with | 500 | The error every missing key has, naming `OPENAI_API_KEY` |
+
+- **What it reads**: the text and the pictures of every turn of the person's. That is `messages`, or else the `user` parts of the prompt, the `history` and the `message`. For `ctx.ai.image()` it is the prompt.
+  - A turn of any role but `system`, `developer`, `assistant` and `tool` counts as the person's, one with no role too.
+  - A long text is read to its end, in pieces of 3,000 characters with 200 of overlap. OpenAI's check misses a harmful sentence behind a very long harmless one, and does not say so.
+  - A picture given by its address is fetched once by the check and again by the AI.
+  - A call is fixed the moment it is made: what your code changes in its turns or attachments afterwards reaches neither the check nor the AI.
+- **What goes out unchecked:**
+  - a file, a PDF and a `text/plain` one alike, since OpenAI's check takes texts and pictures alone;
+  - in a call to Claude, every block of a turn but `text` and `image`: a `document`, a `search_result`, a picture inside a `tool_result`;
+  - a tool's own answer, and every turn of the system's or the AI's;
+  - a harmful request split over two turns, each harmless by itself.
+- **A route takes only the person's own words from a page**, and builds every other turn itself. A page that sends the whole history could call its own words the AI's.
+- **A chat is refused until the harmful turn has left it**, since every turn is checked. A route that keeps a chat leaves out a turn that ended with a 451.
+- **It has 10 seconds**, or the call's own `timeout` where that is shorter, 0 counting as none. Its two tries share them, and the second asks only about what is still open. `retries` has no part in it.
+- **What was found harmless is not asked about again.** An instance remembers a code of the last 1,000 texts and pictures, never the thing itself. A picture given by its address is asked about each time.
+  - A new instance asks about every text of a long chat at once. On OpenAI's lowest tier that can end in the 503.
+- **The key**: a call to OpenAI is checked with the key it goes out with, and every other call with `OPENAI_API_KEY`. So a brand that uses Claude needs that one too.
+  - With `ANTHROPIC_API_KEY` alone, `omega manage` warns, the backend's deploy is refused and names both keys, and a live backend does not start.
+  - A brand with a Claude Code token alone hears it at its first call.
+- **The reason in a report is the number and the code of OpenAI's error**, such as `401 invalid_api_key`. Its sentence is left out, since that can quote the text or a part of the key. The report goes to the log and to Sentry.
+- **`ctx.ai.isHarmful(text)`** answers `true` or `false` in place of the 451, for code that leaves out one text of many. An empty text is `false`. A check that fails throws the same 503.
+  - It asks the real check in a test too, so a suite stands in for it as for `request()`.
+  - A newsletter asks it about [each of its sources](marketing-campaigns.md#newsletter-generator), and a check that fails there is reported once for each source.
+- [The `test` provider](#test-provider--deterministic-scripted-ai-for-test-suites) is never checked, since it sends nothing away.
 
 ## Claude models
 
@@ -86,7 +124,7 @@ const { content } = await ctx.ai.request({
 
 - **A placeholder is filled once, in the template alone.** What a person wrote goes to the AI to the letter, a `{message}` or a `{constructor}` in it too.
 - A prompt or a message with no `settings` is no template: its text is sent as written, braces and all.
-- A provider built directly reads no `path` and fills no placeholder. Only `ai.request()` does.
+- No provider is reached by itself: `ctx.ai.request()` and `ctx.ai.image()` are the two ways to an AI.
 
 The two accepted prompt forms:
 
@@ -116,7 +154,7 @@ The running totals live on the instances: `ai.tokens` counts every call made thr
 
 ## Image generation (OpenAI)
 
-`ctx.ai.image({ prompt, ... })` generates an image via OpenAI's image model (`gpt-image-2` by default). Separate from `request()` because the return type is bytes, not text: it bypasses moderation, token accounting, schema, and prompt-normalization (none apply to image gen).
+`ctx.ai.image({ prompt, ... })` generates an image via OpenAI's image model (`gpt-image-2` by default). Separate from `request()` because the return type is bytes, not text: token accounting, schema and prompt-normalization do not apply. Its words go through [the check](#the-check-of-a-text) first, and a prompt that is no text is a 400.
 
 ```js
 const ai = ctx.ai;
@@ -234,7 +272,9 @@ Mint the token with `claude setup-token` (valid ~1 year). When it expires, reque
 | File | Purpose |
 |---|---|
 | `src/omega/libraries/ai/index.js` | Unified `AI` class (dispatches by provider; the one normalize point: prompt/message forms, prompt-file loading, universal injections, ambiguity guards; structured-messages detection) |
-| `src/omega/libraries/ai/prompt.js` | The two prompt forms as segments, and the reading of a prompt file with its placeholders, which the normalize point alone calls |
+| `src/omega/libraries/ai/check.js` | [The check of a text](#the-check-of-a-text), ahead of every provider but `test` |
+| `src/omega/libraries/ai/hide-key.js` | `hideKeyInError()`: takes a call's key out of the error it ended in, its causes too, with devkit's [`hideKey()`](../devkit/index.md) |
+| `src/omega/libraries/ai/prompt.js` | The two prompt forms as segments, the reading of a prompt file with its placeholders, which the normalize point alone calls, and the one reader of a turn's text, the check's too |
 | `src/omega/libraries/ai/parts.js` | The parts of a reply that is still being written, and its time limit, for every provider |
 | `src/omega/libraries/ai/read-part.js` | `readPart(json)`: the value of a JSON text that may break off anywhere, for a part with `response: 'json'` |
 | `src/omega/libraries/ai/tokens.js` | Token accounting helpers (per-call report, running counters) |

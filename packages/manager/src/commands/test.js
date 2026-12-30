@@ -205,7 +205,7 @@ module.exports = async ({ env = process.env, ...options }) => {
   const lane = options.lane ? String(options.lane) : null;
   const flags = buildForwardedFlags(options);
 
-  const discovered = discoverTargets(brandRoot).filter((entry) => entry.target || entry.custom);
+  const discovered = discoverTargets(brandRoot, { env }).filter((entry) => entry.target || entry.custom);
   if (discovered.length === 0) {
     console.log(chalk.yellow('⚠ No target-mapped dirs under targets/: nothing to test.'));
     return;

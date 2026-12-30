@@ -254,6 +254,23 @@ describe('billing-winback-offer', () => {
     assert.strictEqual(state.cancelWarning.show, true, 'and the trial warning still shows');
   });
 
+  test('a suspended plan is never pitched the offer: its cancel meets the retention warning, then the form in its own words', async () => {
+    // A discount off the next cycle is no help to somebody whose payment does not go through
+    const { call, press, flow, requests } = await cancelPage(paidAccount({ status: 'suspended' }));
+
+    await press(TRIGGER);
+
+    const { state, moves } = await flow();
+    assert.strictEqual(state.winbackOffer.show, false);
+    assert.deepStrictEqual(moves, ['show:cancel-retention-modal']);
+
+    await press('#cancel-retention-continue-btn');
+
+    assert.strictEqual((await flow()).questionnaireOpen, true);
+    assert.match(await call(() => document.querySelector('label[for="cancel-confirm-checkbox"]').innerText), /at once|immediately|right away/i);
+    assert.deepStrictEqual(requests(), [], 'nothing called the apply route');
+  });
+
   test('the offer names the brand\'s own number and the cycle it applies to', async () => {
     // The headline IS the dialog: short, forward, the whole pitch in one line,
     // and every number in it the brand's own.
@@ -313,31 +330,21 @@ describe('billing-winback-offer', () => {
   });
 
   test('a subscription with no provider payment details is never pitched the offer', async () => {
-    // An admin-granted plan or an imported record carries no `payment.provider` /
+    // An admin-granted plan or an imported record lacks `payment.provider` or
     // `payment.resourceId`, so the apply route can only refuse: a dialog whose only
-    // button 400s is no offer. This cancel meets the retention warning instead.
+    // button 400s is no offer. The cancel route refuses it the same way.
     const cases = [
       { what: 'no provider details at all', payment: { frequency: 'monthly', unitAmount: 1000, currency: 'USD' } },
       { what: 'a provider but no resource', payment: { frequency: 'monthly', unitAmount: 1000, currency: 'USD', provider: 'stripe' } },
       { what: 'a resource but no provider', payment: { frequency: 'monthly', unitAmount: 1000, currency: 'USD', resourceId: 'sub_live_premium' } },
     ];
-    const accounts = cases.map(({ payment }) => paidAccount({ payment }));
-    const states = await billingStates(accounts);
+    const states = await billingStates(cases.map(({ payment }) => paidAccount({ payment })));
 
     cases.forEach(({ what }, index) => {
-      assert.strictEqual(states[index].buttons.cancel, true, `${what}: the subscription can still be cancelled`);
-      assert.strictEqual(states[index].winbackOffer.show, false, `${what}: but no offer stands in front of it`);
-      assert.strictEqual(states[index].cancelRetention.show, true, `${what}: the retention warning does`);
+      assert.strictEqual(states[index].winbackOffer.show, false, `${what}: no offer`);
+      assert.strictEqual(states[index].buttons.cancel, false, `${what}: no cancel button`);
+      assert.strictEqual(states[index].cancelRetention.show, false, `${what}: and no warning in front of one`);
     });
-
-    const { press, flow, requests } = await cancelPage(accounts[0]);
-    assert.strictEqual((await press(TRIGGER)).stopped, true, 'the declarative collapse never gets the click');
-
-    const { moves, questionnaireOpen, toggle } = await flow();
-    assert.deepStrictEqual(moves, ['show:cancel-retention-modal'], 'the retention warning is the one dialog that opened');
-    assert.strictEqual(toggle, null, 'a gated trigger is not a Bootstrap toggle at all');
-    assert.strictEqual(questionnaireOpen, false, 'and the questionnaire waits behind the dialog');
-    assert.deepStrictEqual(requests(), [], 'nothing called the apply route');
   });
 
   test('a refusal the account cannot answer retires the offer and lets the cancel through', async () => {

@@ -13,6 +13,7 @@ src/
 ├── _locales/en/messages.json                # i18n catalog source
 ├── assets/
 │   ├── js/components/<component>/index.js   # entry points (esbuild bundles these)
+│   ├── js/bundles/<name>.js                 # scripts that belong to no single page
 │   ├── css/main.scss + components/          # SCSS
 │   └── images/icon.png                      # source icon (1024×1024)
 └── ...
@@ -22,6 +23,7 @@ dist/
 ├── views/<component>/index.html             # templated
 ├── assets/
 │   ├── js/components/<component>.bundle.js  # esbuild output
+│   ├── js/bundles/<name>.bundle.js          # esbuild output, omega's appearance.bundle.js among them
 │   ├── css/components/<component>.bundle.css # sass output
 │   └── images/                              # icons (multiple sizes)
 └── _locales/<lang>/messages.json            # auto-translated (see docs/extension/translations.md)
@@ -44,7 +46,7 @@ Auto-loaded from [src/gulp/tasks/](../../packages/extension/src/gulp/tasks/) via
 | `defaults` | [tasks/defaults.js](../../packages/extension/src/gulp/tasks/defaults.js) | Copy framework defaults from `dist/defaults/` to consumer project on first run / setup. See [defaults.md](defaults.md). |
 | `distribute` | [tasks/distribute.js](../../packages/extension/src/gulp/tasks/distribute.js) | Copy consumer's `src/` files (HTML, manifest, locales, **static images**, etc.) to `dist/`, the `{{ }}` tokens of the text ones rendered |
 | `sass` | [tasks/sass.js](../../packages/extension/src/gulp/tasks/sass.js) | Compile SCSS → CSS bundles with the load-path system (see [css.md](css.md)) |
-| `bundle` | [tasks/bundle.js](../../packages/extension/src/gulp/tasks/bundle.js) | Bundle JS per component entry point with esbuild |
+| `bundle` | [tasks/bundle.js](../../packages/extension/src/gulp/tasks/bundle.js) | Bundle JS per component entry point, and each script in `bundles/`, with esbuild |
 | `html` | [tasks/html.js](../../packages/extension/src/gulp/tasks/html.js) | Run views through the two-step templating system (see [templating.md](templating.md)) |
 | `icons` | [tasks/icons.js](../../packages/extension/src/gulp/tasks/icons.js) | Generate icon variants from `src/assets/images/icon.png` |
 | `translate` | [tasks/translate.js](../../packages/extension/src/gulp/tasks/translate.js) | Auto-translate `config/messages.json` and `config/description.md` to the configured `translation.languages`; cache-only on a CI runner or with `omega build --cached-only`, which the build verb hands to gulp as `--cached-only` (see [translations.md](translations.md)) |
@@ -58,7 +60,10 @@ Auto-loaded from [src/gulp/tasks/](../../packages/extension/src/gulp/tasks/) via
 
 ## Bundling
 
-[src/gulp/tasks/bundle.js](../../packages/extension/src/gulp/tasks/bundle.js) discovers component entry points (`src/assets/js/components/<name>/index.js`) and bundles each to `dist/assets/js/components/<name>.bundle.js`.
+- [src/gulp/tasks/bundle.js](../../packages/extension/src/gulp/tasks/bundle.js) discovers component entry points (`src/assets/js/components/<name>/index.js`) and bundles each to `dist/assets/js/components/<name>.bundle.js`.
+- **A script that belongs to no single page goes into `src/assets/js/bundles/`.** `bundles/<name>.js` is built as `dist/assets/js/bundles/<name>.bundle.js`, and a page or the manifest loads it from there.
+  - omega has one of its own, `appearance.js`, the script that marks every page [light or dark](themes.md#-themeappearance-).
+  - Do not name a file of yours `src/assets/js/bundles/appearance.js`: it takes the place of omega's.
 
 The bundler is esbuild through @omega.js/devkit's ONE `bundle()` wrapper ([#738](https://github.com/omegajs-dev/omega/issues/738) — webpack, `babel-loader` and `@babel/preset-env` left with it, and the gulp task, the file and the log tag were renamed off `webpack` at the same time). The wrapper supplies what every framework shares: the framework-deps resolve hook ([#87](https://github.com/omegajs-dev/omega/issues/87)), the production `@dev-only` strip ([#18](https://github.com/omegajs-dev/omega/issues/18)), minify by mode with a source map in every mode, and one timing line per build.
 
@@ -78,7 +83,7 @@ Browser bundles answer `fs` / `path` / `crypto` / `os` / `util` / `assert` / `st
 
 The snapshot is ONE file at the artifact's root. `bundle.js` composes it once per build (`composeBuildJson()`) and writes `dist/build.js` through `@omega.js/devkit/build-json`, the same writer web and @omega.js/desktop use ([#743](https://github.com/omegajs-dev/omega/issues/743)); `package.js` copies it into every `packaged/<browser>/raw/` with the rest of `dist`. Two plain statements, `self.OMEGA_BUILD_JSON = {…};` and `self.OMEGA_BUILD_JSON.config.dev = {…}|null;`, and two consumers:
 
-- **every page context** loads it with `<script src="/build.js">`, the page template's FIRST script, ahead of the page's own bundle, and reads `window.OMEGA_BUILD_JSON`.
+- **every page context** loads it with `<script src="/build.js">`, the page template's FIRST script, in the head and ahead of the stylesheets, and reads `window.OMEGA_BUILD_JSON`.
 - **the service worker** loads it with `importScripts('/build.js')` on `background.js`'s first line (the manifest declares a classic service worker, so importScripts is legal) and reads `self.OMEGA_BUILD_JSON`.
 
 An extension's own pages fetch their own origin, so no `web_accessible_resources` entry is needed for either.

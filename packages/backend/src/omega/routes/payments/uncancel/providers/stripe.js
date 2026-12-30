@@ -1,6 +1,6 @@
 /**
  * Stripe uncancel provider
- * Withdraws a scheduled cancellation by clearing cancel_at_period_end.
+ * Withdraws a scheduled cancellation by clearing cancel_at_period_end, and an end date left beside it.
  *
  * The subscription is still live at this point — cancel_at_period_end only
  * SCHEDULES the end — so clearing the flag resumes normal renewal. Stripe then
@@ -22,7 +22,13 @@ module.exports = {
   async uncancel({ resourceId, uid, ctx }) {
     const stripe = StripeLib.init({ env: instanceEnv(ctx.omega) });
 
-    await stripe.subscriptions.update(resourceId, { cancel_at_period_end: false });
+    const resumed = await stripe.subscriptions.update(resourceId, { cancel_at_period_end: false });
+
+    // A newer subscription ends by its date alone, which goes by itself: Stripe takes one of the
+    // two in a call
+    if (resumed?.cancel_at) {
+      await stripe.subscriptions.update(resourceId, { cancel_at: '' });
+    }
 
     ctx.log(`Stripe scheduled cancellation removed: sub=${resourceId}, uid=${uid}`);
   },

@@ -480,7 +480,7 @@ example, and the four questions to read a page against them:
 contract every theme consumes: `--omega-*` CSS custom properties (color,
 radius, motion) defined light-first, redefined at the token level for
 `prefers-color-scheme: dark`, and overridden in BOTH directions by the
-`data-bs-theme` stamp appearance.js manages. Themes restyle by redefining
+`data-bs-theme` stamp, which [@omega.js/client's one rule](../../docs/client/modules.md#the-look-of-a-page-appearancejs) writes. Themes restyle by redefining
 tokens — components read `var(--omega-*)`, never hardcoded values. The
 sheet emits before the theme in main.scss (themes win at equal
 specificity) and is pinned to ZERO sass deprecations — the bar for all
@@ -614,21 +614,19 @@ constant.
 
 ## Responsive images (the imagemin successor)
 
-`omega build` re-encodes every jpg/jpeg/png under `dist/assets/images` into
-the legacy UJM matrix — widths 320/640/1024 + the original size, each in the
-source format AND webp, quality 80, metadata stripped, upscaling allowed so
-every variant name always exists (`hero.jpg` → `hero-320px.jpg`,
-`hero-320px.webp`, … `hero.webp` — `@srcset` markup never 404s). The original
-NAME survives (re-encoded, so URL contracts hold), svg/gif/webp pass through
-verbatim, the `favicon/` and `core/` dirs are exempt, and
-an undecodable file warns and ships verbatim — never a failed build.
+- `omega build` saves every jpg/jpeg/png under `dist/assets/images` anew, in the widths 320, 640 and 1024 and in its original size, each in the source format AND webp. The widths, the quality and the encoder are devkit's ([docs/shared/pictures.md](../../docs/shared/pictures.md#the-sizes-a-website-makes)).
+- Every variant name always exists, so `@srcset` markup never 404s: `hero.jpg` → `hero-320px.jpg`, `hero-320px.webp`, … `hero.webp`. A small picture is scaled up for that.
+- The original NAME survives, so URL contracts hold. A picture's notes are gone, and a photo saved lying down stands upright.
+- svg/gif/webp pass through verbatim, the `favicon/` and `core/` dirs are exempt, and an undecodable file warns and ships verbatim: never a failed build.
+
 `targets.web.imagemin: false`, or `enabled: false` in it, opts a brand out: no size is made, and no page names one.
 
 Outputs are reproducible binaries and NEVER commit: the content-addressed
 cache lives at the brand's `.omega/cache/imagemin` (source or settings
 changes re-process exactly what changed; stale entries prune every run), and
-CI restores it via `actions/cache` in the scaffolded build workflow, the
-`cache-uj-imagemin` branch successor. The same workflow restores the brand
+CI restores it via `actions/cache` in the scaffolded build workflow, under a
+key with `imagemin.js`'s `FORMAT_VERSION` in it, so a change of the format is
+saved there once too. The same workflow restores the brand
 images derived from the brandmark (`.omega/cache/brand-image`) in a step of
 their own, keyed per commit, so a changed brandmark is derived once, not on
 every run. Dev never processes: `omega dev`

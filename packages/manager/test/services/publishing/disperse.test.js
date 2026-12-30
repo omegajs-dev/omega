@@ -4,11 +4,13 @@
  *
  * The transport is devkit's, and every deploy precheck calls it too. What these prove is
  * the manager's half: a target that still owes a key warns and holds nobody up, a key
- * GitHub refuses fails its target alone, and a dry run sends nothing. The place of the
- * service in the walk is commands/manage/walk.test.js's.
+ * GitHub refuses fails its target alone, the keys omega sends for no target are deleted
+ * once every key is sent, and a dry run writes nothing. The place of the service in the
+ * walk is commands/manage/walk.test.js's.
  */
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const { stripVTControlCharacters } = require('node:util');
 const { describe, test, mkTmp, ownEnv, applyEnv, captureConsole, withOrigin } = require('@omega.js/devkit/test');
 const { CI_FLAGS } = require('@omega.js/devkit/ci');
 const { recordTools, NO_RECORDED_TOOLS } = require('@omega.js/devkit/test/recorded-tools');
@@ -68,7 +70,8 @@ function brandWith(types, { brandEnv = '', extra = {} } = {}) {
  * @param {object} [run]
  * @param {object} [run.answers] - By a call's first words, `gh`'s answer in place of its usual one
  * @param {object} [run.options] - More of the run's options
- * @returns {Promise<{ result: object, sent: string[] }>} The result, and each `gh secret set` as `<key> --repo <slug>`
+ * @returns {Promise<{ result: object, sent: string[], writes: string[] }>} The result, each `gh secret set` as
+ *   `<key> --repo <slug>`, and each `gh secret set` and `delete` in order, as the words behind `gh secret`
  */
 async function disperse({ root, config, targets }, { answers = {}, options = {} } = {}) {
   const { env: { PATH }, ran } = recordTools({
@@ -92,8 +95,12 @@ async function disperse({ root, config, targets }, { answers = {}, options = {} 
     options: { env: { ...ownEnv(CI_FLAGS), PATH }, ...options },
   });
 
-  return { result, sent: ran().filter((command) => command.startsWith('gh secret set ')).map((command) => command.slice('gh secret set '.length)) };
+  const writes = ran().filter((command) => /^gh secret (set|delete) /.test(command)).map((command) => command.slice('gh secret '.length));
+  return { result, writes, sent: writes.filter((words) => words.startsWith('set ')).map((words) => words.slice('set '.length)) };
 }
+
+/** `gh`'s answer for a repo that holds these secrets. */
+const holds = (...names) => ({ 'secret list': { stdout: JSON.stringify(names.map((name) => ({ name }))) } });
 
 describe('disperse', { skip: NO_RECORDED_TOOLS }, () => {
   test('a dry run says the plan once and the target\'s key NAMES once, never the sender\'s own line beside them, and sends nothing', async (t) => {
@@ -158,5 +165,63 @@ describe('disperse', { skip: NO_RECORDED_TOOLS }, () => {
     assert.deepStrictEqual(others, []);
     for (const named of ['extension', 'CHROME_CLIENT_ID']) assert.ok(`${what}: ${reason}`.includes(named), `${what}: ${reason}`);
     assert.strictEqual(sent.filter((words) => words.startsWith(`MY_KEY --repo ${SOURCE}`)).length, 2, 'the refused target\'s other key, and the next target\'s');
+  });
+
+  // ─── What GitHub keeps ───────────────────────────────────────────────────────
+  const TWO_TARGETS = { brandEnv: 'CHROME_CLIENT_ID=client-fixture\nMY_KEY=own-fixture\n' };
+  const HELD = holds('CHROME_CLIENT_ID', 'MY_KEY', 'OLD_KEY', 'OLDER_KEY');
+  /** The changes that ended so and name both old keys: one, where the delete is one change. */
+  const deedsOf = (result, status) => wordsOf(result, status).filter((words) => words.includes('OLD_KEY') && words.includes('OLDER_KEY'));
+
+  test('the keys omega sends for no target are deleted once both targets\' keys are sent, as one change that names each', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+
+    const { result, writes } = await disperse(brandWith(['extension', 'web'], TWO_TARGETS), { answers: HELD });
+
+    assert.strictEqual(result.status, 'success', result.error);
+    assert.deepStrictEqual(writes, [
+      `set CHROME_CLIENT_ID --repo ${SOURCE}`,
+      `set MY_KEY --repo ${SOURCE}`,
+      `set MY_KEY --repo ${SOURCE}`,
+      `delete OLD_KEY --repo ${SOURCE}`,
+      `delete OLDER_KEY --repo ${SOURCE}`,
+    ]);
+    assert.strictEqual(deedsOf(result, 'made').length, 1, wordsOf(result, 'made').join('\n'));
+  });
+
+  test('a dry run plans that delete as one change that names each, and deletes nothing', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+
+    const { result, writes } = await disperse(brandWith(['extension', 'web'], TWO_TARGETS), { answers: HELD, options: { dryRun: true } });
+
+    assert.strictEqual(deedsOf(result, 'planned').length, 1, wordsOf(result, 'planned').join('\n'));
+    assert.deepStrictEqual(unsaid(result, lines), []);
+    assert.deepStrictEqual(writes, []);
+  });
+
+  test('a key GitHub refuses to take leaves every old one standing', async (t) => {
+    captureConsole(t, ['log', 'warn', 'error']);
+
+    const { result, writes } = await disperse(brandWith(['extension', 'web'], TWO_TARGETS), {
+      answers: { ...HELD, 'secret set CHROME_CLIENT_ID': { status: 1, stderr: 'HTTP 403: no access', stdin: true } },
+    });
+
+    assertRefusedAlone(result, 'secrets', /HTTP 403: no access/);
+    assert.deepStrictEqual(writes.filter((words) => words.startsWith('delete ')), []);
+  });
+
+  test('where GitHub refuses one of two deletes, the run names the refused key with the reason, so the command ends with 1, and the key that went', async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+
+    const { result, writes } = await disperse(brandWith(['extension', 'web'], TWO_TARGETS), {
+      answers: { ...HELD, 'secret delete OLD_KEY': { status: 1, stderr: 'HTTP 403: Must have admin rights to Repository.' } },
+    });
+
+    assert.strictEqual(writes.filter((words) => words.startsWith('delete ')).length, 2, 'both were tried');
+    assertRefusedAlone(result, 'secrets', /OLD_KEY\b.*HTTP 403: Must have admin rights/);
+    // The words of the whole deed name both keys, and say of neither what became of it
+    const deeds = result.changes.map(({ what }) => what).filter((words) => words.includes('OLD_KEY') && words.includes('OLDER_KEY'));
+    const told = lines.map((line) => deeds.reduce((text, deed) => text.replace(deed, ''), stripVTControlCharacters(line)));
+    assert.ok(told.some((line) => line.includes('OLDER_KEY')), lines.join('\n'));
   });
 });

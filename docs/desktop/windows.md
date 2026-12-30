@@ -92,6 +92,7 @@ The page template (`<em>/src/config/page-template.html`, framework-internal, not
 - Desktop's own core stylesheet styles it on every theme: `src/assets/css/core/_titlebar.scss`, loaded by the desktop entry (`omega-desktop.scss`) beside `core/_initialize`, never by a web theme.
 - The strip is `$omega-titlebar-height` tall (`36px !default`, the Windows overlay height the window manager sets).
 - `.omega-titlebar__drag` covers the whole strip with `-webkit-app-region: drag`; `.omega-titlebar__title` sits above it with pointer events off, so a drag on the title still moves the window.
+- omega's own notice (`omega.utilities.showNotification()`) lies over the strip and is `no-drag`, so its close button can be pressed there. Something of a brand's own over the strip needs the same.
 
 - Per-platform spacing keys off `html[data-platform]` (set by @omega.js/client during init):
   - **mac** → `padding-left: 70px` (clear the traffic lights)

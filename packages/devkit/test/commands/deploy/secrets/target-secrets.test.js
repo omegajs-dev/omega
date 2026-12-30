@@ -16,10 +16,10 @@ const { describe, test, mkTmp, ownEnv, runOk, withOrigin, writeTree, PASTED_SECR
 const { recordBrand, serializeEnv } = require('@omega.js/config');
 const assert = require('node:assert/strict');
 
-const { CI_FLAGS } = require('../../../src/ci.js');
-const { collectTargetSecrets, publishTargetSecrets } = require('../../../src/target-secrets.js');
-const { unpackPushKey } = require('../../../src/push-keys.js');
-const { mintPushKey } = require('../../../src/test/apns-server.js');
+const { CI_FLAGS } = require('../../../../src/ci.js');
+const { collectTargetSecrets, publishTargetSecrets } = require('../../../../src/target-secrets.js');
+const { unpackPushKey } = require('../../../../src/push-keys.js');
+const { mintPushKey } = require('../../../../src/test/apns-server.js');
 
 const quiet = { log() {}, warn() {}, error() {} };
 const noExec = () => { throw new Error('the boundary must not run'); };

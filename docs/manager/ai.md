@@ -21,11 +21,14 @@ the operation's output.
 - `ai.enabled: false` (or `ai: false`) is the tri-state opt-out. A brand that does not want AI answers "Disable
   permanently" once and is never asked again.
 
-`OPENAI_API_KEY` and `ANTHROPIC_API_KEY`, each saved in the brand's `.env` alone, since it switches AI on ([company.md](company.md#where-an-answer-is-saved)). Both are OPTIONAL
-(`gates: false`): preflight never gates a run on them, and the service asks in place. The
+`OPENAI_API_KEY` and `ANTHROPIC_API_KEY`, each saved in the brand's `.env` alone, since it switches AI on ([company.md](company.md#where-an-answer-is-saved)). Neither
+gates a run (`gates: false`): preflight never stops over them, and the service asks in place. The
 legacy split — a company-wide `OMEGA_*` key beside the brand's bare one — is GONE: the bare
 name is the only name, and a company-wide value is simply the COMPANY layer of the `.env`
 cascade under that same name.
+
+- **A brand that uses Claude needs OpenAI's key too**, since OpenAI checks every text ahead of either ([the check](../backend/ai-library.md#the-check-of-a-text)). The check costs nothing.
+  - Somebody pastes Anthropic's key alone: the `env-rules` step names the missing one, and the backend's deploy is refused until it is there.
 
 ## Gotcha
 

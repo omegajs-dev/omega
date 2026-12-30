@@ -7,12 +7,16 @@
  * Firebase SDK, and reads the page the tab ends on.
  */
 const assert = require('node:assert/strict');
-const { describe, test, SPAWN_TIMEOUT } = require('@omega.js/web/test');
+const { describe, test, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const { authSite, signinWith, addressOf, tokenFor, TOKEN, ORIGIN, SHORT_LINKS } = require('../lib/auth-site.js');
 const { CART_ROUTES, WALLET_ROUTES } = require('../lib/checkout-boot.js');
-const { googleTrip, session, AUTH } = require('../lib/google-auth.js');
+const { googleTrip, session, claimsOf, AUTH } = require('../lib/google-auth.js');
+const { NOT_AGREED } = require('../lib/terms.js');
 
 const wait = { timeout: SPAWN_TIMEOUT };
+
+// Where the backend deletes the account a sign-in made by accident.
+const DELETE = 'DELETE /omega/user';
 
 // The links between the auth pages, and the one a plain page of a case holds.
 const SIGN_UP = 'main a[href="/signup"]';
@@ -63,17 +67,64 @@ describe('auth-return-url', () => {
     await tab.lands('/pricing');
   });
 
-  test('return url: a Google account made by a sign-in is deleted, and the sign-up after it still lands on the address', async (t) => {
-    const { tab, requests } = await authSite(t, { routes: googleTrip({ email: 'new@brand.test', isNewUser: true }) });
+  // Google makes an account at any sign-in, one on the sign-in page included, by either way to it
+  for (const way of ['Google by redirect', 'Google by popup']) {
+    const { query, act } = WAYS[way];
+    const NEW = 'new@brand.test';
+    const made = googleTrip({ email: NEW, isNewUser: true });
 
+    test(`return url: an account ${way} makes at a sign-in is deleted by the backend alone, and the sign-up after it still lands on the address`, async (t) => {
+      const { tab, requests } = await authSite(t, { routes: { ...made, [DELETE]: { json: { success: true } } } });
+
+      await tab.open(signinWith({ ...query, returnUrl: '/pricing' }));
+      await act(tab);
+      await t.waitFor(() => assert.deepStrictEqual(
+        requests(DELETE).map(({ headers }) => claimsOf(headers.authorization).email), [NEW], 'the account they never agreed to the terms for goes',
+      ), wait);
+      await t.waitFor(async () => assert.strictEqual(await tab.who(), null, 'and its session with it'), wait);
+      await t.waitFor(async () => assert.notStrictEqual((await tab.messages()).length, 0, 'the person is told to sign up'), wait);
+      assert.deepStrictEqual(requests(AUTH.delete), []);
+
+      await tab.press(SIGN_UP);
+      await tab.signUp(NEW);
+      await tab.lands('/pricing');
+    });
+
+    test(`return url: on a website with no backend an account ${way} makes at a sign-in stays, and its person lands on the address signed in`, async (t) => {
+      const { tab, requests } = await authSite(t, { brand: { targets: { web: { type: 'web' } } }, account: () => NOT_AGREED, routes: made });
+
+      await tab.open(signinWith({ ...query, returnUrl: '/pricing' }));
+      await act(tab);
+
+      await tab.lands('/pricing');
+      assert.strictEqual(await tab.who(), NEW);
+      assert.deepStrictEqual(requests(AUTH.delete), []);
+    });
+  }
+
+  test('return url: somebody another tab signs in while the account a sign-in made is deleted is led to the address as who they are, and told nothing of that account', async (t) => {
+    const OTHER = 'other@brand.test';
+    const { promise: arrived, resolve: arrive } = Promise.withResolvers();
+    t.after(arrive);
+    const { tab, requests } = await authSite(t, {
+      routes: {
+        ...googleTrip({ email: 'new@brand.test', isNewUser: true }),
+        [DELETE]: async () => { await arrived; return { json: { success: true } }; },
+        // The page never comes, so what the sign-in page says can still be read
+        'GET /pricing': { abort: true },
+      },
+    });
     await tab.open('/signin?returnUrl=/pricing');
     await tab.pressGoogle();
-    await t.waitFor(async () => assert.notStrictEqual((await tab.messages()).length, 0, 'the person is told to sign up'), wait);
-    assert.strictEqual(requests(AUTH.delete).length, 1, 'the account they never agreed to the terms for is gone');
+    await t.waitFor(() => assert.strictEqual(requests(DELETE).length, 1, 'the delete is on its way'), wait);
+    await tab.signInOver(OTHER);
 
-    await tab.press(SIGN_UP);
-    await tab.signUp('new@brand.test');
-    await tab.lands('/pricing');
+    arrive();
+
+    await t.waitFor(async () => assert.ok((await tab.seen()).sentTo.includes(`${ORIGIN}/pricing`)), wait);
+    const isTold = async () => assert.ok((await tab.messages()).some((message) => message.includes('This account doesn\'t exist')));
+    assert.strictEqual(await happensWithin(t, isTold, { timeout: 750, interval: 50 }), false);
+    assert.strictEqual(await tab.who(), OTHER);
   });
 
   test('return url: a link that names its own page leads there, not back to the page it sits on', async (t) => {

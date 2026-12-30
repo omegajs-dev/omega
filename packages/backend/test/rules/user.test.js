@@ -312,6 +312,7 @@ describe('Firestore security rules for user documents', () => {
 
     await rules.expectFailure(db.doc(`users/${uid}`).update({ plan: 1 }));
     await rules.expectFailure(db.doc(`users/${uid}`).update({ profile: {} }));
+    await rules.expectFailure(db.doc(`users/${uid}`).update({ charged: false }));
   });
 
   // Test 11.9: the owner still updates their own personal fields

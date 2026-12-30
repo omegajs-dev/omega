@@ -99,7 +99,7 @@ const TEMPLATE_BRACKETS = ['%%%', '%%%'];
 
 // Define bundle files separately for easier tracking
 const bundleFiles = [
-  // Main bundles (if any exist in bundles/ directory)
+  // The framework's own: scripts that belong to no single page, such as the look of every page
   `${rootPathPackage}/dist/assets/js/bundles/*.js`,
 
   // Project bundles
@@ -143,15 +143,10 @@ const compiled = {};
 
 /**
  * The one esbuild build: every discovered entry, one self-contained iife each.
- * @returns {Promise<object|null>} esbuild's result (metafile on), or null when the project has no entries
+ * @returns {Promise<object>} esbuild's result (metafile on)
  */
 async function runBundle() {
   const entries = updateEntryPoints(input);
-
-  if (Object.keys(entries).length === 0) {
-    logger.warn('No entry points found.');
-    return null;
-  }
 
   // OMEGA_BUILD_JSON: frozen at build time and written ONCE, as `dist/build.js`
   // at the extension's own root: the page template loads it with a script tag,
@@ -423,7 +418,7 @@ function updateEntryPoints(inputArray) {
     // Determine naming based on file type
     if (file.includes('/assets/js/bundles/')) {
       // Bundle files: bundles/my-bundle.js -> bundles/my-bundle
-      name = file.split('/assets/js/')[1];
+      name = file.split('/assets/js/')[1].replace(/\.js$/, '');
     } else if (file.includes('/assets/js/components/')) {
       // Component files: special handling for pages vs other components
       // Pages can have multiple files (index, pricing, login, etc.)

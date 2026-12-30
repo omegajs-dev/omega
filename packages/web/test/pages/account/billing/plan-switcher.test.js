@@ -305,7 +305,7 @@ describe('billing-plan-switcher', () => {
     assert.strictEqual(monthly.segments[1].label, 'Annually Save 17%', 'The annual segment carries the saving it really offers');
 
     // Annual pricing that does not beat twelve months of monthly earns no tag.
-    const { cadence: annual } = (await openSwitcher(paidAccount({ payment: { frequency: 'annually', unitAmount: 10000, currency: 'USD' } }), {
+    const { cadence: annual } = (await openSwitcher(paidAccount({ payment: { frequency: 'annually', unitAmount: 10000, currency: 'USD', provider: 'stripe', resourceId: 'sub_live_premium' } }), {
       currency: 'USD',
       products: [{ id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { monthly: 1000, annually: 12000 } }],
     })).view;
@@ -333,7 +333,7 @@ describe('billing-plan-switcher', () => {
     // A subscription whose `payment.frequency` was never recorded must not slip
     // past an exact-pair filter into a Studio to Studio offer: with nothing to
     // match on, the product id alone decides.
-    const { view, flip } = await openSwitcher(paidAccount({ payment: { unitAmount: 1000, currency: 'USD', provider: 'test' } }));
+    const { view, flip } = await openSwitcher(paidAccount({ payment: { unitAmount: 1000, currency: 'USD', provider: 'test', resourceId: 'sub_test_premium' } }));
 
     assert.strictEqual(view.cadence.segments[0].checked, true, 'With no cadence on record the toggle opens on Monthly');
     assert.strictEqual(find(view, 'premium').disabled, true, 'No recorded frequency: the monthly card is conservative');

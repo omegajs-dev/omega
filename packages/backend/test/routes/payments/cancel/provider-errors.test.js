@@ -1,18 +1,19 @@
 /**
  * Test: POST /payments/cancel — only "already gone" force-cancels.
  *
- * A suspended subscriber whose provider record is gone gets their subscription reset
- * directly, so they can re-subscribe. Any other provider error (a network blip, an
- * expired key, a rate limit) returns the failure with NOTHING written: it must never
- * downgrade a paying user to Basic and report success. Two layers:
- *  - the classifier against REAL SDK error objects (Stripe's own error classes, the
- *    exact strings this repo's PayPal and Chargebee clients throw), the only place a
- *    live 404 can be represented offline;
- *  - the route against a real failure: a `stripe` subscription, no STRIPE_SECRET_KEY.
+ * A subscriber whose plan the provider says is cancelled gets their subscription reset
+ * directly, so they can re-subscribe, and so does a suspended one whose provider record
+ * is gone. Any other provider error (a network blip, a wrong key, a rate limit) returns
+ * the failure with NOTHING written: it must never downgrade a paying user to Basic and
+ * report success. Two layers: the classifier against REAL SDK error objects (Stripe's own
+ * error classes, the exact strings the PayPal and Chargebee clients here throw), and the
+ * route against a Stripe the case answers for, or one with no STRIPE_SECRET_KEY.
  */
 const Stripe = require('stripe');
+const { ownFirestore } = require('../../../lib/_own-firestore.js');
+const { ownOmega } = require('../../../lib/_own-omega.js');
 const { buildUser, callHandler } = require('../../../lib/_route-harness.js');
-const { stamp } = require('../../../lib/_webhook-harness.js');
+const { stamp, paidSubscription, stripeAccount, stripeError, subscriberDocs, subscriptionPayload, withStripe, OTHER_MODE } = require('../../../lib/_webhook-harness.js');
 
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const handler = loadHandler(require.resolve('../../../../dist/omega/routes/payments/cancel/post.js'));
@@ -43,15 +44,16 @@ function subscriber(omega, { uid, status, provider }) {
   });
 }
 
-// Cancel with Stripe unconfigured: StripeLib.init() throws, the transient failure
-// closest to a real outage that can be produced offline.
-function cancelWithoutStripeKey(omega, user) {
+// Cancel as the person does. Where the case answers nothing for Stripe it is unconfigured:
+// StripeLib.init() throws, the transient failure closest to a real outage that can be
+// produced offline.
+function cancel(omega, user) {
   return callHandler({
     omega,
     handler,
     functionName: 'payments-cancel',
     user,
-    data: { confirmed: true, skipGuards: false, reason: null, feedback: null },
+    data: { uid: user.auth.uid, confirmed: true, skipGuards: false, reason: null, feedback: null },
   });
 }
 
@@ -64,7 +66,7 @@ describe('Payment cancel endpoint: provider error classification', () => {
 
     assert.strictEqual(await firestore.exists(`users/${uid}`), false, 'the case starts with no user doc to overwrite');
 
-    const sent = await cancelWithoutStripeKey(omega, user);
+    const sent = await cancel(omega, user);
 
     assert.strictEqual(sent.code, 500, `A transient failure must reach the caller, got ${sent.code}: ${JSON.stringify(sent.body)}`);
     assert.strictEqual(await firestore.exists(`users/${uid}`), false, 'A transient failure must never write a cancelled subscription');
@@ -75,7 +77,7 @@ describe('Payment cancel endpoint: provider error classification', () => {
     const uid = '_test-cancel-transient-active';
     const user = subscriber(omega, { uid, status: 'active', provider: 'stripe' });
 
-    const sent = await cancelWithoutStripeKey(omega, user);
+    const sent = await cancel(omega, user);
 
     assert.strictEqual(sent.code, 500, `A transient failure must reach the caller, got ${sent.code}: ${JSON.stringify(sent.body)}`);
     assert.strictEqual(await firestore.exists(`users/${uid}`), false, 'A transient failure must never write a cancelled subscription');
@@ -85,12 +87,68 @@ describe('Payment cancel endpoint: provider error classification', () => {
     const { omega } = await emulator();
     const user = subscriber(omega, { uid: '_test-cancel-neutral-message', status: 'active', provider: 'stripe' });
 
-    const sent = await cancelWithoutStripeKey(omega, user);
+    const sent = await cancel(omega, user);
 
     assert.strictEqual(sent.code, 500, `Expected the provider failure, got ${sent.code}`);
     assert.ok(!/STRIPE_SECRET_KEY/.test(`${sent.body}`), `The SDK detail must stay in the logs, got: ${sent.body}`);
     assert.match(`${sent.body}`, /could not cancel your subscription/i, 'The client should get the neutral message');
   });
+
+  // ─── the route, where Stripe answers: only its clear word ends a plan ───
+  const IDS = { uid: 'ada', orderId: 'order-1', resourceId: 'sub_1' };
+
+  /** Cancel as a subscriber whose record and order have this status, with Stripe answered by `stripe`: what was sent, and the project. */
+  async function cancelWhile(status, stripe) {
+    const docs = subscriberDocs({ ...IDS, subscription: { ...paidSubscription(IDS), status } });
+    const own = await ownFirestore({ docs, authUids: ['ada'] });
+    const sent = await withStripe(stripe, () => cancel(ownOmega({ admin: own.admin }), buildUser(docs['users/ada'])));
+
+    return { ...own, sent };
+  }
+
+  /** A Stripe that refuses every call about a subscription with this error. */
+  const refusing = (kind, message) => ({
+    subscriptions: Object.fromEntries(['retrieve', 'update', 'cancel'].map((call) => [call, async () => { throw stripeError(kind, message); }])),
+  });
+
+  for (const [what, status, subscriptions] of [
+    ['an-active-subscription-stripe-says-is-cancelled', 'active', [{ ...subscriptionPayload(IDS), status: 'canceled', canceled_at: 1767225600 }]],
+    ['a-suspended-subscription-stripe-does-not-have', 'suspended', []],
+  ]) {
+    test(`${what}-is-over-on-the-record-and-on-its-order`, async () => {
+      const stripe = stripeAccount({ subscriptions });
+      const { update } = stripe.subscriptions;
+      // Stripe schedules nothing on a subscription that is cancelled
+      stripe.subscriptions.update = async (...args) => {
+        const held = await update(...args);
+        if (held.status === 'canceled') throw stripeError('invalid', 'A canceled subscription can only update its cancellation_details and metadata.');
+
+        return held;
+      };
+
+      const { sent, read } = await cancelWhile(status, stripe);
+
+      assert.deepStrictEqual([sent.code, sent.body.ended], [200, true], JSON.stringify(sent.body));
+      const { subscription } = await read('users/ada');
+      assert.deepStrictEqual([subscription.status, subscription.product.id, subscription.cancellation.pending], ['cancelled', 'basic', false]);
+      const { unified } = await read('payments-orders/order-1');
+      assert.deepStrictEqual([unified.status, unified.cancellation?.pending], ['cancelled', false]);
+    });
+  }
+
+  for (const [what, status, stripe] of [
+    ['an-active-subscription-stripe-does-not-have', 'active', stripeAccount()],
+    ['an-active-subscription-asked-about-with-a-key-of-the-other-mode', 'active', refusing('missing', OTHER_MODE.test)],
+    ['a-suspended-subscription-asked-about-with-a-key-of-the-other-mode', 'suspended', refusing('missing', OTHER_MODE.live)],
+    ['an-active-subscription-stripe-cannot-be-asked-about', 'active', stripeAccount({ unreachable: ['*'] })],
+  ]) {
+    test(`${what}-is-a-500-and-nothing-is-written`, async () => {
+      const { sent, changed } = await cancelWhile(status, stripe);
+
+      assert.strictEqual(sent.code, 500, JSON.stringify(sent.body));
+      assert.deepStrictEqual(await changed(), []);
+    });
+  }
 
   // ─── the classifier: already gone ───
   test('classifies-a-stripe-missing-resource-as-gone', async () => {
@@ -122,6 +180,14 @@ describe('Payment cancel endpoint: provider error classification', () => {
   });
 
   // ─── the classifier: everything else ───
+  for (const [key, message] of Object.entries(OTHER_MODE)) {
+    test(`does-not-classify-a-subscription-of-the-other-mode-as-gone-for-a-${key}-key`, async () => {
+      const error = Stripe.errors.StripeInvalidRequestError.generate({ type: 'invalid_request_error', code: 'resource_missing', statusCode: 404, message });
+
+      assert.strictEqual(isAlreadyGone(error), false, 'Stripe has it, and the key is the wrong one');
+    });
+  }
+
   test('does-not-classify-a-stripe-outage-as-gone', async () => {
     const error = Stripe.errors.StripeAPIError.generate({
       type: 'api_error',

@@ -4,7 +4,10 @@
 // view loads the build snapshot first.
 
 const assert = require('node:assert/strict');
-const { describe, inApp } = require('@omega.js/extension/test');
+const { describe, inApp, fixtureOnly } = require('@omega.js/extension/test');
+
+// fixtureOnly() answers why a case about the bundled fixture skips, and false on a run that boots it.
+const HAND_WRITTEN = !fixtureOnly() && 'the bundled fixture\'s popup is written by hand: a brand\'s build marks its pages';
 
 describe('boot/project-view: a suite naming a view opens the project\'s built page', () => {
   inApp('boot', { view: 'popup' }, ({ test, page }) => {
@@ -21,6 +24,15 @@ describe('boot/project-view: a suite naming a view opens the project\'s built pa
     }, ({ snapshot, brandId }) => {
       assert.strictEqual(snapshot, 'object');
       assert.strictEqual(brandId, 'string');
+    });
+  });
+
+  // The frame is text, so the skip sits on an inApp call of its own.
+  describe('on a brand\'s packaged extension', { skip: HAND_WRITTEN }, () => {
+    inApp('boot', { view: 'popup' }, ({ test, page }) => {
+      test('the page is marked light or dark', async () => {
+        return page.document.documentElement.getAttribute('data-bs-theme');
+      }, (mark) => assert.ok(['light', 'dark'].includes(mark), `the mark is ${mark}`));
     });
   });
 });

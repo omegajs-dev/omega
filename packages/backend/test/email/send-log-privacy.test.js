@@ -14,7 +14,7 @@
 const assert = require('node:assert/strict');
 const { describe, test, applyEnv } = require('@omega.js/backend/test');
 const { providerModule } = require('../../dist/omega/libraries/email/providers/index.js');
-const { PROVIDER_KEYS, withProviderApi, campaignCtx } = require('../lib/_campaign-harness.js');
+const { BRAND, fakeProviderApi, PROVIDER_KEYS, withProviderApi, campaignCtx, campaign, attempt } = require('../lib/_campaign-harness.js');
 const { ownOmega, ownContext, ownMailer } = require('../lib/_own-omega.js');
 const { ownFirestore } = require('../lib/_own-firestore.js');
 const { recordLines, assertNoneHolds } = require('../lib/_request-lines.js');
@@ -184,5 +184,24 @@ describe('A campaign: what a mailing service says is in the log, an address it q
 
     assertNoneHolds(lines, [QUOTED]);
     assertHiddenIn(lines, ['senders loaded:', 'query_dsl:', 'extracted WHERE clause', 'creating temp segment', 'failed to delete temp segment', 'scheduleSingleSend response:']);
+  });
+
+  // Beehiiv's test group has the address in its name, and SendGrid quotes it as it refuses the contact
+  test('a test campaign through both services: no line holds the address it goes to, taken by SendGrid or refused', async (t) => {
+    t.after(applyEnv(PROVIDER_KEYS));
+    const { email } = BRAND.contact;
+    const written = recordLines(t);
+
+    for (const contactRefusal of [undefined, `The address ${email} is not valid.`]) {
+      const api = fakeProviderApi({ beehiivSegments: { [`test_admin ${email}`]: 'bh_test' }, contactRefusal });
+
+      await attempt(api, campaign({ providers: ['campaigns', 'newsletter'], test: true }));
+    }
+
+    const { lines } = written();
+
+    assertNoneHolds(lines, [email]);
+    // Each of the two has its line, so the answers were read
+    assert.deepStrictEqual(['Beehiiv resolveSegmentIds:', 'upsertContacts error:'].filter((mark) => !lines.some((line) => line.includes(mark))), [], lines.join('\n'));
   });
 });

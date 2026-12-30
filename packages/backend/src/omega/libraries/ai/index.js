@@ -10,12 +10,14 @@
  *
  * Default provider: openai (preserves backward compatibility with the old openai.js surface).
  */
+const _ = require('lodash');
 const OpenAI = require('./providers/openai.js');
 const Anthropic = require('./providers/anthropic.js');
 const ClaudeCode = require('./providers/claude-code.js');
 const TestProvider = require('./providers/test.js');
 const { emptyTokens, addTokens } = require('./tokens.js');
-const { normalizePrompt, loadContent } = require('./prompt.js');
+const { normalizePrompt, loadContent, stringifyContent } = require('./prompt.js');
+const { personTurns, checkTurns, isHarmful } = require('./check.js');
 const printAs = require('../../helpers/print-as.js');
 
 const DEFAULT_PROVIDER = 'openai';
@@ -43,7 +45,7 @@ function AI(ctx, key) {
 }
 
 /**
- * Make an AI request. Dispatches to the configured provider.
+ * Ask the configured provider, once check.js finds the person's turns harmless: a 451 for a harmful one, a 503 for one it could not check.
  * @param {object} options
  * @param {string} [options.provider='openai'] - openai | anthropic | claude-code | test, which alone reads `options.env`
  * @param {string} [options.model] - beside it `options.maxTokens` and `options.temperature`; `options.apiKey` overrides the provider's own key
@@ -58,13 +60,15 @@ AI.prototype.request = async function (options) {
   const self = this;
   const provider = (options || {}).provider || DEFAULT_PROVIDER;
 
-  // Normalize unified options shape into what each provider expects.
-  // Callers can pass either `messages: [{ role, content }]` (standard SDK style)
-  // or @omega.js/backend's legacy `prompt.content` / `message.content`.
-  const normalized = normalizeOptions(optionsFor(provider, options));
+  // One shape for every provider, whether the caller passes `messages` or a prompt and a message.
+  // The one copy goes to the check and the provider alike, or what the caller changes while the
+  // check runs would reach the AI unchecked. A function, a signal or a stream in it stays the caller's
+  const asked = _.merge({}, normalizeOptions(optionsFor(provider, options)));
 
-  const client = self._getProvider(provider, normalized.apiKey);
-  const result = await client.request(normalized);
+  const client = self._getProvider(provider, asked.apiKey);
+  await self._check(provider, personTurns(asked), asked);
+
+  const result = await client.request(asked);
 
   // Roll THIS call's usage into the combined counter. Every provider reports the
   // usage of the response it just received, so the add is exact and two calls in
@@ -77,9 +81,9 @@ AI.prototype.request = async function (options) {
 };
 
 /**
- * Generate an image through the provider's image() method.
+ * Generate an image through the provider's image() method, its words checked as request()'s are.
  * @param {object} options
- * @param {string}  options.prompt        - Image description (required); `options.n` is how many images (default 1)
+ * @param {string}  options.prompt        - Image description, a text and nothing else (required: 400); `options.n` is how many images (default 1)
  * @param {'openai'} [options.provider='openai'] - the only provider with image()
  * @param {string} [options.model]        - default gpt-image-2; `options.apiKey` overrides the key
  * @param {string} [options.size]         - 1024x1024 | 1536x1024 | 1024x1536 | auto
@@ -99,7 +103,23 @@ AI.prototype.image = async function (options) {
     throw new Error(`AI provider "${provider}" does not support image generation`);
   }
 
+  if (!opts.prompt || typeof opts.prompt !== 'string') {
+    throw self.ctx.report('image(): {prompt} is required', { code: 400 });
+  }
+
+  await self._check(provider, [{ content: opts.prompt }], opts);
+
   return client.image(opts);
+};
+
+/**
+ * Whether OpenAI's check finds a text harmful, for a caller that leaves out one text of many.
+ * @param {string} text
+ * @returns {Promise<boolean>} false for an empty text, with no check
+ * @throws {Error} 503 when it could not be checked
+ */
+AI.prototype.isHarmful = function (text) {
+  return isHarmful(this.ctx, [{ content: text }]);
 };
 
 /**
@@ -113,18 +133,33 @@ AI.prototype.defaultModel = function (provider) {
 
 AI.prototype._getProvider = function (provider, apiKey) {
   const self = this;
+  const key = apiKey || self._defaultKey;
+  // One client for each key, or a call's own would stay for the calls after it
+  const id = `${provider}:${key || ''}`;
 
-  if (!self._providers[provider]) {
+  if (!self._providers[id]) {
     const Provider = PROVIDERS[provider];
 
     if (!Provider) {
       throw new Error(`Unknown AI provider: ${provider}. Supported: ${Object.keys(PROVIDERS).join(', ')}`);
     }
 
-    self._providers[provider] = new Provider(self.ctx, apiKey || self._defaultKey);
+    self._providers[id] = new Provider(self.ctx, key);
   }
 
-  return self._providers[provider];
+  return self._providers[id];
+};
+
+// Ahead of every provider but `test`, which sends nothing away. A call to OpenAI is checked with
+// the key it goes out with, and every other one with the brand's
+AI.prototype._check = async function (provider, turns, { apiKey, timeout }) {
+  if (provider === 'test') {
+    return;
+  }
+
+  const key = provider === 'openai' ? this._getProvider(provider, apiKey).key : undefined;
+
+  await checkTurns(this.ctx, turns, { key, timeout });
 };
 
 /**
@@ -280,21 +315,6 @@ function isStructuredMessages(messages) {
   );
 }
 
-function stringifyContent(content) {
-  if (typeof content === 'string') {
-    return content;
-  }
-
-  if (Array.isArray(content)) {
-    return content
-      .filter((c) => c.type === 'input_text' || c.type === 'text')
-      .map((c) => c.text || '')
-      .join('\n');
-  }
-
-  return String(content || '');
-}
-
 // A print shows the tokens spent, never a provider (each holds its API key) or the ctx
 printAs(AI, (ai) => ({
   tokens: ai.tokens,
@@ -306,13 +326,6 @@ const PROVIDERS = {
   'claude-code': ClaudeCode,
   test: TestProvider,
 };
-
-// Expose the underlying provider classes for advanced callers
-AI.providers = PROVIDERS;
-AI.OpenAI = OpenAI;
-AI.Anthropic = Anthropic;
-AI.ClaudeCode = ClaudeCode;
-AI.TestProvider = TestProvider;
 
 module.exports = AI;
 

@@ -1,10 +1,10 @@
-const isTrialing = require('../_is-trialing.js');
+const endsNow = require('../_ends-now.js');
 const { instanceEnv } = require('../../../../libraries/env.js');
 const ChargebeeLib = require('../../../../libraries/payment/providers/chargebee.js');
 
 /**
  * Chargebee cancel provider
- * Cancels a subscription — immediately if trialing, at period end otherwise.
+ * Cancels a subscription: immediately if it ends now (../_ends-now.js), at period end otherwise.
  *
  * Chargebee cancel_option:
  * - 'end_of_term': Sets status to non_renewing (cancel at period end)
@@ -23,14 +23,14 @@ module.exports = {
   async cancelAtPeriodEnd({ resourceId, uid, subscription, ctx }) {
     const env = instanceEnv(ctx.omega);
 
-    if (isTrialing(subscription)) {
-      // Immediate cancel for trials
+    if (endsNow(subscription)) {
+      // Immediate cancel for trials and failed payments
       await ChargebeeLib.request(`/subscriptions/${resourceId}/cancel_for_items`, {
         env,
         method: 'POST',
         body: { cancel_option: 'immediately' },
       });
-      ctx.log(`Chargebee cancel immediate (trialing): sub=${resourceId}, uid=${uid}`);
+      ctx.log(`Chargebee cancel immediate (${endsNow.why(subscription)}): sub=${resourceId}, uid=${uid}`);
     } else {
       // Cancel at end of billing period
       await ChargebeeLib.request(`/subscriptions/${resourceId}/cancel_for_items`, {

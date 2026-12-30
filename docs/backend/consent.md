@@ -76,7 +76,7 @@ consent: {
 - **The time is the server's, never the browser's.** An agreement at sign-up carries the time the account was made, `metadata.created`, which the users migration holds it to. One on the terms page carries the present.
 - **Only `granted: true` counts.** No boxes, or another word, is no agreement.
 - **An agreement on the record is never written over.**
-- **An account is finished only once its person has agreed** (`flags.signupProcessed`). Until then it gets no welcome mail, counts for no referral and joins no list.
+- **An account is finished only once its person has agreed** (`flags.signupProcessed`). Until then it gets no welcome mail, counts for no referral and joins no list, and no mail goes out when it is deleted.
 - **The marketing lists**: the sign-up's job adds the person only when `consent.marketing.status` is `granted`. A finished account that says yes to the mails on `/agree` gets a job for the lists alone.
 
 #### Who is sent to the terms page

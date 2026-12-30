@@ -18,7 +18,7 @@ Set in `config/omega.json5`:
 {
   theme: {
     id: 'classy',         // 'bootstrap' | 'classy' | '<your-theme>'
-    appearance: 'dark',   // 'system' (the default) | 'dark' | 'light': drives {{ theme.appearance }}
+    appearance: 'dark',   // 'system' (the default, follows the computer) | 'dark' | 'light': drives {{ theme.appearance }}
   },
 }
 ```
@@ -86,7 +86,11 @@ accent that DIVERGES from the brand? Set `targets.<name>.brand.color`: a literal
 
 ## `{{ theme.appearance }}`
 
-The HTML page template writes `config.theme.appearance` on `<html>` as `data-bs-theme`, and `system` when the config names no look. Theme SCSS can then key off `[data-bs-theme="dark"]` for dark-mode variants. An extension that should always be dark names it: `targets.extension.theme.appearance: 'dark'`.
+- The page template writes `config.theme.appearance` on `<html>` as `data-bs-theme`, and `system` when the config names no look.
+- **A script in the head then marks the page `light` or `dark` before anything is drawn**, and `system` follows the computer, on an open page too. It is `/assets/js/bundles/appearance.bundle.js`, and the rule is the one [every surface runs](../client/modules.md#the-look-of-a-page-appearancejs).
+  - Every page made from `src/views/` has it. A content script has not, since it runs in somebody else's page, and neither has an HTML file of your own outside `src/views/`.
+- So theme SCSS keys off `[data-bs-theme="dark"]` for its dark variants.
+- An extension that should always be dark names it: `targets.extension.theme.appearance: 'dark'`.
 
 Consumer views can use `{{ theme.appearance }}` in their HTML to apply per-page tweaks. See [templating.md](templating.md).
 

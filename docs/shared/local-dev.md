@@ -127,6 +127,39 @@ Then the standard `omega dev` boot runs. Result: edit any framework's `src/` and
 
 **`npx omega` is only ever run where it is installed** ([#881](https://github.com/omegajs-dev/omega/issues/881)), which is the brand root after `npm install`: with no local bin npx fetches a stranger's package named `omega` from the registry, and the plugin's npx hook refuses that in agent shells.
 
+## The brands on this computer after a commit
+
+- **After each commit of omega that workkit makes, `scripts/brand-check.js` searches every brand of this computer for what the commit changed.** It reads the new notes of [breaking-changes.md](breaking-changes.md), each by its `Look for:` line, and changes no file of a brand.
+- It ends with 1 while a brand is open. `workkit ship` stops there, before the push, and the commit stands. The same call again runs the check again.
+- A plain `git commit` does not start it. Run `node scripts/brand-check.js` by hand, or leave it to the next commit workkit makes, which catches up.
+- **It asks each brand of `~/.omega/brands.json` whose folder is there**, but for one inside a copy of omega's repo, which changes in the same commit.
+  - A list that does not parse ends the run with 1. Delete the file, and any omega verb rebuilds it.
+- **A brand owes each note that is new since the commit it was last done at.** New is a heading or a `Look for:` line that did not stand there, so a changed heading asks every brand again. A brand with no record owes every note with such a line.
+- **It searches the files that git tracks or would track.** What it does not see:
+  - `.env` files and `CHANGELOG.md`. So a note about a key of the `.env` says "by hand";
+  - a git repo inside the brand. A brand with no repo of its own is searched through the repo around it;
+  - a file that git tracks although the brand's `.gitignore` covers it.
+- When git may not read a file, the search has failed. The brand is open then with git's own line, or stays left out with that line behind its reason.
+
+- **To work off a red run**:
+  1. one agent goes into each open brand, with its part of the list and the note;
+  2. it changes the places that are named, as the note says, and nothing else. Then it runs `npx omega test` at the brand's root;
+  3. it commits nothing, deploys nothing and runs no step at a service. Such a step goes into the words of `--leave`, for the brand's next deploy;
+  4. the check runs again, until it is green.
+- A brand in which nothing old is left, and that owes no step by hand, is done by itself. Two calls are for the rest, and both run the whole check again:
+
+```bash
+node scripts/brand-check.js --done <brand> "<what was done>"
+node scripts/brand-check.js --leave <brand> "<why it stays as it is>"
+```
+
+- **`--done` closes the brand up to the newest commit.** It is for a step by hand that is done, and for a place that is no old shape. It prints what it closes, a place that still stands and a note of a later commit too.
+- **`--leave` closes nothing.** The brand no longer makes the run red, and each later run names it with its reason.
+  - It is open again only when a later note finds something in it or asks for a look by hand.
+  - "Notes behind" counts each note that asks for something and is new since the brand was last done.
+  - A brand that has omega from npm is named with its version. The new names are not in it yet, so leave it out until it is updated or linked.
+- The record is `.omega/brand-check.json` in this checkout, out of git, since the names of the brands are nobody else's business. A commit in it that this repo does not hold counts as no record, and a line says so.
+
 ## Vendoring vs runtime deps (what ships where)
 
 Two different mechanisms keep consumers working:
@@ -174,7 +207,7 @@ The vendor tool derives the split from the host's package.json: anything in `dep
 
 ## Freshness guard (cp247, hardened in [#195](https://github.com/omegajs-dev/omega/issues/195))
 
-Every framework CLI boot (web/backend/desktop/extension/manager: `freshnessBoot` in devkit `local.js`, the first step of the one `bootCli`) checks whether a locally-linked framework's `dist/` is stale. What happens next depends on who OWNS that dist ([#281](https://github.com/omegajs-dev/omega/issues/281), narrowed by [#398](https://github.com/omegajs-dev/omega/issues/398)): a link into this monorepo **whose watch is running** is read-only and the boot stops loudly (below), while every other local checkout (a plain link, and a monorepo link with the watch DOWN) heals in place, a loud auto `npm run prepare` in the package, after which the invocation RE-EXECS once (`OMEGA_FRESH_REEXEC` loop guard) so no verb ever runs stale framework code. The one exception is a read-only invocation (`isReadOnlyVerb`: a verb whose row in the verb table is `readOnly`, typed without `--execute`, so `omega status` and a bare `omega migrate`): a heal writes a dist and prints, so that run uses the dist as it is, and the monorepo's `npm start` watch keeps it current. `omega migrate --execute` checks and heals like every verb that writes.
+Every framework CLI boot (web/backend/desktop/extension/manager: `freshnessBoot` in devkit `local.js`, the first step of the one `bootCli`) checks whether a locally-linked framework's `dist/` is stale. What happens next depends on who OWNS that dist ([#281](https://github.com/omegajs-dev/omega/issues/281), narrowed by [#398](https://github.com/omegajs-dev/omega/issues/398)): a link into this monorepo **whose watch is running** is read-only and the boot stops loudly (below), while every other local checkout (a plain link, and a monorepo link with the watch DOWN) heals in place, a loud auto `npm run prepare` in the package, after which the invocation RE-EXECS once (`OMEGA_FRESH_REEXEC` loop guard) so no verb ever runs stale framework code. Two kinds of invocation are the exception (`skipsBootSteps`): a read-only one, a verb whose row in the verb table is `readOnly`, typed without `--execute`, so `omega status` and a bare `omega migrate`; and `omega shrink`, which a commit waits for. A heal writes a dist, prints and takes its time, so such a run uses the dist as it is, and the monorepo's `npm start` watch keeps it current. `omega migrate --execute` checks and heals like every verb that writes.
 
 **Linked monorepo packages are READ-ONLY to consumer builds while their watch runs** ([#281](https://github.com/omegajs-dev/omega/issues/281), Ian's call 2026-08-17). A consumer that resolves an `@omega.js/*` dependency to a link into this monorepo never prepares that package out from under the process that owns the build: no dist purge, no cache refetch (backend's prepare refetches `.cache/email/disposable-domains.json` over the network), not even a heal lock inside the package. That checkout is SHARED, by a fleet of agents, several brands and the monorepo's own processes, and a prepare deletes the `dist/` a sibling process is mid-`require` on, with nothing in `git status` to show for it. **Dist freshness is owned by the monorepo watch** (root `npm start`) whenever that watch exists.
 

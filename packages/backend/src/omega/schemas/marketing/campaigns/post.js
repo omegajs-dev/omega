@@ -38,7 +38,7 @@ export default() => ({
   filters: { type: 'object', default: {}, description: 'Push audience filters: { tags, owner, limit }' },
 
   // Config
-  test: { type: 'boolean', default: false, description: 'Send as test (to sender only)' },
+  test: { type: 'boolean', default: false, description: 'An email goes to the brand\'s own address alone (brand.contact.email), a push to the admin who saved it' },
   sender: { type: 'string', default: 'marketing', description: 'Sender preset name' },
   providers: { type: 'array', default: [], description: 'Email roles to send through (["campaigns"], ["newsletter"]); omit for campaigns alone' },
   group: { type: 'string', default: '', description: 'Unsubscribe group key; omit for the sender preset\'s' },

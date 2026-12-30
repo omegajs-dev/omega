@@ -18,7 +18,7 @@ const { missingMachineTools } = require('@omega.js/devkit/machine-tools');
 const { findPushKey } = require('@omega.js/devkit/push-keys');
 const { isInside } = require('@omega.js/devkit/typed-path');
 
-const { resolveBrandRoot, loadBrand, discoverTargets } = require('./brand.js');
+const { resolveBrandRoot, loadBrand, discoverTargets, toolTargets } = require('./brand.js');
 const { buildScaffoldPlan } = require('./scaffold.js');
 const { isTemplateCopy } = require('./template-marker.js');
 const { authoredConfigFiles, readAuthoredConfig, judgeAuthoredConfig } = require('../migrate/config-pass.js');
@@ -43,10 +43,11 @@ const NEXT = {
  * authored omega file? `omega migrate` names each one.
  *
  * @param {string} brandRoot - The brand root.
+ * @param {object} options - `env`, as discoverTargets takes it.
  * @returns {boolean}
  */
-function isLegacy(brandRoot) {
-  return authoredConfigFiles(resolveConfigPath(brandRoot), discoverTargets(brandRoot)).some((authored) => {
+function isLegacy(brandRoot, { env }) {
+  return authoredConfigFiles(resolveConfigPath(brandRoot), discoverTargets(brandRoot, { env })).some((authored) => {
     try {
       return judgeAuthoredConfig(readAuthoredConfig(authored), authored).findings.length > 0;
     } catch {
@@ -211,7 +212,7 @@ function brandState(cwd, { execFn, env = process.env } = {}) {
   const [top, name] = path.relative(brandRoot, dir).split(path.sep);
   const inTarget = top === 'targets' && name ? name : null;
 
-  if (isLegacy(brandRoot)) return report('legacy', { inTarget });
+  if (isLegacy(brandRoot, { env })) return report('legacy', { inTarget });
 
   const brand = loadBrand(brandRoot, { record: false, env });
   const { answers, missing } = brandGaps(brandRoot, brand, { env });
@@ -219,7 +220,7 @@ function brandState(cwd, { execFn, env = process.env } = {}) {
   // Keys for going live are listed, but a brand runs locally without them: they never make it half-done.
   // Nor does a missing machine tool: `npm start` skips the target that needs it and boots the rest
   const keys = answers ? missingEnv(brandRoot, brand.config, { env }) : [];
-  const tools = answers ? missingMachineTools(answers.targets, { execFn, env }) : [];
+  const tools = answers ? missingMachineTools(toolTargets(brandRoot, answers.targets, { env }), { execFn, env }) : [];
 
   return report(gaps ? 'half-done' : 'brand', {
     inTarget,

@@ -3,19 +3,36 @@
 // asks once more, sends the request and signs out.
 
 // Libraries
+import { errorWithCode } from '@omega.js/client/modules/error-with-code.js';
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import { PERSON_CHANGED } from '@omega.js/client/modules/request.js';
 import omega from '@omega.js/web/runtime';
+import { requestDeletion } from '__main_assets__/js/libs/auth/request-deletion.js';
 import { isSomebodyElse } from '__main_assets__/js/libs/auth/somebody-else.js';
-import { createLogger } from '__main_assets__/js/libs/logger.js';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
-
-const logger = createLogger('auth:delete');
 
 const QUESTION = `Are you absolutely sure you want to delete your account?\n\nThis action CANNOT be undone.\n\nType "DELETE" to confirm:`;
 
+// The backend's code for an account whose plan is still charged, and what a page that knows
+// it already says instead of asking. The account page's notice holds the same sentence
+const PLAN_RUNNING = 'plan-running';
+const STILL_CHARGED = 'A payment service still charges for your plan, and deleting your account would not stop that. Cancel the plan first.';
+
+/**
+ * Whether a deletion was refused because a payment service charges for a plan.
+ * @param {Error} error - what the form's submit threw: this page's own refusal, or the backend's
+ * @returns {boolean}
+ */
+export function isPlanRunning(error) {
+  return error.code === PLAN_RUNNING || error.properties?.additional?.code === PLAN_RUNNING;
+}
+
 /** Ask, then have the backend delete the account of whoever pressed. A refusal, theirs or its own, is thrown. */
-async function deleteAccount(uid, reason) {
+async function deleteAccount({ uid, charged }, reason) {
+  if (charged) {
+    throw errorWithCode(STILL_CHARGED, PLAN_RUNNING);
+  }
+
   // 1ms wait for the button to show its spinner before the dialog holds the page
   await new Promise((resolve) => setTimeout(resolve, 1));
 
@@ -23,24 +40,7 @@ async function deleteAccount(uid, reason) {
     throw new Error('Account deletion cancelled. You must type "DELETE" exactly to confirm.');
   }
 
-  const response = await omega.request('/omega/user', {
-    method: 'DELETE',
-    uid,
-    // The farewell mail goes out before the answer, and its service gets a minute: a second
-    // try would find the account gone
-    timeout: 90000,
-    tries: 2,
-    body: {
-      reason: reason || '',
-      confirmed: true,
-    },
-  });
-
-  logger.log('The backend answered:', response);
-
-  if (!response.success) {
-    throw new Error(response.message || 'Failed to delete account');
-  }
+  await requestDeletion(uid, reason);
 }
 
 /**
@@ -60,10 +60,11 @@ export function setupDeleteForm(selector, { onRefused } = {}) {
   });
 
   formManager.on('submit', async ({ data }) => {
-    const { uid } = omega.auth.user;
+    const { user } = omega.auth;
+    const { uid } = user;
 
     try {
-      await deleteAccount(uid, data.reason);
+      await deleteAccount(user, data.reason);
     } catch (error) {
       // Not sent, since somebody else is on the way here: said at once, and not to them
       const isTheirs = error.code === PERSON_CHANGED ? omega.auth.user.uid === uid : !await isSomebodyElse(uid);

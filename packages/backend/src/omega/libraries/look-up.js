@@ -12,14 +12,15 @@ const LOOKUP_FAILED = 'Something went wrong on our side. Try again in a moment.'
 /**
  * Run a lookup and answer what it answers.
  * @param {function(): Promise<*>} work - The lookup
+ * @param {string} [words] - What the 503 says, for a caller who can say what could not be asked
  * @returns {Promise<*>} What `work` answered, "not found" included
  * @throws {Error} The 503, the lookup's own error as its `cause`
  */
-async function lookUp(work) {
+async function lookUp(work, words = LOOKUP_FAILED) {
   try {
     return await work();
   } catch (e) {
-    const failed = errorWithCode(LOOKUP_FAILED, 503);
+    const failed = errorWithCode(words, 503);
     failed.cause = e;
 
     throw failed;

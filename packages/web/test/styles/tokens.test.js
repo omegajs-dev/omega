@@ -12,6 +12,7 @@ const { describe, test, before, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.j
 const sass = require('sass');
 
 const { composeBrandTokens, parseHex, DEFAULT_BRAND_COLOR } = require('../../dist/vendor/devkit/brand-tokens.js');
+const { setMedia } = require('../../dist/vendor/devkit/test/case-page.js');
 const { brandPage } = require('../lib/brand-page.js');
 const { buildWith: sharedBuildWith, miniData } = require('../lib/build.js');
 const { builtSite, builtPage, contrast, sameColor, OUTLINES, PLATFORMS, WITH_SHEET, WITH_RULES } = require('../lib/built-page.js');
@@ -600,7 +601,7 @@ describe('controls', () => {
 
       for (const color of [undefined, DEFAULT_BRAND_COLOR]) {
         const shown = await builtPage('/controls', { mode, color });
-        if (system) await shown.page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: system }]);
+        if (system) await setMedia(shown.page, { 'prefers-color-scheme': system });
         else await shown.call(() => { document.documentElement.removeAttribute('data-bs-theme'); });
 
         const looks = await looksOf(shown, '#primary');

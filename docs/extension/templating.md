@@ -45,13 +45,15 @@ Every key of `brand` resolves the same way (`{{ brand.<key> }}`). Nothing else i
 
 ## Page template
 
-[src/config/page-template.html](../../packages/extension/src/config/page-template.html) is the outer shell that wraps every view. It contains:
-- `<!doctype html>` + `<html>` boilerplate
-- `<meta>` tags (viewport, charset)
-- A `{{ content }}` slot where the per-component HTML is injected
-- `<link rel="stylesheet">` for the component's `.bundle.css`
-- `<script>` for the component's `.bundle.js`
-- Cache-busting query params via `{{ cacheBust }}`
+- [src/config/page-template.html](../../packages/extension/src/config/page-template.html) is the outer shell that wraps every view. It contains, in this order:
+  - `<!doctype html>` and an `<html>` that carries `{{ theme.appearance }}` as `data-bs-theme`;
+  - in the head, the `<meta>` tags (charset, viewport) and the `<title>`;
+  - `/build.js`, [the build snapshot](build-system.md#the-build-snapshot-omega_build_json-one-buildjs);
+  - `/assets/js/bundles/appearance.bundle.js`, which marks the page [light or dark](themes.md#-themeappearance-);
+  - `main.bundle.css`, then the component's own `.bundle.css`;
+  - in the body, the `{{ content }}` slot where the per-component HTML is injected, then the component's `.bundle.js`.
+- The look's script stands before the stylesheets, so nothing is drawn in the other look first.
+- Every address ends in `?cb={{ cacheBust }}`.
 
 Consumers don't author this: @omega.js/extension owns it, and every view is wrapped in it. A view file is the body content only.
 

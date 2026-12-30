@@ -1,6 +1,6 @@
 /**
- * GitHub Actions secret publishing — the `gh` boundary is stubbed
- * everywhere: the suite must never touch a real repo. Pins: the exact argv
+ * GitHub Actions secret publishing and deleting: the `gh` boundary is stubbed
+ * everywhere, since the suite must never touch a real repo. Pins: the exact argv
  * (value NOT in it), stdin delivery of the value, the loud failure when gh is
  * missing or signed out, and per-key failure isolation.
  */
@@ -8,15 +8,15 @@ const { describe, test } = require('@omega.js/devkit/test');
 const { recordTools, NO_RECORDED_TOOLS } = require('@omega.js/devkit/test/recorded-tools');
 const assert = require('node:assert/strict');
 
-const actionsSecrets = require('../../../src/actions-secrets.js');
-const { assertGhReady } = require('../../../src/github-repo.js');
+const actionsSecrets = require('../../../../src/actions-secrets.js');
+const { assertGhReady } = require('../../../../src/github-repo.js');
 
-const { buildSecretArgs, setActionsSecret, publishActionsSecrets, listActionsSecrets } = actionsSecrets;
+const { buildSecretArgs, setActionsSecret, publishActionsSecrets, listActionsSecrets, deleteActionsSecrets } = actionsSecrets;
 
 const quiet = { log() {}, warn() {}, error() {} };
 
 describe('actions-secrets', () => {
-  test('buildSecretArgs: gh argv carries the key and repo — never the value', () => {
+  test('buildSecretArgs: gh argv carries the key and repo, never the value', () => {
     assert.deepStrictEqual(buildSecretArgs({ repo: 'acme/site', key: 'OPENAI_API_KEY' }), ['secret', 'set', 'OPENAI_API_KEY', '--repo', 'acme/site']);
 
     assert.throws(() => buildSecretArgs({ repo: 'site', key: 'A' }), { message: /repo must be "owner\/name"/ });
@@ -159,7 +159,28 @@ describe('actions-secrets', () => {
     assert.throws(() => listActionsSecrets({ repo: 'acme/hidden', env }), /404/);
   });
 
-  test('publishActionsSecrets: an empty map is a no-op — gh is never even probed', () => {
+  // Two targets that deploy at once can both find the same old key
+  test('deleteActionsSecrets: a key that is gone already counts as deleted, and a refused one is named with gh\'s reason, every key tried', { skip: NO_RECORDED_TOOLS }, () => {
+    const { env, ran } = recordTools({
+      gh: {
+        'secret delete REFUSED': { status: 1, stderr: 'failed to delete secret REFUSED: HTTP 403: Must have admin rights to Repository.\n' },
+        'secret delete GONE': { status: 1, stderr: 'failed to delete secret GONE: HTTP 404: Not Found (https://api.github.com/repos/acme/site/actions/secrets/GONE)\n' },
+      },
+    });
+
+    const { deleted, failed } = deleteActionsSecrets({ repo: 'acme/site', keys: ['REFUSED', 'GONE', 'OLD'], env });
+
+    assert.deepStrictEqual(deleted, ['GONE', 'OLD']);
+    assert.deepStrictEqual(failed.map(({ key }) => key), ['REFUSED']);
+    assert.match(failed[0].message, /HTTP 403: Must have admin rights to Repository/);
+    assert.deepStrictEqual(ran().filter((command) => command.startsWith('gh secret ')), [
+      'gh secret delete REFUSED --repo acme/site',
+      'gh secret delete GONE --repo acme/site',
+      'gh secret delete OLD --repo acme/site',
+    ]);
+  });
+
+  test('publishActionsSecrets: an empty map is a no-op, and gh is never even probed', () => {
     const result = publishActionsSecrets({
       repo: 'acme/site',
       secrets: {},

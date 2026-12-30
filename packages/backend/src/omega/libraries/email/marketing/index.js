@@ -11,7 +11,7 @@ const _ = require('lodash');
 
 const { validate } = require('../validation.js');
 const prepare = require('../prepare.js');
-const { mailName } = require('../constants.js');
+const { mailName, segmentName } = require('../constants.js');
 const { resolveTemplateVars } = require('../template-vars.js');
 const { mailUtm, tagLinks } = require('../utm.js');
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
@@ -431,11 +431,12 @@ Marketing.prototype.sendCampaign = async function (settings) {
   // No testing run mails a real subscriber: a send through the campaigns role is
   // always a test one, extended mode included (a newsletter post is a draft there)
   if (settings.test || (ctx.isTesting() && roles.includes('campaigns'))) {
-    ctx.log('Marketing.sendCampaign(): TEST MODE, targeting test_admin segment only');
+    ctx.log('Marketing.sendCampaign(): TEST MODE, to the test address alone');
     resolved = {
       ...resolved,
       test: true,
       name: `[TEST] ${resolved.name}`,
+      // Beehiiv's group: the campaigns role makes one of the address itself (testAudience())
       segments: ['test_admin'],
       excludeSegments: [],
       lists: [],
@@ -462,7 +463,7 @@ Marketing.prototype.sendCampaign = async function (settings) {
   const results = {};
 
   for (const role of roles) {
-    await ROLE_LEGS[role].audience(resolved, brand?.id)
+    await ROLE_LEGS[role].audience(ctx, resolved)
       .then((audience) => { audiences[role] = audience; })
       .catch((e) => { results[role] = providerFailure(e); });
   }
@@ -660,11 +661,12 @@ async function sendNewsletterPost(ctx, settings, contentHtml, audience) {
  * A role's segment keys as its provider's ids. A key the provider does not know
  * throws a coded 400 naming it; a campaign with no keys never lists segments.
  *
+ * @param {object} ctx - The Marketing instance's ctx (its config names the brand's segments)
  * @param {string} role - The role word
  * @param {object} settings - Resolved campaign settings (segment keys)
  * @returns {Promise<{ segments: string[], excludeSegments: string[] }>}
  */
-async function segmentIds(role, settings) {
+async function segmentIds(ctx, role, settings) {
   const keys = { segments: settings.segments || [], excludeSegments: settings.excludeSegments || [] };
   const all = [...keys.segments, ...keys.excludeSegments];
 
@@ -673,23 +675,57 @@ async function segmentIds(role, settings) {
   }
 
   const idMap = await roleProvider(role).resolveSegmentIds();
-  const unknown = all.filter((key) => !idMap[key]);
+  const idOf = (key) => idMap[segmentName(key, ctx.omega.config)];
+  const unknown = all.filter((key) => !idOf(key));
 
   if (unknown.length) {
     throw errorWithCode(`Campaign "${settings.name}": segment ${unknown.join(', ')} resolves to nothing on the ${role} provider`, 400);
   }
 
-  return { segments: keys.segments.map((key) => idMap[key]), excludeSegments: keys.excludeSegments.map((key) => idMap[key]) };
+  return { segments: keys.segments.map(idOf), excludeSegments: keys.excludeSegments.map(idOf) };
 }
 
 /**
  * The newsletter role's audience: its segment ids, nothing to clean up.
  *
+ * @param {object} ctx - The Marketing instance's ctx
  * @param {object} settings - Resolved campaign settings (segment keys)
  * @returns {Promise<{ segments: string[], excludeSegments: string[] }>}
  */
-function newsletterAudience(settings) {
-  return segmentIds('newsletter', settings);
+async function newsletterAudience(ctx, settings) {
+  // Its test segment holds the brand's address on a test run too, so a brand with none is refused
+  // by the key it lacks, before Beehiiv is asked
+  if (settings.test) {
+    prepare.contactAddress(ctx.omega);
+  }
+
+  return segmentIds(ctx, 'newsletter', settings);
+}
+
+/**
+ * The campaigns role's audience of a test campaign: a temp segment of the test address alone.
+ * A segment finds only a contact, so SendGrid gets the brand's address as one. It is on no list,
+ * so of the real campaigns only one to every contact (`all: true`) reaches it. The made-up address
+ * of a test run is not handed over.
+ *
+ * @param {object} ctx - The Marketing instance's ctx
+ * @returns {Promise<{ sendTo: object, excludeSegments: string[], cleanup: Function }>}
+ */
+async function testAudience(ctx) {
+  const provider = roleProvider('campaigns');
+  const address = prepare.testAddress(ctx.omega);
+
+  if (!ctx.isTesting()) {
+    const taken = await provider.upsertContacts({ contacts: [{ email: address }], ctx });
+
+    if (!taken.success) {
+      throw new Error(`SendGrid did not take the test address as a contact: ${taken.error}`);
+    }
+  }
+
+  const { segmentId, cleanup } = await provider.createAddressSegment(address, ctx.omega.config?.brand?.id);
+
+  return { sendTo: { segment_ids: [segmentId] }, excludeSegments: [], cleanup };
 }
 
 /**
@@ -697,14 +733,19 @@ function newsletterAudience(settings) {
  * segments, removed by `cleanup`), else the lists, else the brand list. An
  * audience that resolves to nobody throws a coded 400 naming its keys.
  *
+ * @param {object} ctx - The Marketing instance's ctx
  * @param {object} settings - Resolved campaign settings (segment keys)
- * @param {string} brandId
  * @returns {Promise<{ sendTo: object, excludeSegments: string[], cleanup: Function }>}
  */
-async function campaignsAudience(settings, brandId) {
+async function campaignsAudience(ctx, settings) {
+  if (settings.test) {
+    return testAudience(ctx);
+  }
+
   const provider = roleProvider('campaigns');
+  const brandId = ctx.omega.config?.brand?.id;
   const keys = { segments: settings.segments || [], excludeSegments: settings.excludeSegments || [] };
-  const ids = await segmentIds('campaigns', settings);
+  const ids = await segmentIds(ctx, 'campaigns', settings);
   const cleanups = [];
   const cleanup = async () => {
     for (const fn of cleanups) {
@@ -729,7 +770,7 @@ async function campaignsAudience(settings, brandId) {
     if (settings.all) {
       sendTo.all = true;
     } else if (ids.segments.length) {
-      sendTo.segment_ids = [await scoped(ids.segments, keys.segments, settings.test)];
+      sendTo.segment_ids = [await scoped(ids.segments, keys.segments, false)];
     } else if (settings.lists?.length) {
       sendTo.list_ids = settings.lists;
     } else if (provider.getListId()) {
@@ -738,7 +779,7 @@ async function campaignsAudience(settings, brandId) {
       throw errorWithCode(`Campaign "${settings.name}" resolves to no audience: no segments, no lists, and no brand list`, 400);
     }
 
-    const excludeSegments = ids.excludeSegments.length && !settings.test
+    const excludeSegments = ids.excludeSegments.length
       ? [await scoped(ids.excludeSegments, keys.excludeSegments, true)]
       : [];
 
@@ -749,7 +790,7 @@ async function campaignsAudience(settings, brandId) {
   }
 }
 
-// Each role's legs: `audience(settings, brandId)` builds what its sender reads
+// Each role's legs: `audience(ctx, settings)` builds what its sender reads
 // before anything is sent, then `send(ctx, settings, contentHtml, audience)`
 const ROLE_LEGS = {
   campaigns: { audience: campaignsAudience, send: sendCampaignsEmail },

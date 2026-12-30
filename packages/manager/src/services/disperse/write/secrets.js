@@ -7,15 +7,46 @@
  * green build nobody can install: a warning names each key, and its own deploy refuses it.
  * Any other refusal, such as a signing path out of its level, is an error. A key `gh` refuses
  * fails the target's change, the rest of its keys sent. Either way the next target is still
- * tried. With no repo to hold them, none is sent.
+ * tried. Then what GitHub holds and no target is sent goes, by devkit's one answer too.
  */
 const chalk = require('chalk').default;
-const { failedKeys } = require('@omega.js/devkit/actions-secrets');
+const { deleteActionsSecrets, failedKeys } = require('@omega.js/devkit/actions-secrets');
 const { dryRunLine } = require('@omega.js/devkit/dry-run');
+const { deletedLine, findStaleSecrets, nothingDeletedLine, staleDeed } = require('@omega.js/devkit/stale-secrets');
 const { publishTargetSecrets } = require('@omega.js/devkit/target-secrets');
 const { change } = require('../../../lib/change.js');
 
 const say = (line) => console.log(`        ${line}`);
+
+/**
+ * Delete each secret of the source repo that omega sends for no target, as ONE change. A send
+ * GitHub refused leaves everything standing: the old key may be what the deploys still work by.
+ *
+ * @param {object} context - The step's own
+ * @returns {Promise<string|undefined>} The warning it printed, for the summary of the run
+ */
+async function deleteStale(context) {
+  const { brandRoot, execFn, options = {} } = context;
+  if (context.changes.some(({ status }) => status === 'failed')) return undefined;
+
+  const { repo, stale, kept, reason } = findStaleSecrets({ dir: brandRoot, env: options.env, execFn });
+  if (kept) console.log(`      ${chalk.yellow('⚠')} ${kept}`);
+  if (reason) console.log(`      ${chalk.dim(`⊘ ${nothingDeletedLine(reason)}`)}`);
+  if (stale.length === 0) return kept;
+
+  await change(context, {
+    what: staleDeed({ repo, stale }),
+    write: () => {
+      const { deleted, failed } = deleteActionsSecrets({ repo, keys: stale, execFn, env: options.env });
+      if (failed.length === 0) return;
+
+      // The change names every key, so a refusal says which of them went all the same
+      throw new Error([failedKeys(failed), ...(deleted.length > 0 ? [deletedLine({ repo, stale: deleted })] : [])].join('; '));
+    },
+  });
+
+  return kept;
+}
 
 module.exports = async function ensureSecrets(context) {
   const { githubApi: github, sourceRepoInfo: source, targets = [], options = {} } = context;
@@ -92,9 +123,12 @@ module.exports = async function ensureSecrets(context) {
     if (made) results[entry.name] = made.answer;
   }
 
+  const kept = await deleteStale(context);
+  const warnings = kept ? [...owing, kept] : owing;
+
   return {
-    ...(owing.length > 0 ? { status: 'warned', reason: owing.join('; ') } : {}),
-    ...(failures.length > 0 ? { status: 'error', error: [...failures, ...owing].join(' ') } : {}),
+    ...(warnings.length > 0 ? { status: 'warned', reason: warnings.join('; ') } : {}),
+    ...(failures.length > 0 ? { status: 'error', error: [...failures, ...warnings].join(' ') } : {}),
     output: { secrets: results },
   };
 };

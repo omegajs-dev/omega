@@ -52,7 +52,7 @@ async function runVerbFanout(verb, options = {}, deps = {}) {
   // inherits the terminal, so a child never passes through these writers).
   attachLogFile(path.join(brandRoot, 'logs', `${verb}.log`), { env });
 
-  const targets = discoverTargets(brandRoot).filter((entry) => entry.target || entry.custom);
+  const targets = discoverTargets(brandRoot, { env }).filter((entry) => entry.target || entry.custom);
   const { selected } = selectTargets({ targets, target: options[PICKER_FLAG] });
 
   if (selected.length === 0) {

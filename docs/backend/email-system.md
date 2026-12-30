@@ -568,7 +568,7 @@ Outside extended mode, `Transactional.send()` **records** the email instead of d
 - Stricter: four steps ask `ctx.isTesting()`, so extended mode holds them back too:
   - publishing an AI-written article, which is still written ([ghostii.md](ghostii.md#architecture));
   - uploading a newsletter's files, which are still made ([marketing-campaigns.md](marketing-campaigns.md#asset-hosting-production-cron-flow));
-  - sending a SendGrid campaign to its audience: it goes to omega's own test address alone ([test mode](marketing-campaigns.md#test-mode));
+  - sending a SendGrid campaign to its audience: it goes to one made-up address, so to nobody ([test mode](marketing-campaigns.md#test-mode));
   - the monthly prune, which does nothing ([contact pruning](marketing-campaigns.md#contact-pruning)).
 
 **The store is a file:** `<projectDir>/.temp/test-emails-<hub port>.jsonl`, one JSON record per line, [one for each local stack](test-framework.md#two-runs-at-once). A file rather than a `_test/emails` Firestore collection because a test drives the mailer from three places and only a file serves all three: the emulator's function worker (another process from the test runner, so an in-memory array is impossible), the test-runner process itself, and a plain-node case with no emulator and therefore no Firestore to read. It also needs no rules, no index and no cleanup lane, and `.temp/` is already gitignored. Cross-process appends stay atomic by keeping every record under `PIPE_BUF` (the summary absorbs the trim).
@@ -599,6 +599,7 @@ All email tests live under `test/email/`, mirroring the source at `src/omega/lib
 | `validation/rules.test.js` | Email format/disposable/corporate/local-part/typo/dns checks | No |
 | `transactional/send.test.js` | Single transactional email send via SendGrid | Yes |
 | `campaigns/send.test.js` | One real campaign through SendGrid, and [the clear](test-framework.md#a-live-campaign) that leaves nothing of it there. The clear's own cases run on the harness's fake | Only its two live cases |
+| `campaigns/test-address.test.js` | [Where a test campaign goes](marketing-campaigns.md#test-mode), at SendGrid and at Beehiiv, on a testing run and off it | No |
 | `campaigns/provider-off.test.js` | A due campaign or newsletter [whose roles or whose own switch are off](marketing-campaigns.md#a-campaign-whose-roles-are-off), and one with no key | No |
 | `transactional/feedback-and-plain-send.test.js` | Feedback + plain template visual test sends | Yes |
 | `newsletter/templates.test.js` | Newsletter MJML rendering | No |
@@ -614,14 +615,14 @@ All email tests live under `test/email/`, mirroring the source at `src/omega/lib
 | `marketing/consent-gate.test.js` | The marketing consent gate | No |
 | `unsubscribe-groups.test.js` | [Unsubscribe groups](#unsubscribe-groups) resolve from config, with marketing email off too, and a missing id fails loudly | No |
 
-- Extended tests (`TEST_EXTENDED_MODE`) send real emails to `_test-*@{domain}` addresses, and the live campaign to omega's own test address. See [test-framework.md](test-framework.md) for the full test framework reference.
+- Extended tests (`TEST_EXTENDED_MODE`) send real emails to `_test-*@{domain}` addresses, and the live campaign to a made-up one. See [test-framework.md](test-framework.md) for the full test framework reference.
 
 None of the others reaches a provider. The suites that read or write Firestore (`marketing/consent-gate`, `marketing/prune-per-provider`, the `campaigns/` crons) do it on the emulator, and the rest are plain calls. All run with `npm test -- test/email` in `packages/backend`.
 
 ### Test recipient convention
 
 - Extended email tests send to `_test-<purpose>@{domain}` addresses, `{domain}` the brand's own. This keeps test emails separate from real user traffic and makes filtering easy.
-- The live campaign is the one exception: a campaign goes to a segment, so it goes to the `test_admin` one, which holds omega's own test address.
+- The live campaign is the one exception: it goes to `_test-campaign@example.com`, as every campaign of a testing run does ([test mode](marketing-campaigns.md#test-mode)).
 
 ## Key Files
 

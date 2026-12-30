@@ -6,13 +6,13 @@
 // `desktop:theme:changed` broadcast below is a courtesy, not the sync, because it reaches
 // BrowserWindows only and an embedded WebContentsView never hears it.
 
+const { APPEARANCES, pickAppearance } = require('@omega.js/client/modules/appearance.js');
 const LoggerLite = require('./logger-lite.js');
 const ipc = require('./ipc.js');
 
 const logger = new LoggerLite('theme');
 
 const STORAGE_KEY = 'theme';
-const SOURCES = ['system', 'light', 'dark'];
 
 const theme = {
   _initialized: false,
@@ -45,9 +45,7 @@ const theme = {
     // Boot source: storage override → config default → 'system'.
     const stored = omega.storage.get(`${STORAGE_KEY}.appearance`);
     const configured = omega.config?.theme?.appearance;
-    const source = SOURCES.includes(stored) ? stored
-      : SOURCES.includes(configured) ? configured
-      : 'system';
+    const source = pickAppearance(stored, configured);
 
     nativeTheme.themeSource = source;
     logger.log(`initialize — source=${source} (stored=${stored ?? '—'} config=${configured ?? '—'}) resolved=${theme.resolved()}`);
@@ -87,8 +85,8 @@ const theme = {
   // Apply + persist a new source. Throws on anything outside the three valid values —
   // a bad call is a programmer error, not a state to limp through.
   set(source) {
-    if (!SOURCES.includes(source)) {
-      throw new Error(`theme.set: invalid source '${source}' — expected 'system' | 'light' | 'dark'.`);
+    if (!APPEARANCES.includes(source)) {
+      throw new Error(`theme.set: invalid source '${source}', expected one of: ${APPEARANCES.join(', ')}.`);
     }
     if (!theme._nativeTheme) {
       return;

@@ -13,10 +13,10 @@ import { event } from '__main_assets__/js/libs/analytics.js';
 import { SUBSCRIPTION_CADENCES, INTERVAL_PER_CADENCE, annualSavingsPercent, soldCadences } from '@omega.js/client/modules/payment-cadences.js';
 import { resolveFeatures } from '@omega.js/client/modules/features.js';
 import { discountText, moneyText } from '@omega.js/client/modules/price-text.js';
-import { shuffle } from '@omega.js/client/modules/shuffle.js';
 import { stamp } from '@omega.js/client/modules/stamp.js';
 import { FREE_PLAN } from '@omega.js/client/modules/subscription.js';
 import { discountWhenText, winbackHeadline } from '../modules/plan-money.js';
+import { drawReasons } from '../modules/reasons.js';
 import { usageCard } from '../modules/usage-card.js';
 
 const logger = createLogger('account:billing');
@@ -38,17 +38,6 @@ let winbackSupported = true;
 // the offer was CLAIMED (the backend refuses a second claim), or the backend
 // refused it in a way no retry fixes (`winbackSupported`).
 let winbackClaimed = false;
-
-// Cancellation reasons (will be shuffled on each render)
-const CANCEL_REASONS = [
-  'Too expensive',
-  'Not using it enough',
-  'Missing features I need',
-  'Found a better alternative',
-  'Technical issues or bugs',
-  'Just testing or temporary need',
-  'Other',
-];
 
 // Status display configuration (classy status pill: dot + label, never color alone)
 const STATUS_CONFIG = {
@@ -192,14 +181,14 @@ function buildBillingState(account) {
   const cadenceText = CADENCE_LABELS[frequency] || frequency || '';
 
   // The date line's LABEL is the claim it makes, so only a renewing subscription
-  // may say "renews". A suspended one, with nothing scheduled while a payment is
-  // failing, names the slot without claiming a date.
+  // may say "renews". A suspended one gives no access, cancelled before or not, so
+  // it names the slot without claiming a date.
   let dateLabel = 'Next billing';
   let dateValue = '';
   if (configKey === 'cancelled') {
     dateLabel = 'Ended';
     dateValue = formatDate(cancelTimestamp) || formatDate(nextBillingUnix);
-  } else if (subscription.cancellation?.pending === true) {
+  } else if (configKey !== 'suspended' && subscription.cancellation?.pending === true) {
     dateLabel = 'Access until';
     dateValue = formatDate(cancelTimestamp) || formatDate(nextBillingUnix);
   } else if (configKey === 'active') {
@@ -207,9 +196,13 @@ function buildBillingState(account) {
     dateValue = formatDate(nextBillingUnix);
   }
 
-  // One home for "is cancelling on the table at all": the button and the trial
-  // warning that gates it both read it
-  const canCancel = isPaid && rawStatus !== 'cancelled' && !account.cancelling;
+  // An admin's grant or an import carries no provider and no resource: there is nothing to
+  // cancel, to switch or to manage, and nothing a discount comes off
+  const reachable = !!subscription.payment?.provider && !!subscription.payment?.resourceId;
+
+  // One home for "is cancelling on the table at all": the button, every dialog
+  // before the questionnaire and the questionnaire's own words read it
+  const canCancel = isPaid && reachable && rawStatus !== 'cancelled' && !account.cancelling;
 
   // And one home for "this cancel would end a TRIAL", read by the warning dialog
   // AND by the questionnaire copy behind it. Two rules would eventually
@@ -217,16 +210,17 @@ function buildBillingState(account) {
   // dialog exists to fix.
   const trialCancel = canCancel && account.trialing;
 
-  // The save offer: pitched to a PAID cancel, never a trial, before the questionnaire, and
-  // only where the apply route can give it. An admin grant or an import carries no provider
-  // and no resource, and a flat offer, which is in the brand's currency, cannot come off a
-  // plan that is billed in another.
-  const reachable = !!subscription.payment?.provider && !!subscription.payment?.resourceId;
+  // A plan whose payment failed ends at once too, and a paused one may run to its last day or end
+  // now, as its payment service has it. The record does not tell them apart, so the questionnaire
+  // says what holds for each
+  const suspendedCancel = canCancel && rawStatus === 'suspended';
 
+  // The save offer: pitched to a PAID cancel, never a trial's or a suspended plan's, before the
+  // questionnaire, and only where the apply route can give it: a flat offer, which is in
+  // the brand's currency, cannot come off a plan that is billed in another.
   const offer = paymentConfig?.winback;
   const offerable = canCancel
-    && !trialCancel
-    && reachable
+    && !trialCancel && !suspendedCancel
     && offer?.enabled === true
     && (!offer.unitAmount || isBrandCurrency(subscription))
     && winbackSupported
@@ -298,10 +292,12 @@ function buildBillingState(account) {
         show: retentionCancel,
       },
       // The questionnaire the warning hands the customer to: its explanation and
-      // the checkbox they must tick both state what THIS cancel does, so a trial
-      // is never asked to attest to access it will not get.
+      // the checkbox they must tick both state what THIS cancel does, so nobody whose
+      // plan ends at once is asked to attest to access they will not get. One is true.
       cancelForm: {
+        paid: !trialCancel && !suspendedCancel,
         trial: trialCancel,
+        suspended: suspendedCancel,
       },
       // The saving already on the subscription: how much comes off, and
       // which bills it comes off. Both are TEXT: a discount announced by a
@@ -320,28 +316,25 @@ function buildBillingState(account) {
       },
       buttons: {
         upgrade: !isPaid || rawStatus === 'cancelled',
-        change: canChangePlan(account),
-        manage: isPaid && rawStatus !== 'cancelled',
+        // Is a plan switch on the table at all? ONE home for the rule, read by the Change
+        // button and by the pricing page's preselect alike. The backend refuses the rest: the
+        // providers swap the price, never the schedule (`cancellation-pending`, off the SAME
+        // raw flag), and never the currency (`currency-changed`).
+        change: planSwitchSupported
+          && reachable
+          && account.active
+          && subscription.cancellation?.pending !== true
+          && isBrandCurrency(subscription),
+        manage: isPaid && reachable && rawStatus !== 'cancelled',
         cancel: canCancel,
         // Undo reads the SAME raw flag Change does, NEVER `account.cancelling`
         // (`pending && !trialing`): the provider's own portal can schedule a
         // cancellation on a TRIAL, and the derived flag would leave that account
         // with neither button.
-        uncancel: uncancelSupported && isPaid && rawStatus === 'active' && subscription.cancellation?.pending === true,
+        uncancel: uncancelSupported && isPaid && reachable && rawStatus === 'active' && subscription.cancellation?.pending === true,
       },
     },
   };
-}
-
-// Is a plan switch on the table at all? ONE home for the rule, read by the Change button and
-// by the pricing page's preselect alike. The two the backend refuses: the providers swap the
-// price, never the schedule (`cancellation-pending`, off the SAME raw flag), and never the
-// currency (`currency-changed`).
-function canChangePlan(account) {
-  return planSwitchSupported
-    && account.active
-    && account.subscription.cancellation.pending !== true
-    && isBrandCurrency(account.subscription);
 }
 
 // ─── Action Buttons ──────────────────────────────────────────
@@ -592,7 +585,7 @@ function openRequestedPlanSwitch() {
   pendingSwitch = null;
 
   const $modal = document.getElementById('change-plan-modal');
-  if (!request || !$modal || !canChangePlan(currentAccount)) {
+  if (!request || !$modal || !buildBillingState(currentAccount).billing.buttons.change) {
     return;
   }
 
@@ -1201,14 +1194,17 @@ function needsRetentionWarning() {
 
 // ─── Cancellation Form ──────────────────────────────────────
 
+const CANCEL_REASONS = [
+  'Too expensive', 'Not using it enough', 'Missing features I need', 'Found a better alternative', 'Technical issues or bugs', 'Just testing or temporary need', 'Other',
+];
+
 function setupCancellationForm() {
   const $form = document.getElementById('cancel-subscription-form');
   if (!$form) {
     return;
   }
 
-  // Populate randomized reasons
-  populateCancelReasons();
+  drawReasons(document.getElementById('cancel-reasons-container'), CANCEL_REASONS, { name: 'cancel_reason' });
 
   cancelFormManager = new FormManager(omega, '#cancel-subscription-form', {
     allowResubmit: false,
@@ -1222,12 +1218,9 @@ function setupCancellationForm() {
     const $selectedReason = document.querySelector('input[name="cancel_reason"]:checked');
     const reason = $selectedReason?.value || '';
 
-    // Capture state BEFORE the API call — the auth listener may update currentAccount
-    // with Firestore data (cancellation.pending=true) before we reach the post-cancel code
-    const { plan: planBeforeCancel, trialing: isTrialCancel } = currentAccount;
     const { uid } = omega.auth.user;
 
-    logger.log('Cancelling:', { plan: planBeforeCancel, isTrialCancel });
+    logger.log('Cancelling:', { plan: currentAccount.plan, status: currentAccount.subscription.status });
 
     trackBilling('cancel_submit');
 
@@ -1245,10 +1238,14 @@ function setupCancellationForm() {
       throw new Error(response.message || 'Failed to cancel subscription. Please try again.');
     }
 
-    logger.log('Cancel complete:', { isTrialCancel });
+    // Whether the plan is over at once is the backend's to say: one that runs on this page can
+    // have ended at its payment service already
+    const isOver = response.ended === true;
 
-    if (isTrialCancel) {
-      cancelFormManager.showSuccess('Your trial has been cancelled. You\'ve been moved to the free plan. You can subscribe again anytime.');
+    logger.log('Cancel complete:', { isOver });
+
+    if (isOver) {
+      cancelFormManager.showSuccess('Your subscription has ended, and no further payment is taken. You\'ve been moved to the free plan. You can subscribe again anytime.');
     } else {
       cancelFormManager.showSuccess('Your subscription has been cancelled. You\'ll continue to have access until the end of your current billing period.');
     }
@@ -1264,13 +1261,12 @@ function setupCancellationForm() {
     // Update the UI to reflect cancellation
     // Re-read currentAccount.subscription since the auth listener may have replaced it
     const currentSub = currentAccount.subscription;
-    if (isTrialCancel) {
-      // Trial cancellations are immediate: downgrade to basic
+    if (isOver) {
       currentSub.status = 'cancelled';
       currentSub.product = { ...FREE_PLAN };
       currentSub.cancellation = { pending: false, date: stamp() };
     } else {
-      // Non-trial cancellations are pending until end of billing period
+      // Pending until the end of the billing period
       currentSub.cancellation = {
         pending: true,
         date: stamp(currentSub.expires?.timestampUNIX || 0),
@@ -1281,23 +1277,6 @@ function setupCancellationForm() {
 
     updateUI(currentAccount);
   });
-}
-
-function populateCancelReasons() {
-  const $container = document.getElementById('cancel-reasons-container');
-  if (!$container) {
-    return;
-  }
-
-  // 'Other' stays the last
-  const shuffled = [...shuffle(CANCEL_REASONS.slice(0, -1)), CANCEL_REASONS[CANCEL_REASONS.length - 1]];
-
-  $container.innerHTML = shuffled.map((reason, i) => `
-    <div class="form-check mb-2">
-      <input class="form-check-input" type="radio" name="cancel_reason" id="cancel-reason-${i}" value="${omega.utilities.escapeHTML(reason)}">
-      <label class="form-check-label" for="cancel-reason-${i}">${omega.utilities.escapeHTML(reason)}</label>
-    </div>
-  `).join('');
 }
 
 // ─── Usage Metrics ───────────────────────────────────────────

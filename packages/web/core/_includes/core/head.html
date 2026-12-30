@@ -170,39 +170,28 @@
 <script>document.documentElement.setAttribute('data-omega-motion', 'true');</script>
 
 <!-- Appearance: marks the page dark or light (`data-bs-theme`) before anything is drawn, so
-     it never shows the other look first. The visitor's saved choice wins, else the page's
-     own `theme.appearance`; `system`, from either, is what the visitor's system says. -->
-<script type="text/javascript">
-  (function() {
-    'use strict';
-    var $html = document.documentElement;
+     it never shows the other look first, and follows the computer from then on. The rule is
+     printed from its one home, @omega.js/client's appearance.js; this script only says where
+     a website's two words come from. -->
+<script>
+(() => {
+  {{ appearanceRule }}
 
-    // The page's own `theme.appearance`, which the build printed on <html>
-    var preset = $html.getAttribute('data-bs-theme');
+  // The page's own `theme.appearance`, which the build printed on <html>, read before the mark replaces it
+  const named = document.documentElement.getAttribute('data-bs-theme');
 
-    // Try to read user's saved preference from _manager storage
-    // (same format as omega.storage uses)
-    var saved = null;
+  // The visitor's saved choice, where omega.storage keeps it
+  const chosen = () => {
     try {
-      var managerData = localStorage.getItem('_manager');
-      var parsedData = managerData ? JSON.parse(managerData) : null;
-      saved = parsedData && parsedData.appearance && parsedData.appearance.preference;
-    } catch (e) {}
-
-    // Use saved preference if available, otherwise fall back to preset
-    var preference = saved || preset;
-    var theme = preference;
-
-    // If preference is 'system', resolve to actual light/dark based on OS setting
-    if (preference === 'system') {
-      theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      return JSON.parse(localStorage.getItem('_manager')).appearance.preference;
+    } catch (error) {
+      // Nothing saved, or no storage: the page's own word counts
+      return null;
     }
+  };
 
-    // Only update if different from preset (avoid unnecessary DOM write)
-    if (theme && theme !== preset) {
-      $html.setAttribute('data-bs-theme', theme);
-    }
-  })();
+  followAppearance(window, () => pickAppearance(chosen(), named));
+})();
 </script>
 
 <!-- First-paint reveal starter: the first-viewport band animates once PARSED, inline on

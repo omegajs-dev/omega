@@ -1,12 +1,12 @@
 /**
- * Say, at MANAGE time, which env keys the brand's OWN config made mandatory
- * and nobody has filled in: what a deploy would refuse over, the
+ * Say, at MANAGE time, which env keys the brand's OWN config, or another key of its,
+ * made mandatory and nobody has filled in: what a deploy would refuse over, the
  * earliest place a human hears about it. The answer is @omega.js/config's
  * missingEnvKeys for `deploy`, judged PER ENABLED TARGET against that target's
  * RESOLVED config (the services land their values in the target sections),
  * plus the keys no target reads (SENTRY_AUTH_TOKEN) judged against the brand
  * config and every target view. OMEGA's own keys are the env-keys op's, so
- * only what the config adds is named. It WARNS and never fails, judges the
+ * only what the brand adds is named. It WARNS and never fails, judges the
  * resolved cascade in the run's env, names the BRAND-LEVEL key, and asks the
  * signing tree first for a desktop target and a backend, as the disperse service does.
  */
@@ -69,10 +69,10 @@ module.exports = async (context) => {
   const violations = [];
   const seen = new Set();
   const collect = (rows) => {
-    for (const { key, path } of rows) {
+    for (const { key, path, text } of rows) {
       if (seen.has(key)) continue;
       seen.add(key);
-      violations.push({ key, rule: 'requiredWhen', path });
+      violations.push({ key, path, text });
     }
   };
   // What a deploy owes beyond what every brand owes: OMEGA's own keys are the
@@ -100,8 +100,8 @@ module.exports = async (context) => {
     return { output: { envRules: { violations } } };
   }
 
-  for (const { key, path } of violations) {
-    console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(key)} is missing from the .env cascade: ${chalk.cyan(path)} in omega.json5 requires it`);
+  for (const { text } of violations) {
+    console.log(`      ${chalk.yellow('⚠')} ${chalk.cyan(text)} is missing from the .env cascade`);
   }
 
   return { output: { envRules: { violations } } };

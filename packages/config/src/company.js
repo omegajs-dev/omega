@@ -100,13 +100,32 @@ function readBrandConfig(root) {
 }
 
 /**
+ * A registry file as it stands, for a caller that must tell a broken one from none.
+ * @param {string} file - The registry file.
+ * @returns {object|null} Empty when it is not there, null when it does not parse.
+ */
+function registryIn(file) {
+  return fs.existsSync(file) ? readJson(file) : {};
+}
+
+/**
+ * What a run says of a registry file that does not parse.
+ * @param {string} file - The registry file.
+ * @param {string} missed - What the run could not do, e.g. `no brand recorded`.
+ * @returns {string}
+ */
+function brokenRegistry(file, missed) {
+  return `Machine registry ${file} does not parse: left as it is, ${missed}. Delete it and any omega verb rebuilds it.`;
+}
+
+/**
  * The whole machine registry.
  * @param {object} [options]
  * @param {object} [options.env] - Env object (defaults to process.env).
  * @returns {Object<string, { root: string, name: string, url: string, updatedAt: string }>}
  */
 function readRegistry({ env = process.env } = {}) {
-  return readJson(registryFile({ env })) || {};
+  return registryIn(registryFile({ env })) || {};
 }
 
 /**
@@ -181,12 +200,12 @@ function recordBrand({ id, root, name, url }, { env = process.env } = {}) {
     const file = registryFile({ env });
     if (!mayStand(root, file)) return false;
 
-    const registry = fs.existsSync(file) ? readJson(file) : {};
+    const registry = registryIn(file);
 
     if (!registry) {
       if (!warnedUnreadable) {
         warnedUnreadable = true;
-        logger.warn(`Machine registry ${file} does not parse: left as it is, no brand recorded. Delete it and any omega verb rebuilds it.`);
+        logger.warn(brokenRegistry(file, 'no brand recorded'));
       }
       return false;
     }
@@ -524,6 +543,9 @@ module.exports = {
   recordBrand,
   readRegistry,
   registryFile,
+  registryIn,
+  brokenRegistry,
+  liveRoot,
   COMPANY_DIR,
   COMPANY_RESOLVED_DIR,
   COMPANY_RESOLVED_FILE,

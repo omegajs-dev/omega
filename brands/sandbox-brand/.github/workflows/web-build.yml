@@ -81,17 +81,17 @@ jobs:
           echo "NPM: $(npm -v)"
           echo "Omega: $(node "${{ github.workspace }}/node_modules/@omega.js/web/bin/omega" version)"
 
-      # Optimized-image cache, never committed: the build writes it under the BRAND
-      # root's .omega, which on the runner is the workspace root, so the path names
-      # that root. An exact key hit skips all image processing; a prefix hit
-      # re-processes only changed images.
+      # Optimized-image cache, never committed, under the BRAND root's .omega: on the
+      # runner that is the workspace root. A prefix hit re-processes only changed images,
+      # an exact one none, and saves nothing. So a new format needs a new key: the v
+      # number is FORMAT_VERSION of @omega.js/web's src/imagemin.js.
       - name: Restore optimized-image cache
         uses: actions/cache@v6
         with:
           path: ${{ github.workspace }}/.omega/cache/imagemin
-          key: omega-imagemin-${{ hashFiles('targets/web/src/assets/images/**') }}
+          key: omega-imagemin-v2-${{ hashFiles('targets/web/src/assets/images/**') }}
           restore-keys: |
-            omega-imagemin-
+            omega-imagemin-v2-
 
       # Brand images derived from the brandmark, cached beside it. The key is per
       # commit, so each run saves what it derived and the next restores the newest

@@ -12,6 +12,7 @@ const { describe, test, casePage, mkTmp, ownEnv } = require('@omega.js/web/test'
 
 const { buildSite } = require('../../dist/build.js');
 const { loadSiteData } = require('../../dist/consumer.js');
+const { changeMedia } = require('../../dist/vendor/devkit/test/case-page.js');
 const { buildSite: renderSite } = require('../lib/build.js');
 const { once, asLoaded, assetRoutes, dropGoogleFonts } = require('../lib/built-page.js');
 const { ownSite } = require('../lib/own-site.js');
@@ -113,7 +114,7 @@ function look() {
 }
 
 /**
- * What a visitor sees of one page.
+ * One page, open before a visitor.
  * @param {string} address
  * @param {object} visit
  * @param {string} visit.theme
@@ -121,9 +122,9 @@ function look() {
  * @param {string} visit.system - what the visitor's system says, `light` or `dark`
  * @param {string} [visit.saved] - what they chose on an earlier visit
  * @param {(html: string) => string} stage - how far the page has come
- * @returns {Promise<{ground: string, band: string|null, markAtBody: string}>}
+ * @returns {Promise<object>} puppeteer's page
  */
-async function seen(address, { theme, appearance, system, saved }, stage) {
+async function opened(address, { theme, appearance, system, saved }, stage) {
   const { outDir } = await builtSite(theme);
   const pages = await brandPages(theme, appearance);
   const { call, page } = await casePage({
@@ -138,8 +139,11 @@ async function seen(address, { theme, appearance, system, saved }, stage) {
   if (saved) await call((_, preference) => { localStorage.setItem('_manager', JSON.stringify({ appearance: { preference } })); }, saved);
   await page.goto(`${ORIGIN}${address}`);
 
-  return page.evaluate(look);
+  return page;
 }
+
+/** What a visitor sees of one page, as `look` answers it; it takes what `opened` does. */
+const seen = async (...visit) => (await opened(...visit)).evaluate(look);
 
 const firstPaint = (address, visit) => seen(address, visit, asFirstPainted);
 
@@ -177,6 +181,16 @@ describe('first-paint-look', () => {
     const { markAtBody } = await firstPaint('/day', { theme: 'classy', system: 'light', saved: 'dark' });
 
     assert.strictEqual(markAtBody, 'dark');
+  });
+
+  test('an open page of a brand that says nothing turns dark with the system, before any script but its head\'s has come', async () => {
+    const page = await opened('/day', { theme: 'classy', system: 'light' }, asFirstPainted);
+    const mark = () => page.evaluate(() => document.documentElement.getAttribute('data-bs-theme'));
+    assert.strictEqual(await mark(), 'light');
+
+    await changeMedia(page, { 'prefers-color-scheme': 'dark' });
+
+    assert.strictEqual(await mark(), 'dark');
   });
 
   test('the band that opens neobrutalism\'s home page has its color from the first paint', async () => {

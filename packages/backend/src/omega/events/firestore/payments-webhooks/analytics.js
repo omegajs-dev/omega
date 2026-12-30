@@ -237,20 +237,15 @@ function resolvePaymentEvent(category, transitionName, eventType, unified, order
 
     // The cancellation that TOOK EFFECT, valued at the price the churn cost. Inside the
     // trial it is the trial's own lapse, and after a lapse was reported it is nothing:
-    // nobody who never paid is churn. The payload's own term overrules the prior state,
-    // since a degraded delivery stores none.
+    // nobody who never paid is churn.
     if (transitionName === 'subscription-cancelled') {
-      const outlived = outlivedItsTrial(unified, before);
-
-      if (!outlived && isInsideTrial(before)) {
-        return { ...base, event: 'trial_lapse', reason: 'trial-cancelled', value: price, isRecurring: false };
+      if (!endedInItsTrial(unified, before)) {
+        return { ...base, event: 'subscription_cancel', reason: 'subscription-cancelled', value: price, isRecurring: false };
       }
 
-      if (!outlived && isLapsedTrialSuspension(before)) {
-        return null;
-      }
-
-      return { ...base, event: 'subscription_cancel', reason: 'subscription-cancelled', value: price, isRecurring: false };
+      return isTrialing(before)
+        ? { ...base, event: 'trial_lapse', reason: 'trial-cancelled', value: price, isRecurring: false }
+        : null;
     }
 
     // The scheduled cancellation the subscriber took back. No money moves, so the
@@ -283,7 +278,7 @@ function resolvePaymentEvent(category, transitionName, eventType, unified, order
     // shape a routine dunning failure has, so the PRIOR state is what tells them
     // apart: only a subscription still inside its trial had been charged nothing at
     // all. The value is the subscription that never started paying.
-    if (transitionName === 'payment-failed' && isInsideTrial(before)) {
+    if (transitionName === 'payment-failed' && isTrialing(before) && !hasConverted(before)) {
       return { ...base, event: 'trial_lapse', reason: 'trial-lapsed', value: price, isRecurring: false };
     }
 
@@ -310,9 +305,8 @@ function resolvePaymentEvent(category, transitionName, eventType, unified, order
 
     // A payment event with no transition is a renewal, always at full price (a discount
     // is one-time). Never INSIDE the trial: the trial-start invoice is a $0 payment
-    // event, and this branch reads the PLAN price. `before` keeps a thin delivery from
-    // reading as a trial and swallowing a real renewal.
-    if (!transitionName && isPaymentEvent(eventType) && price > 0 && !isInsideTrial(unified, before)) {
+    // event, and this branch reads the PLAN price.
+    if (!transitionName && isPaymentEvent(eventType) && price > 0 && !isTrialing(unified)) {
       return { ...base, event: 'subscription_renew', reason: 'renewal', value: price, isRecurring: true };
     }
 
@@ -350,53 +344,49 @@ function isTrialConversion({ transitionName, eventType, unified, before }) {
 
   const claimedATrial = unified?.trial?.claimed === true || before?.trial?.claimed === true;
 
-  return !!(claimedATrial && !before?.trial?.outcome && !isInsideTrial(unified, before));
+  return !!(claimedATrial && !before?.trial?.outcome && !isTrialing(unified));
 }
 
 /**
- * Is this subscription still INSIDE its free trial, for reporting purposes?
+ * Was it the TRIAL that ended with this cancellation, of a plan nobody ever paid for? The
+ * one rule of the report and of the customer's mail: `trial.claimed` stays true for good.
  *
- * `_is-trialing.js` decides, widened only here for Chargebee, whose in-trial payload
- * names no term. The widening stays OUT of that shared predicate: it also waives the
- * cancel route's guard, which missing data must never do. A prior state with a real
- * term bounds it: a term missing now is a hole in the delivery
- * (docs/backend/payment-system.md § POST /payments/cancel).
- * @param {object|null} [subscription] - A subscription object
- * @param {object|null} [before] - The state a delivered payload arrived FROM; omit it for a STORED subscription.
+ * @param {object} subscription - The cancelled subscription, as the provider just delivered it
+ * @param {object|null} [before] - The state it was cancelled FROM
  * @returns {boolean}
  */
-function isInsideTrial(subscription, before) {
-  if (isTrialing(subscription)) {
-    return true;
-  }
-
-  if (before?.expires?.timestampUNIX) {
-    return false;
-  }
-
-  return !!(subscription?.trial?.claimed
-    && subscription?.status === 'active'
-    && subscription?.trial?.expires?.timestampUNIX
-    && !subscription?.expires?.timestampUNIX);
+function endedInItsTrial(subscription, before) {
+  return !outlivedItsTrial(subscription, before) && (isTrialing(before) || isLapsedTrialSuspension(before));
 }
 
 /**
- * Does the payload in hand PROVE this subscription outlived its trial?
+ * Is it PROVEN that this subscription outlived its trial?
  *
- * A term reaching PAST the trial's end can only have been paid for, so it overrules a
- * prior state whose degraded delivery lost its term. A missing date proves nothing. A
- * cancelled trial never trips it: Stripe's ends exactly at the trial's end, and
- * Chargebee's has no term at all.
+ * By the outcome on the record, or by a term reaching PAST the trial's end, which can only
+ * have been paid for: it overrules a prior state that missed the event of the charge. A
+ * missing date proves nothing. A cancelled trial never trips it: Stripe's ends exactly at
+ * the trial's end, and Chargebee's, once cancelled, names no term at all.
  *
- * @param {object|null} [subscription] - The payload the provider just delivered
+ * @param {object} subscription - The payload the provider just delivered
  * @param {object|null} [before] - The state it arrived FROM
  * @returns {boolean}
  */
 function outlivedItsTrial(subscription, before) {
   const trialExpires = before?.trial?.expires?.timestampUNIX;
-  const expires = subscription?.expires?.timestampUNIX;
+  const expires = subscription.expires?.timestampUNIX;
 
-  return !!(trialExpires && expires && expires > trialExpires);
+  return hasConverted(before) || !!(trialExpires && expires && expires > trialExpires);
+}
+
+/**
+ * Does the RECORD say that its trial was paid for? The dates alone can go on looking like a
+ * trial: the trial-lapse sweep stamps the outcome and leaves the term as it is.
+ *
+ * @param {object|null} [record] - The stored subscription, since no payload carries an outcome
+ * @returns {boolean}
+ */
+function hasConverted(record) {
+  return record?.trial?.outcome === 'converted';
 }
 
 /**
@@ -404,7 +394,8 @@ function outlivedItsTrial(subscription, before) {
  *
  * A lapsed trial and a subscriber who paid for months share the `suspended` state. The
  * term tells them apart: an unconverted trial never moved its term past the trial's
- * end, and a Chargebee one never had a term.
+ * end. PayPal names none for a plan it has suspended, so there only the outcome tells,
+ * which outlivedItsTrial() reads first.
  *
  * @param {object|null} [subscription] - A subscription object
  * @returns {boolean}
@@ -416,7 +407,7 @@ function isLapsedTrialSuspension(subscription) {
   return !!(subscription?.status === 'suspended'
     && subscription?.trial?.claimed
     && trialExpires
-    && (expires === trialExpires || !expires));
+    && (!expires || expires === trialExpires));
 }
 
 /**
@@ -473,13 +464,12 @@ function isPaymentEvent(eventType) {
 
 module.exports = {
   trackPayment,
-  // The trial-lapse sweep reports the outcomes no webhook ever announces, and both
-  // paths have to agree on what "still inside the trial" means.
-  isInsideTrial,
   // The pipeline stamps `trial.outcome` on the charge this books as the conversion,
   // and that stamp is what makes the NEXT charge a renewal — so the write and the
   // label read one predicate rather than a copy each.
   isTrialConversion,
+  // The mail of a cancelled plan says by it what ended
+  endedInItsTrial,
   // The pipeline asks it before it tracks a payment or a subscription refund
   resolveFirstCharge,
   // Exported for testing

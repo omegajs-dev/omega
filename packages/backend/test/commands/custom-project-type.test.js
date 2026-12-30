@@ -12,9 +12,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 
-const { baseMissingKeys } = require('../../dist/vendor/config/index.js');
+const { baseMissingKeys, registryFile } = require('../../dist/vendor/config/index.js');
 
-const { resolveProjectType, isCustomProject, FIREBASE_ONLY_VERBS, FIREBASE_ONLY_SCAFFOLD, FIREBASE_ONLY_SETUP_CHECKS } = require('../../dist/cli/utils/project-type.js');
+const { isCustomProject, FIREBASE_ONLY_VERBS, FIREBASE_ONLY_SCAFFOLD, FIREBASE_ONLY_SETUP_CHECKS } = require('../../dist/cli/utils/project-type.js');
 const frameworkPackage = require('../../package.json');
 const BuildCommand = require('../../dist/cli/commands/build.js');
 const DeployCommand = require('../../dist/cli/commands/deploy.js');
@@ -24,7 +24,7 @@ const ServeCommand = require('../../dist/cli/commands/serve.js');
 const { ensureTargetOffline } = require('../lib/_ensure-target-offline.js');
 const { stageFunctions } = require('../../dist/cli/utils/stage-functions.js');
 const { getTests } = require('../../dist/cli/commands/setup-tests/index.js');
-const { describe, test, mkTmp, ownEnv, captureConsole, VERB_TIMEOUT, VERB_CASE_TIMEOUT } = require('@omega.js/backend/test');
+const { describe, test, mkTmp, writeTree, ownEnv, captureConsole, VERB_TIMEOUT, VERB_CASE_TIMEOUT } = require('@omega.js/backend/test');
 const { backendTarget, runVerb } = require('../lib/_backend-target.js');
 const { recordTools, NO_RECORDED_TOOLS } = require('../../dist/vendor/devkit/test/recorded-tools.js');
 
@@ -119,21 +119,16 @@ const PROCESS_SERVICES = ['utilities', 'email', 'ai'];
 const REQUEST_SERVICES = ['user', 'usage', 'analytics', 'email', 'ai'];
 
 describe("Backend custom-server mode: the config switch, the boot, and the Firebase-only verbs' refusal", () => {
-  test('the project type comes from the brand config, firebase by default', () => {
-    const custom = targetDir({ projectType: 'custom' });
-    const firebase = targetDir({ projectType: 'firebase' });
-    const bare = targetDir({});
+  test('the project type comes from the brand config, firebase by default, and asking for it records no brand', () => {
+    const env = ownEnv({ OMEGA_HOME: mkTmp('omega-project-type-home-') });
 
-    assert.strictEqual(resolveProjectType(custom), 'custom');
-    assert.strictEqual(resolveProjectType(firebase), 'firebase');
-    assert.strictEqual(resolveProjectType(bare), 'firebase', 'an unset projectType is the Cloud Functions default');
-    assert.strictEqual(isCustomProject(custom), true);
-    assert.strictEqual(isCustomProject(bare), false);
+    assert.strictEqual(isCustomProject(targetDir({ projectType: 'custom' }), { env }), true);
+    assert.strictEqual(isCustomProject(targetDir({ projectType: 'firebase' }), { env }), false);
+    assert.strictEqual(isCustomProject(targetDir({}), { env }), false, 'an unset projectType is the Cloud Functions default');
+    // The framework booting itself has no config at all, and is no custom backend
+    assert.strictEqual(isCustomProject(mkTmp('omega-project-type-none-'), { env }), false);
 
-    // No consumer config at all (the framework booting itself) is not a
-    // custom backend: it is no backend target, and firebase is the answer
-    // that changes nothing.
-    assert.strictEqual(resolveProjectType(mkTmp('omega-project-type-none-')), 'firebase');
+    assert.strictEqual(fs.existsSync(registryFile({ env })), false);
   });
 
   test('a custom boot loads no firebase-functions, and every service still answers', () => {
@@ -190,6 +185,20 @@ describe("Backend custom-server mode: the config switch, the boot, and the Fireb
       assert.ok(run.output.includes(FIREBASE_ONLY_VERBS[verb]), `omega ${verb} must print its own replacement lane: ${run.output}`);
     }
   });
+
+  for (const name of ['api', 'backend']) {
+    test(`the refusal in a custom backend called ${name} points at targets.${name}, the entry its kind stands in`, { skip: NO_RECORDED_TOOLS }, async (t) => {
+      const brand = writeTree({
+        'config/omega.json5': `{ brand: { id: 'fixture', name: 'Fixture Brand' }, targets: { ${name}: { type: 'backend', projectType: 'custom' } } }`,
+        [`targets/${name}/package.json`]: JSON.stringify({ name: `fixture-${name}`, version: '0.0.0', dependencies: frameworkPackage.peerDependencies }),
+      }, 'omega-project-type-named-');
+
+      const run = await runCommand(t, DeployCommand, path.join(brand, 'targets', name));
+
+      assert.strictEqual(run.exitCode, 1, run.output);
+      assert.ok(run.output.includes(`omega deploy: this backend runs \`projectType: 'custom'\` (config/omega.json5 → targets.${name})`), run.output);
+    });
+  }
 
   test('omega test runs the discovered suites with no boot', { timeout: VERB_CASE_TIMEOUT }, async () => {
     // No emulator, no hosting health check, no seeded accounts: the runner

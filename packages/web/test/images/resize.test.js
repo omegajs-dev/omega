@@ -4,6 +4,7 @@
  *     webp), quality 80, upscaling allowed so every variant name exists
  *   - gif/svg (and the favicon dir) ship verbatim, byte-identical
  *   - a picture keeps its name, an ending in capitals included, from the cache too
+ *   - a photo saved lying down, with the note that turns it, ships upright
  *   - content-addressed cache: byte-identical on a warm rerun, stale entries pruned
  *   - a file sharp can't decode warns and stays verbatim, never a failed build
  *   - devImageFallback: dev rewrites missing variant URLs to the original
@@ -17,6 +18,7 @@ const {
 } = require('@omega.js/web/test');
 const sharp = require('sharp');
 const jetpack = require('fs-jetpack');
+const yaml = require('js-yaml');
 const { processImages, devImageFallback } = require('../../dist/imagemin.js');
 const { CLIENT_ENTRY } = require('../lib/web-target.js');
 
@@ -105,6 +107,23 @@ describe('imagemin', () => {
     assert.strictEqual(meta.format, 'jpeg');
   });
 
+  test('imagemin: a photo saved lying down with the note that turns it stands upright in every size', async () => {
+    const base = mkTmp('omega-imagemin-turned-');
+    const turned = path.join(base, 'images');
+    await sharp({ create: { width: 1200, height: 800, channels: 3, background: { r: 90, g: 90, b: 200 } } })
+      .withMetadata({ orientation: 6 }).jpeg().toFile(path.join(jetpack.dir(turned).path(), 'phone.jpg'));
+
+    await processImages({ imagesDir: turned, cacheDir: path.join(base, 'cache') });
+
+    const sizes = {};
+    for (const name of ['phone.jpg', 'phone.webp', 'phone-320px.jpg', 'phone-320px.webp']) {
+      const { width, height, orientation } = await sharp(path.join(turned, name)).metadata();
+      sizes[name] = { width, height, orientation };
+    }
+    const [full, phone] = [{ width: 800, height: 1200, orientation: undefined }, { width: 320, height: 480, orientation: undefined }];
+    assert.deepStrictEqual(sizes, { 'phone.jpg': full, 'phone.webp': full, 'phone-320px.jpg': phone, 'phone-320px.webp': phone });
+  });
+
   test('imagemin: gif/svg and the favicon dir ship verbatim, byte-identical', () => {
     for (const rel of ['anim.gif', 'icon.svg', path.join('favicon', 'favicon-32x32.png')]) {
       assert.deepStrictEqual(jetpack.read(path.join(imagesDir, rel), 'buffer'), jetpack.read(path.join(sourceDir, rel), 'buffer'), `${rel} untouched`);
@@ -122,6 +141,20 @@ describe('imagemin', () => {
     assert.strictEqual(rerun.pruned, 0);
     assert.deepStrictEqual(jetpack.read(path.join(imagesDir, 'hero-320px.jpg'), 'buffer'), firstHero320, 'cache round-trip is byte-identical');
     assert.deepStrictEqual(shippedUpper(), UPPER, 'a cached picture ships under its own name');
+  });
+
+  // GitHub saves a cache under a new key alone, so a key without the version would encode every picture at each build
+  test('imagemin: the build workflow keeps the cache under the version of the picture format', () => {
+    const { FORMAT_VERSION } = require('../../dist/imagemin.js');
+    const { scaffoldDefaults } = require('../../dist/scaffold.js');
+    const site = mkTmp('omega-imagemin-workflow-');
+    scaffoldDefaults({ outputDir: site, logger: { log() {}, warn() {}, error() {} } });
+    const { steps } = yaml.load(fs.readFileSync(path.join(site, '.github', 'workflows', 'build.yml'), 'utf8')).jobs.build;
+    const { key, 'restore-keys': restoreKeys } = steps.map((step) => step.with || {}).find(({ path: cached }) => String(cached).endsWith('/cache/imagemin'));
+
+    assert.ok(Number.isInteger(FORMAT_VERSION), `the version is ${FORMAT_VERSION}`);
+    assert.strictEqual(key, `omega-imagemin-v${FORMAT_VERSION}-\${{ hashFiles('src/assets/images/**') }}`);
+    assert.strictEqual(restoreKeys.trim(), `omega-imagemin-v${FORMAT_VERSION}-`);
   });
 
   test('imagemin: deleted sources prune their cache entries', async () => {

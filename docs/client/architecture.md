@@ -30,6 +30,7 @@ export default async ({ omega, options }) => {
 │   └── modules/               # Feature modules
 │       ├── activity.js        # The one request after a sign-in or a sign-up, and the terms check
 │       ├── analytics.js       # Runtime event tracking (@omega.js/analytics core)
+│       ├── appearance.js      # The one rule for a light or a dark page, on every surface
 │       ├── auth.js            # Firebase Auth, and the account the page follows: auth.user, getUser, listen, signIn, signOut
 │       ├── bindings.js        # Reactive DOM data binding
 │       ├── chat.js            # The brand's chat widget, told who is signed in by the account listener

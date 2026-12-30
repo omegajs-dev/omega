@@ -23,14 +23,14 @@ const UID = 'brand-merge-user';
 async function seedUser(env) {
   await env.withSecurityRulesDisabled(async (context) => {
     await context.firestore().doc(`users/${UID}`).set({
-      auth: { uid: UID, email: `${UID}@test.com` },
+      auth: { uid: UID, email: `${UID}@example.com` },
       roles: {},
       xp: { total: 0 },
       streak: { days: 0 },
     });
   });
 
-  return env.authenticatedContext(UID, { email: `${UID}@test.com` }).firestore();
+  return env.authenticatedContext(UID, { email: `${UID}@example.com` }).firestore();
 }
 
 /**

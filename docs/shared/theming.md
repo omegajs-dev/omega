@@ -16,7 +16,7 @@ its quality hook fires on every stylesheet edit (contrast, focus, and reduced-mo
    - The categorical ramp, `chart-1` to `chart-6`: series 1 rides the accent, the rest are CVD-validated muted hues, the cool half before the warm.
    - Shadows (`shadow-1`, `shadow-2`), shape (`radius-xs/s/m/l/xl`) and motion (`speed`, `speed-slow`, `speed-first-paint`, `ease`).
    - The type slots: `font-ui`, `font-serif`, `font-mono`, plus the pairing slots `font-marketing` and `font-display`.
-   - Light and dark values ship together: OS preference carries via `@media (prefers-color-scheme: dark)`, and the `data-bs-theme` stamp (core/js/core/appearance.js) beats it in both directions.
+   - Light and dark values ship together: OS preference carries via `@media (prefers-color-scheme: dark)`, and the `data-bs-theme` stamp beats it in both directions. The one rule that writes the stamp, on every surface, is [@omega.js/client's](../client/modules.md#the-look-of-a-page-appearancejs).
 2. **Mechanics** — `core/css/shell/_index.scss` (the `.omega-shell` app
    chrome: 264px sidebar / 68px rail / 60px topbar, drawer under 1200px; the
    rail clips nothing — its nav scrolls inside the `__sidebar-scroll` region
@@ -344,7 +344,8 @@ Rule for classy authors: app/auth vocabulary partials MUST stay token-pure
   - The gaps of a row are no wider than `gx-4` on a phone: `row gx-4 gx-md-5 gy-5`, never `g-5`.
   - A grid or flex item that holds a cut-off text (`text-truncate`) or a long word has `min-width: 0`, or the text pushes the page wide.
   - A row's second text may wrap: give `.omega-rowlist__meta` no `flex-shrink: 0`.
-- **A home page that opens with a colored band of its own** marks that `<section>` with `data-omega-first-paint`. Its rules are then in the first paint, and its reveals start as the page is read.
+- **A home page that opens with a colored band of its own** marks that `<section>` with `data-omega-first-paint`. Its reveals then start as the page is read.
+  - Its rules are in the first paint too when the band stands in a template folder: `_layouts`, `_sections`, `_components` or `_includes`. One written straight into a page under `src/pages/` is not read for that.
 
 ## Content-page vocabulary (default pages + blueprints)
 

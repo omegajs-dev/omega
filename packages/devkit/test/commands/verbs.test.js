@@ -8,7 +8,7 @@ const { describe, test } = require('@omega.js/devkit/test');
 const fs = require('fs');
 const path = require('path');
 
-const { VERBS, TARGET_ORDER, SCOPES, FANOUTS, tokensOf, findVerb, verbOf, isReadOnlyVerb, verbEnvironment } = require('../../src/verbs.js');
+const { VERBS, TARGET_ORDER, SCOPES, FANOUTS, tokensOf, findVerb, verbOf, skipsBootSteps, verbEnvironment } = require('../../src/verbs.js');
 
 const PACKAGES = path.join(__dirname, '..', '..', '..');
 const FIELDS = ['name', 'aliases', 'scope', 'owners', 'fanout', 'order', 'dryRun', 'readOnly', 'paths'];
@@ -134,20 +134,20 @@ describe('verbs', () => {
     for (const name of ['onboard', 'manage', 'deploy']) assert.strictEqual(findVerb(name).readOnly, false, name);
   });
 
-  test('verbs: migrate reads only on its row, and an invocation carrying --execute writes', () => {
+  test('skipsBootSteps: an invocation that reads only, by any token of its verb and past a leading flag, and migrate --execute writes', () => {
     assert.strictEqual(findVerb('migrate').readOnly, true);
-    for (const args of [['migrate'], ['-m'], ['--migrate'], ['migration', '--target=web'], ['status'], ['status', '--json']]) {
-      assert.strictEqual(isReadOnlyVerb(args), true, args.join(' '));
+    for (const args of [['migrate'], ['-m'], ['--migrate'], ['migration', '--target=web'], ['--target=web', 'migrate'], ['status'], ['status', '--json']]) {
+      assert.strictEqual(skipsBootSteps(args), true, args.join(' '));
     }
-    for (const args of [['migrate', '--execute'], ['manage'], ['deploy'], []]) {
-      assert.strictEqual(isReadOnlyVerb(args), false, args.join(' ') || 'no args');
+    for (const args of [['migrate', '--execute'], ['--target=web', 'migrate', '--execute'], ['manage'], ['deploy'], []]) {
+      assert.strictEqual(skipsBootSteps(args), false, args.join(' ') || 'no args');
     }
   });
 
-  test('verbs: the read-only check reads the verb where the dispatcher does, past a leading flag', () => {
-    assert.strictEqual(isReadOnlyVerb(['--target=web', 'migrate']), true);
-    assert.strictEqual(isReadOnlyVerb(['--target=web', 'migrate', '--execute']), false);
-    assert.strictEqual(isReadOnlyVerb(['-m']), true);
+  test('skipsBootSteps: a verb a commit waits for, which writes all the same, and not the one a push starts', () => {
+    assert.strictEqual(findVerb('shrink').readOnly, false);
+    for (const args of [['shrink'], ['shrink', '--index=x']]) assert.strictEqual(skipsBootSteps(args), true, args.join(' '));
+    assert.strictEqual(skipsBootSteps(['snapshot']), false);
   });
 
   test('verbOf: --help wins over a positional, then the positional, then a flag alias', () => {

@@ -105,6 +105,7 @@ const ACCOUNT_KEYS = {
     group:       'github',
     secret:      true,
     required:    false,
+    deployReads: true,
     delivery:    { web: 'ci', backend: 'env', desktop: 'ci', extension: 'ci' },
     service:     'GitHub',
     signIn:      { run: 'gh auth login', add: 'gh auth refresh -h github.com -s <permission>', store: 'GH_CONFIG_DIR' },

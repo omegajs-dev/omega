@@ -5,6 +5,37 @@
 
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
+const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
+const { ownFirestore } = require('../../lib/_own-firestore.js');
+const { ownOmega } = require('../../lib/_own-omega.js');
+const { buildUser, callHandler } = require('../../lib/_route-harness.js');
+const { paidSubscription, requestReturning, subscriberDocs, withChargebeeRequest } = require('../../lib/_webhook-harness.js');
+
+const portal = loadHandler(require.resolve('../../../dist/omega/routes/payments/portal/post.js'));
+
+// Chargebee is a cloud, so the case answers for it and reads what it was asked
+describe('Payment portal endpoint: a plan given by hand after one bought at Chargebee', () => {
+  test('opens-the-portal-of-the-customer-by-the-number-the-order-holds', async () => {
+    const bought = paidSubscription({ resourceId: 'cb_sub_1', orderId: 'order-1', provider: 'chargebee' });
+    const docs = subscriberDocs({ uid: 'ada', orderId: 'order-1', resourceId: 'cb_sub_1', provider: 'chargebee', subscription: { ...bought, status: 'cancelled' } });
+    // The record keeps the service and the order, and no number to charge
+    docs['users/ada'].subscription = { ...bought, payment: { ...bought.payment, resourceId: null } };
+    const own = await ownFirestore({ docs, authUids: ['ada'] });
+    const calls = [];
+    const request = requestReturning({
+      '/subscriptions/cb_sub_1': { subscription: { id: 'cb_sub_1', customer_id: 'cb_customer_1' } },
+      '/portal_sessions': { portal_session: { access_url: 'https://portal.example/session-1' } },
+    }, calls, { provider: 'chargebee' });
+
+    const sent = await withChargebeeRequest(request, () => callHandler({
+      omega: ownOmega({ admin: own.admin }), handler: portal, functionName: 'payments-portal', user: buildUser(docs['users/ada']), data: {},
+    }));
+
+    assert.deepStrictEqual([sent.code, sent.body.url], [200, 'https://portal.example/session-1'], JSON.stringify(sent.body));
+    assert.strictEqual(calls.find(({ endpoint }) => endpoint === '/portal_sessions').options.body.customer.id, 'cb_customer_1');
+  });
+});
+
 describe('Payment portal endpoint: validation errors', () => {
   test('rejects-unauthenticated', async () => {
     const { http } = await emulator();

@@ -10,7 +10,7 @@
  * `new User()` is the signed-out user: `authenticated` false, `plan` basic.
  */
 const resolveAccount = require('./resolve-account.js');
-const { resolveSubscription } = require('./subscription.js');
+const { isCharged, resolveSubscription } = require('./subscription.js');
 const { resolveProfile } = require('./profile.js');
 
 /**
@@ -110,6 +110,11 @@ class User {
   /** True when the user has ever paid (a payment start date exists). */
   get everPaid() {
     return this.#resolved.everPaid;
+  }
+
+  /** True while a payment service will still take money for the plan. */
+  get charged() {
+    return isCharged(this.subscription);
   }
 
   /** True once the person agreed to the terms, and for a service's account. */

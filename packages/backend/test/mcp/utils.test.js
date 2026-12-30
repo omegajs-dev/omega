@@ -434,7 +434,9 @@ export default [
 
   test('no built-in tool offers a default read off the request or the environment', async () => {
     assert.strictEqual('default' in builtTool('generate_uuid').inputSchema.properties.namespace, false, 'the uuid namespace is a secret');
-    assert.strictEqual('default' in builtTool('get_subscription').inputSchema.properties.uid, false, 'the uid is the caller\'s');
+    for (const name of ['get_subscription', 'cancel_subscription']) {
+      assert.strictEqual('default' in builtTool(name).inputSchema.properties.uid, false, `${name}: the uid is the caller's`);
+    }
   });
 
   test('create_post requires what its route requires and offers no status', async () => {
@@ -490,6 +492,14 @@ export default [
 
     assert.deepStrictEqual([role, `${method} ${served}`, inputSchema.required], ['admin', 'PUT /omega/admin/users', ['uid']]);
     assert.deepStrictEqual(Object.keys(inputSchema.properties).sort(), ['disabled', 'expires', 'plan', 'roles', 'uid']);
+  });
+
+  // The admin key it is called with has no plan of its own, so the plan it ends is named
+  test('cancel_subscription takes whose plan it ends', async () => {
+    const { properties, required } = builtTool('cancel_subscription').inputSchema;
+
+    assert.deepStrictEqual(Object.keys(properties).sort(), ['confirmed', 'feedback', 'reason', 'skipGuards', 'uid']);
+    assert.deepStrictEqual(required, ['confirmed']);
   });
 
   test('each tool requires what its route refuses without, and nothing more', async () => {

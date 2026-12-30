@@ -198,15 +198,15 @@ describe('ensure-target: the local half every verb runs', () => {
     assert.strictEqual(jetpack.read(path.join(tmp, '.gitignore')), ignoreFile);
   });
 
-  test('deploy precheck: --no-secrets runs no step, a bare deploy runs the four in order', { skip: NO_RECORDED_TOOLS }, async (t) => {
+  test('deploy precheck: --no-secrets runs no step, a bare deploy runs the five in order', { skip: NO_RECORDED_TOOLS }, async (t) => {
     const { projectDir, precheck, ran, env } = deployable();
     Object.assign(env, (await omegaOut(t, projectDir, package.name, { installed: '1.0.0', latest: '1.0.0' })).setting);
 
     assert.deepStrictEqual(await precheck({ secrets: false }), { skipped: 'opt-out' });
     assert.deepStrictEqual(ran(), []);
 
-    assert.deepStrictEqual(await precheck(), { ran: ['omega-release', 'validate-certs', 'provision-repos', 'push-secrets'] });
-    assert.deepStrictEqual(ran().map((call) => call.split(' ').slice(0, 4).join(' ')), [
+    assert.deepStrictEqual(await precheck(), { ran: ['omega-release', 'validate-certs', 'provision-repos', 'push-secrets', 'stale-secrets'] });
+    assert.deepStrictEqual(ran().filter((call) => !call.startsWith('gh secret list ')).map((call) => call.split(' ').slice(0, 4).join(' ')), [
       'gh api repos/acme/staged-brand-releases',
       'gh repo create acme/staged-brand-releases',
       'gh api user',
@@ -240,7 +240,7 @@ describe('ensure-target: the local half every verb runs', () => {
   test('deploy precheck: a registry that does not answer and a refused releases repo only warn', { skip: NO_RECORDED_TOOLS }, async () => {
     const { precheck, lines } = deployable({ 'repo create': { status: 1, stderr: 'HTTP 403: no access' } });
 
-    assert.deepStrictEqual(await precheck(), { ran: ['validate-certs', 'provision-repos', 'push-secrets'] });
+    assert.deepStrictEqual(await precheck(), { ran: ['validate-certs', 'provision-repos', 'push-secrets', 'stale-secrets'] });
     assert.strictEqual(lines.some((line) => line.startsWith('omega-release failed during the deploy precheck (non-fatal)')), true, lines.join('\n'));
     assert.strictEqual(lines.some((line) => line.startsWith('provision-repos: ✗ acme/staged-brand-releases')), true);
   });

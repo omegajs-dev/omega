@@ -15,7 +15,7 @@ outcome (the credential never gates a run).
   - Diff-synced and patched with a LEAF MASK, so Chatsy-owned fields (owner, id, metadata, other settings) survive.
 - **`user`** — the agent owner's subscription set to
   `inbound.chat.providers.chatsy.plan` (Chatsy's Max top tier by default) through the shared
-  owner-plan reconciliation.
+  owner-plan reconciliation. A cancellation of the plan before it is taken back, so the given one never reads as ending.
 
 ## Config
 

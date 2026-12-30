@@ -96,7 +96,8 @@ function recordLines(t) {
  * @param {object} [options.config] - Top-level config keys, each replacing the fixture's whole
  * @param {Object<string, string>} [options.env] - Vars set on its own env
  * @returns {Promise<object>} ownFirestore's answer, `omega`, and `ask({ path, method, body, headers, key })`: one
- *   request, signed in by the account's API key when `key` names one, as `{ status, text, lines, debug }`
+ *   request, signed in by the account's API key when `key` names one, as `{ status, text, code, lines, debug }`, `code` the
+ *   one a route gives a refusal for a page to branch on, undefined for an answer without
  */
 async function ownBackend(t, { docs, config = {}, env = {} } = {}) {
   const own = await ownFirestore({ docs });
@@ -120,12 +121,18 @@ async function ownBackend(t, { docs, config = {}, env = {} } = {}) {
     omega,
     async ask({ key, headers, ...request }) {
       const written = recordLines(t);
-      const { status, text } = await serveOnce(omega.functions.omega_api, {
+      let response;
+      const { status, text } = await serveOnce((req, res) => {
+        response = res;
+        return omega.functions.omega_api(req, res);
+      }, {
         ...request,
         headers: { 'x-forwarded-for': '203.0.113.9', ...(key && { authorization: `Bearer ${key}` }), ...headers },
       });
+      // Not every answer has the header: one the function itself refuses has none
+      const { additional } = JSON.parse(response.getHeader('omega-properties') ?? '{}');
 
-      return { status, text, ...written() };
+      return { status, text, code: additional?.code, ...written() };
     },
   };
 }

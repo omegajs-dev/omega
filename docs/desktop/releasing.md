@@ -101,19 +101,13 @@ npx omega build
 - Validates signing prereqs (`validate-certs`, fatal): an error, such as an expired or unreadable certificate, stops the deploy. A warning does not.
 - Creates the public releases repo, or brings its visibility and description up to date, in one `provision-repos:` line: `created <slug>`, `<slug> already exists`, `<slug> updated: <changes>`, or on a dry run that would write, `⊘ Dry run: would update the releases repo: <changes>`.
 - Pushes the composed `.env` → GitHub Actions secrets over the `gh` CLI (`gh auth login`; a CI run, an empty cascade, or no GitHub remote skips loudly, and a checkout whose `origin` is not the derived source repo refuses on the one drift line, `origin is <slug> but config derives <derived>: fix repo.owner in config/omega.json5 or move the repo`, [#934](https://github.com/omegajs-dev/omega/issues/934)).
+- Deletes each Actions secret there that omega sends for no target, one set by hand too ([the rule](../shared/deploys.md#what-github-keeps-of-your-keys)).
 
 ### The signing files and keys
 
 - **They are set up once for a company, not per app.** The files go to `company/.omega/certificates/apple/`, the passwords and ids to `company/.env` ([signing.md](signing.md#macos-setup)). An app of a brand whose company has them needs nothing here.
 - `GH_TOKEN` goes into the same `.env`, or into the brand's own.
-
-Deploy to push the now-populated secrets to GitHub:
-
-```bash
-npx omega deploy
-```
-
-You should see ✓ for each secret in the output.
+- The next `npx omega deploy` sends them to GitHub, so nobody sets a secret there by hand.
 
 ## Local release (manual, single-platform)
 

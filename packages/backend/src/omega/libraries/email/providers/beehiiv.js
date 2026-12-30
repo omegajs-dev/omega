@@ -402,7 +402,7 @@ async function resolveSegmentIds() {
       _segmentIdCache[segment.name] = segment.id;
     }
 
-    console.log(`Beehiiv resolveSegmentIds: ${Object.keys(_segmentIdCache).length} segments loaded:`, _segmentIdCache);
+    console.log(`Beehiiv resolveSegmentIds: ${Object.keys(_segmentIdCache).length} segments loaded:`, redactTextForLog(_segmentIdCache));
 
     return _segmentIdCache;
   } catch (e) {

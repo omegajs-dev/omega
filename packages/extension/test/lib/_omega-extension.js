@@ -9,6 +9,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { ownEnv, callPage, evaluateInWorker, SPAWN_TIMEOUT } = require('@omega.js/extension/test');
 const { closeChrome } = require('../../dist/vendor/devkit/test/browser.js');
+const { setMedia } = require('../../dist/vendor/devkit/test/case-page.js');
 const { inProject } = require('../../dist/test/utils/package-project.js');
 const { loadPuppeteer } = require('../../dist/test/runners/helpers.js');
 const { OFFLINE_ARGS } = require('../../dist/vendor/devkit/test/offline-args.js');
@@ -74,7 +75,8 @@ ${top}
 });
 
 /**
- * A scratch target whose strict-JSON `dist/` holds the extension the real `bundle` task built.
+ * A scratch target whose strict-JSON `dist/` holds the extension the real `bundle` task built, and,
+ * when `files` holds a view, the pages the real `html` task made of its views.
  * @param {{url?: string, origin?: string, cloud?: object, ports?: object, top?: string, manifest?: object, environment?: string, isShipped?: boolean, files?: object}} [options] -
  *   The brand's `brand.url` and `cloud`, the local website's address, the `dev.ports` its background talks to, what that
  *   background runs in place of `omega.initialize()`, manifest keys laid over the scratch ones, the environment the build
@@ -92,8 +94,12 @@ async function bundledTarget({ environment = 'testing', isShipped = false, files
     OMEGA_AUDIT_FORCE: isShipped ? 'true' : undefined,
     OMEGA_LICENSE_KEY: undefined,
   });
-  const failure = await inProject(dir, (task) => new Promise((resolve) => task.bundleTask(resolve)), 'gulp/tasks/bundle.js', { env });
-  if (failure) throw failure;
+  const tasks = [['bundle.js', 'bundleTask']];
+  if (Object.keys(files).some((file) => file.startsWith('src/views/'))) tasks.push(['html.js', 'html']);
+  for (const [file, name] of tasks) {
+    const failure = await inProject(dir, (task) => new Promise((resolve) => task[name](resolve)), `gulp/tasks/${file}`, { env });
+    if (failure) throw failure;
+  }
   return dir;
 }
 
@@ -103,8 +109,9 @@ async function bundledTarget({ environment = 'testing', isShipped = false, files
  *   none by default, or `built`, a folder it answered, for a Chrome of a case's own on a build its suite shares
  * @returns {Promise<object>} `inWorker(fn, ...args)` answers what `fn` answers in the live worker, and
  *   `workerLines()` what that worker printed since it started, as `{ type, text }`, `workerConsole()` the same lines with
- *   every object written out, asked for while that worker is up; `openPage(t, context)` opens
- *   a page of case `t`'s own on one of PAGES, whose `run(fn, ...args)` and `console()` do the same there; `visit(t, address)`
+ *   every object written out, asked for while that worker is up; `openPage(t, context, { media })` opens
+ *   a page of case `t`'s own on one of PAGES or a built view (`views/<name>/index`), `media` as `casePage` takes it, whose
+ *   `run(fn, ...args)` and `console()` do the same there and whose `page` is puppeteer's own; `visit(t, address)`
  *   loads a website's page in a tab, served here; `stopWorker(t)` stops the worker as Chrome does an idle one,
  *   and `attachWorker()` attaches the next, once something woke it; `close()` ends Chrome.
  */
@@ -157,11 +164,13 @@ async function omegaExtension({ built = null, ...options } = {}) {
     inWorker: (fn, ...args) => evaluateInWorker(session, loaded.id, `(${fn})(...${JSON.stringify(args)})`),
     workerLines: () => lines.map(({ type, text }) => ({ type, text })),
     workerConsole: () => readLines(session, lines),
-    async openPage(t, context) {
+    async openPage(t, context, { media } = {}) {
       const page = await browser.newPage();
       closeAfter(t, page);
+      if (media) await setMedia(page, media);
       await page.goto(`chrome-extension://${loaded.id}/${context}.html`, { waitUntil: 'load' });
       return {
+        page,
         run: (fn, ...args) => callPage(page, fn, ...args),
         async console() {
           const own = await page.createCDPSession();

@@ -1,6 +1,7 @@
 /**
  * What counts as a tracking mark, for `tracking-marks.test.js`: an issue number,
  * a tag of the old plan board, or a trace of who asked for a thing and when.
+ * And what counts as a real mail address: one at a host somebody could own.
  */
 const { scriptStrings } = require('./convert-suites-ast.js');
 const { commentsIn } = require('./code-comments.js');
@@ -30,6 +31,11 @@ const COMMENT_SHAPES = [
   /\b(?:used to|no longer|before it was|moved to|any ?more|legacy parity)\b/gi,
 ];
 const OWN_LINK = /omegajs-dev\/[\w.-]+\/(?:issues|pull)\//;
+
+// A mail address. None is the user part of a web address, git's sign-in name, a picture's `@2x` or a package of ours.
+const ADDRESS = /(?<!:\/\/[\w.%+:-]*)\b(?!git@)\w[\w.%+'-]*@(?!\dx\.|omega\.js\/)(?:[a-z\d-]+\.)+[a-z]{2,}\b/gi;
+// Its host, when it is kept for samples or mails nobody: Google's robot accounts, GitHub's no-reply addresses.
+const SAFE_HOST = /[@.](?:example\.(?:com|org|net)|example|test|invalid|localhost|local|gserviceaccount\.com|users\.noreply\.github\.com)$/i;
 
 const found = (text, shapes) => shapes.flatMap((shape) => [...text.matchAll(shape)])
   .map((match) => ({ mark: match[0], index: match.index }))
@@ -68,4 +74,12 @@ function marksInComments(file, text) {
   });
 }
 
-module.exports = { marksIn, marksInStrings, marksInFile, marksInComments };
+/** Every mail address at a host somebody could own, as `line address`. The file is read whole; one with a null byte is no text. */
+function realAddressesIn(file, text) {
+  if (text.includes('\0')) return [];
+  return found(text, [ADDRESS])
+    .filter(({ mark }) => !SAFE_HOST.test(mark))
+    .map(({ mark, index }) => `${lineAt(text, index)} ${mark}`);
+}
+
+module.exports = { marksIn, marksInStrings, marksInFile, marksInComments, realAddressesIn };

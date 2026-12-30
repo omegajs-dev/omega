@@ -61,7 +61,6 @@ async function generateSectionImage({ imagePrompt, brand, newsletterConfig, ai, 
         response: 'text',
         maxTokens: 2000,
         temperature: attempt === 0 ? 0.8 : 0.4,
-        moderate: false,
       });
 
       tokens = addTokens(tokens || emptyTokens(), result.tokens);

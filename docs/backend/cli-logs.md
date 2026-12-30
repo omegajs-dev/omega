@@ -5,6 +5,7 @@ Fetch or stream Cloud Function logs from Google Cloud Logging. Requires `gcloud`
 - **The project is the config's `cloud.config.projectId`**, else the one of the Firebase key (the target root, then the brand's `.omega/secrets/`), else the one in `.firebaserc`, else `GCLOUD_PROJECT`.
   - A `demo-` project lives on this computer alone, and so does `demo-project`, the answer when nothing names one. `logs` then says so, names where a project is set, and asks Google nothing.
 - `resolveProjectId` in `src/cli/utils/project-id.js` answers it for the scaffold, `logs`, `serve`, and `auth:*` and `firestore:*` on the emulator.
+- **An error ends the command with exit code 1**: no `gcloud`, no live project, a refused call or an unknown subcommand. A search that finds nothing and a tail you stop end with 0.
 
 > Run every command of this page inside the backend target. At a brand root it takes `--target=<name>`: `npx omega logs:read --target=backend`.
 

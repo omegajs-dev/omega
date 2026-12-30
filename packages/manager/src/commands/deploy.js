@@ -132,7 +132,7 @@ function unseenKey(config, { env }) {
   }
 
   return names.includes(EDGE_KEY)
-    ? `This .env lacks the ${EDGE_KEY} that GitHub holds for ${repo.slug}, and the deploy would take that one along. Run npx omega manage, then deploy again. For a brand that is to have no key: ${deleteAtGitHub(config)}`
+    ? `This .env lacks the ${EDGE_KEY} that GitHub holds for ${repo.slug}. Run npx omega manage, which brings it, then deploy again. For a brand that is to have no key: ${deleteAtGitHub(config)}`
     : null;
 }
 
@@ -148,10 +148,12 @@ function unseenKey(config, { env }) {
  * @returns {Promise<{ name: string, message: string }|null>} As refusedTarget answers.
  */
 async function closingTarget(selected, { brandRoot, env, direct, fetch }) {
-  for (const { name, path: targetDir, target } of selected.filter((entry) => entry.target === 'backend')) {
+  for (const entry of selected.filter(({ target }) => target === 'backend')) {
+    const { name, path: targetDir, target } = entry;
     const { config } = loadConfig(targetDir, target, { environment: 'production', record: false, env });
 
-    if (!enforcesEdgeKey(config)) continue;
+    // This one alone: a server of the brand's own closes nothing, whatever stands beside it
+    if (!enforcesEdgeKey(config, [entry])) continue;
 
     const { values } = composeTargetEnv({ targetDir, target, environment: 'production', env });
     const keys = edgeKeys(values[EDGE_KEY]);
@@ -227,7 +229,8 @@ module.exports = async (options = {}) => {
   // backend keeps its own dist/deploy.log; this file is the one full record.
   attachLogFile(path.join(brandRoot, 'logs', 'deploy.log'), { env });
 
-  const targets = discoverTargets(brandRoot).filter((entry) => entry.target || entry.custom);
+  // PRODUCTION, like every config this command judges: a deploy is that lane
+  const targets = discoverTargets(brandRoot, { env, environment: 'production' }).filter((entry) => entry.target || entry.custom);
   const { selected } = selectTargets({ targets, target: options[PICKER_FLAG] });
 
   if (selected.length === 0) {

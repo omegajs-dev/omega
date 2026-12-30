@@ -444,10 +444,13 @@ const FIELDS = {
   user_attribution_utm_source:           { display: 'UTM Source', source: 'user', path: 'attribution.last.tags.utm_source', type: 'text' },
 };
 
-// The SSOT of every marketing segment: OMEGA creates each one in every provider
-// not on its optional `skip` list (the manager's ensure/segments.js), and the backend
-// resolves a key to the provider's id at runtime. A condition is a 'field' (from
-// FIELDS above) or 'engagement' (the provider's own open and click tracking).
+// Where a test campaign goes on a test run: nobody can own its host, so it mails nobody
+const TEST_ADDRESS = '_test-campaign@example.com';
+
+// The SSOT of every marketing segment, read through segmentsOf(). A condition is a 'field'
+// (from FIELDS above), an 'engagement' (the provider's own open and click tracking) or a
+// 'contact' (the address itself); one with a `source` and a `path` has its value there, as
+// a field has. OMEGA makes each one in every provider not on its optional `skip` list.
 const SEGMENTS = {
   // Subscription
   subscription_free:          { display: 'Free Users', conditions: [{ field: 'user_subscription_plan', op: '==', value: 'basic' }] },
@@ -475,9 +478,50 @@ const SEGMENTS = {
   engagement_inactive_5m:     { display: 'Inactive 5+ Months', conditions: [{ type: 'engagement', op: 'not_opened_or_clicked', value: '150d' }, { type: 'engagement', op: 'received_gte', value: '5' }, { field: 'user_metadata_signup_date', op: 'not_within', value: '150d' }] },
   engagement_inactive_6m:     { display: 'Inactive 6+ Months', conditions: [{ type: 'engagement', op: 'not_opened_or_clicked', value: '180d' }, { type: 'engagement', op: 'received_gte', value: '5' }, { field: 'user_metadata_signup_date', op: 'not_within', value: '180d' }] },
 
-  // Test
-  test_admin:                 { display: 'Test Admin', conditions: [{ type: 'contact', op: 'email_is', value: 'hello@itwcreativeworks.com' }] },
+  // Test. Brands share one SendGrid account, so a test campaign makes its own segment there
+  test_admin:                 { display: 'Test Admin', conditions: [{ type: 'contact', op: 'email_is', source: 'config', path: 'brand.contact.email' }], skip: ['sendgrid'] },
 };
+
+/**
+ * Every marketing segment as one brand has it. A value from the brand's config, in small
+ * letters, is part of the segment's name, so a changed value is a segment that is missing.
+ *
+ * @param {object} config - omega.config, or the manager's brand config
+ * @returns {object[]} `{ key, name, display, conditions, logic, skip }` each, every condition
+ *   with its `value`; a segment whose value the config does not hold is left out
+ */
+function segmentsOf(config) {
+  return Object.entries(SEGMENTS).flatMap(([key, { display, conditions, logic = 'and', skip = [] }]) => {
+    const valued = conditions.map((condition) => (condition.source === 'config'
+      ? { ...condition, value: _.get(config, condition.path)?.toLowerCase() }
+      : condition));
+    const own = valued.filter((condition) => condition.source === 'config').map((condition) => condition.value);
+
+    return own.every(Boolean) ? [{ key, name: [key, ...own].join(' '), display, conditions: valued, logic, skip }] : [];
+  });
+}
+
+/**
+ * One of omega's segments as the brand has it.
+ *
+ * @param {string} key - A key of omega's
+ * @param {object} config - omega.config
+ * @returns {object|undefined} segmentsOf()'s entry; none when the config lacks its value
+ */
+function segmentOf(key, config) {
+  return segmentsOf(config).find((segment) => segment.key === key);
+}
+
+/**
+ * The name a provider lists a segment under, by the key a campaign names it with.
+ *
+ * @param {string} key - A key of omega's, or the name of a segment a person made
+ * @param {object} config - omega.config
+ * @returns {string|null} What a person typed as it is; null for a key of omega's the brand has no segment for
+ */
+function segmentName(key, config) {
+  return Object.hasOwn(SEGMENTS, key) ? segmentOf(key, config)?.name || null : key;
+}
 
 // The start every temporary campaign segment name shares, whatever its brand
 const TEMP_SEGMENT_START = '__temp_';
@@ -606,7 +650,10 @@ module.exports = {
   SENDERS,
   senderFrom,
   FIELDS,
-  SEGMENTS,
+  TEST_ADDRESS,
+  segmentsOf,
+  segmentOf,
+  segmentName,
   TEMP_SEGMENT_START,
   tempSegmentPrefix,
   isTempSegmentOf,

@@ -113,13 +113,16 @@ function detectSubscriptionTransition(before, after, eventType, options) {
     return 'payment-failed';
   }
 
-  // 5. payment-recovered: suspended → active
-  if (beforeStatus === 'suspended' && afterStatus === 'active') {
+  const isNewlyPending = !before?.cancellation?.pending && !!after.cancellation?.pending;
+
+  // 5. payment-recovered: suspended → active. One that comes back with a cancellation newly
+  // pending was cancelled with paid time left, and no payment went through
+  if (beforeStatus === 'suspended' && afterStatus === 'active' && !isNewlyPending) {
     return 'payment-recovered';
   }
 
-  // 6. cancellation-requested: pending flips from false → true while still active
-  if (afterStatus === 'active' && !before?.cancellation?.pending && after.cancellation?.pending) {
+  // 6. cancellation-requested: pending flips from false → true and the plan is active
+  if (afterStatus === 'active' && isNewlyPending) {
     return 'cancellation-requested';
   }
 

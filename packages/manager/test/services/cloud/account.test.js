@@ -217,7 +217,7 @@ describe('account', () => {
 
   test('account: passwordEnvVar maps an email to its OMEGA_ACCOUNT_PASSWORD__* pin', () => {
     assert.strictEqual(passwordEnvVar('support@acme.com'), 'OMEGA_ACCOUNT_PASSWORD__SUPPORT_ACME_COM');
-    assert.strictEqual(passwordEnvVar('ian.wiedenman@gmail.com'), 'OMEGA_ACCOUNT_PASSWORD__IAN_WIEDENMAN_GMAIL_COM');
+    assert.strictEqual(passwordEnvVar('ada.lovelace@example.com'), 'OMEGA_ACCOUNT_PASSWORD__ADA_LOVELACE_EXAMPLE_COM');
   });
 
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
@@ -678,6 +678,25 @@ describe('account', () => {
         subscription: { product: { id: 'pro', name: 'Pro' }, status: 'active', trial: { days: 14 } },
       });
     });
+
+    // Its last day is the old plan's, so with the cancellation left on it a sweep would end the given one then
+    const LAST_DAY = { timestampUNIX: 1893456000 };
+    for (const [what, state, left] of [
+      ['has ended', { status: 'cancelled' }, {}],
+      ['is cancelled with time left', { status: 'active', cancellation: { pending: true, date: LAST_DAY } }, { cancellation: { pending: false, date: LAST_DAY } }],
+    ]) {
+      test(`account: an admin whose paid plan ${what} is not charged for the plan they are given, and still counts as one who has paid`, async (t) => {
+        const payment = { provider: 'stripe', resourceId: 'sub_1', startDate: { timestampUNIX: 1768392000 } };
+        const { project } = await stage(t, {
+          doc: { roles: { admin: true }, subscription: { product: { id: 'plus', name: 'Plus' }, ...state, payment } },
+        });
+
+        await runService(brandConfig(), { project });
+
+        const { subscription } = await project.read(USER_PATH);
+        assert.deepStrictEqual(subscription, { product: { id: 'pro', name: 'Pro' }, status: 'active', ...left, payment: { ...payment, resourceId: null } });
+      });
+    }
 
     test('account: no payment products manages only the role: no write when converged', async (t) => {
       const { project } = await stage(t, { doc: { roles: { admin: true } } });

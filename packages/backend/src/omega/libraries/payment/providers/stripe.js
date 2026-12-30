@@ -8,7 +8,6 @@ const assertRefundLinkage = require('../refund-linkage.js');
 const { toProduct, productById, unresolvedProduct, resolveCharge, resolveSubscriptionCharge } = require('../products.js');
 const { envReader, instanceEnv } = require('../../env.js');
 const assertLicensedPayments = require('../license.js');
-const isAlreadyGone = require('../provider-errors.js');
 const namingResource = require('../naming-resource.js');
 const { redactTextForLog } = require('../../../helpers/log-redaction.js');
 
@@ -290,6 +289,23 @@ const Stripe = {
   },
 
   /**
+   * How a raw Stripe subscription stands: the two fields of the unified shape that need no
+   * product of the config
+   * @returns {{ status: string, cancellation: { pending: boolean, date: object } }}
+   */
+  toStanding(rawSubscription) {
+    return { status: resolveStatus(rawSubscription), cancellation: resolveCancellation(rawSubscription) };
+  },
+
+  /**
+   * The term a raw Stripe subscription is in, by which a cancel ends it now or on its last day
+   * @returns {{ trial: object, expires: object }} As the unified shape has them
+   */
+  toTerm(rawSubscription) {
+    return { trial: resolveTrial(rawSubscription), expires: resolveExpires(rawSubscription) };
+  },
+
+  /**
    * Transform a raw Stripe subscription object into the unified subscription shape
    * This produces the exact same object stored in users/{uid}.subscription
    *
@@ -305,11 +321,8 @@ const Stripe = {
     options = options || {};
     const config = options.config || {};
 
-    // Resolve status
-    const status = resolveStatus(rawSubscription);
-
-    // Resolve cancellation
-    const cancellation = resolveCancellation(rawSubscription);
+    // Resolve status and cancellation
+    const { status, cancellation } = Stripe.toStanding(rawSubscription);
 
     // Resolve trial
     const trial = resolveTrial(rawSubscription);
@@ -466,7 +479,8 @@ const Stripe = {
       ctx.log(`Stripe coupon exists: ${couponId}`);
       return couponId;
     } catch (e) {
-      if (!isAlreadyGone(e)) {
+      // Not isAlreadyGone(): a coupon only the other mode has is made in this one like any other
+      if (e.code !== 'resource_missing') {
         throw e;
       }
     }
@@ -624,13 +638,16 @@ function resolveStatus(raw) {
 
 /**
  * Resolve cancellation state from Stripe subscription
- * Handles cancel_at_period_end for pending cancellations
+ * Handles cancel_at_period_end for pending cancellations, and an end date alone, which newer
+ * subscriptions are cancelled by
  */
 function resolveCancellation(raw) {
-  // Pending cancellation: active but set to cancel at period end
-  if (raw.cancel_at_period_end) {
-    const periodEnd = raw.items?.data?.[0]?.current_period_end || 0;
+  const periodEnd = raw.items?.data?.[0]?.current_period_end || 0;
+  // A date past the paid period is no cancellation yet: Stripe charges until then
+  const endsInPeriod = !!raw.cancel_at && raw.cancel_at <= periodEnd && resolveStatus(raw) !== 'cancelled';
 
+  // Pending cancellation: active but set to cancel at period end
+  if (raw.cancel_at_period_end || endsInPeriod) {
     return {
       pending: true,
       date: stamp(raw.cancel_at || periodEnd),

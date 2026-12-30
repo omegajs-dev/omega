@@ -7,9 +7,11 @@
  * into the structure generator.
  *
  * Fit scoring is a single AI call (one round-trip for the whole pool), using
- * the provider's own default model unless the config names one.
+ * the provider's own default model unless the config names one. Ahead of it each
+ * source is checked by itself, and a harmful one is left out.
  */
 const { redactTextForLog } = require('../../../../helpers/log-redaction.js');
+const { sourceText } = require('./source-text.js');
 
 const FIT_THRESHOLD = 6; // 0-10 scale; only sources scoring >= this make it through
 
@@ -44,6 +46,7 @@ const FILTER_SCHEMA = {
  * @param {object} args.ai
  * @param {object} args.ctx
  * @returns {Promise<{kept: object[], scores: object[]}>}
+ * @throws {Error} 503 when the sources could not be checked
  */
 async function filterSources({ sources, brand, newsletterConfig, ai, ctx }) {
   if (!sources?.length) {
@@ -54,10 +57,17 @@ async function filterSources({ sources, brand, newsletterConfig, ai, ctx }) {
   const model = newsletterConfig?.model?.filter || ai.defaultModel(provider);
   const startTime = Date.now();
 
-  ctx.log(`Newsletter filter: scoring ${sources.length} sources (provider=${provider} threshold=${FIT_THRESHOLD})`);
+  // Outside the `try` below, whose fallback would send on what could not be checked
+  const harmless = await leaveOutHarmful(sources, { ai, ctx });
+
+  if (!harmless.length) {
+    return { kept: [], scores: [] };
+  }
+
+  ctx.log(`Newsletter filter: scoring ${harmless.length} sources (provider=${provider} threshold=${FIT_THRESHOLD})`);
 
   const systemPrompt = buildSystemPrompt(brand, newsletterConfig);
-  const userPrompt = buildUserPrompt(sources);
+  const userPrompt = buildUserPrompt(harmless);
 
   let scores = [];
   let aiResult = null;
@@ -74,7 +84,6 @@ async function filterSources({ sources, brand, newsletterConfig, ai, ctx }) {
       schema: FILTER_SCHEMA,
       maxTokens: 8000,
       temperature: 0.2,
-      moderate: false,
     });
 
     scores = aiResult.content?.scores || [];
@@ -85,7 +94,7 @@ async function filterSources({ sources, brand, newsletterConfig, ai, ctx }) {
   } catch (e) {
     ctx.error(`Filter failed: ${redactTextForLog(e.message)}. Falling back to no filtering.`);
     return {
-      kept: sources,
+      kept: harmless,
       scores: [],
       meta: { provider, model, durationMs: Date.now() - startTime, error: e.message },
     };
@@ -101,7 +110,7 @@ async function filterSources({ sources, brand, newsletterConfig, ai, ctx }) {
   }
 
   // Keep sources scoring >= threshold; preserve original order
-  const kept = sources.filter((s) => {
+  const kept = harmless.filter((s) => {
     const score = scoreById.get(s.id);
     return score && score.fit >= FIT_THRESHOLD;
   });
@@ -121,6 +130,20 @@ async function filterSources({ sources, brand, newsletterConfig, ai, ctx }) {
       tokens: aiResult?.tokens || null,
     },
   };
+}
+
+/**
+ * The sources that the check finds harmless. Each is asked about by itself, with all that the two
+ * steps after it send of it, so one bad article never stops the newsletter.
+ */
+async function leaveOutHarmful(sources, { ai, ctx }) {
+  const found = await Promise.all(sources.map((source) => ai.isHarmful(`${JSON.stringify(entryOf(source))}\n\n${sourceText(source, 0)}`)));
+
+  sources
+    .filter((source, i) => found[i])
+    .forEach(({ id }) => ctx.log(`Newsletter filter: left out ${id}, the check found it harmful`));
+
+  return sources.filter((source, i) => !found[i]);
 }
 
 function buildSystemPrompt(brand, config) {
@@ -154,18 +177,22 @@ function buildSystemPrompt(brand, config) {
   ].filter(Boolean).join('\n');
 }
 
+// A source's entry in the list the AI scores
+function entryOf(source) {
+  const raw = source.source || {};
+
+  return {
+    id: source.id,
+    from: raw.from || source.from || '',
+    subject: raw.subject || source.subject || '',
+    categories: source.categories || (source.category ? [source.category] : []),
+    preview: (raw.content || '').slice(0, 400).replace(/\s+/g, ' '),
+  };
+}
+
 function buildUserPrompt(sources) {
-  // Hand the AI a JSON array — eliminates ambiguity about what the id is
-  const payload = sources.map((s) => {
-    const raw = s.source || {};
-    return {
-      id: s.id,
-      from: raw.from || s.from || '',
-      subject: raw.subject || s.subject || '',
-      categories: s.categories || (s.category ? [s.category] : []),
-      preview: (raw.content || '').slice(0, 400).replace(/\s+/g, ' '),
-    };
-  });
+  // Hand the AI a JSON array: it leaves no doubt about what the id is
+  const payload = sources.map(entryOf);
 
   return `Score these ${sources.length} sources for brand fit. Return EXACTLY one score per source, using the "id" field verbatim from the input.\n\nInput sources:\n${JSON.stringify(payload, null, 2)}`;
 }

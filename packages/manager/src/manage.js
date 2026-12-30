@@ -14,7 +14,7 @@ const { missingMachineTools, machineToolLine } = require('@omega.js/devkit/machi
 const { unknownLane } = require('@omega.js/devkit/test/unknown-lane');
 
 const { SERVICE_ORDER, BOOT_SERVICES, OPERATIONS } = require('./config.js');
-const { resolveBrandRoot, loadBrand } = require('./lib/brand.js');
+const { resolveBrandRoot, loadBrand, toolTargets } = require('./lib/brand.js');
 const { writeRunOutput } = require('./lib/run-output.js');
 const { formatDuration } = require('./lib/duration.js');
 const { runPreflight, assertFamilyVersions } = require('./lib/preflight.js');
@@ -219,7 +219,7 @@ async function runManage(startDir, options = {}) {
   // leaves it to the dev leg skip, so `omega dev` prints it once. An invalid
   // config is the workspace service's report, so it names no tools.
   if (options.lane !== 'boot' && brand.configErrors.length === 0) {
-    for (const miss of missingMachineTools(targetEntries(brand.config), { execFn: options.execFn, env })) {
+    for (const miss of missingMachineTools(toolTargets(brand.root, targetEntries(brand.config), { env }), { execFn: options.execFn, env })) {
       console.log(`  ${chalk.yellow('⚠')} ${machineToolLine(miss)}`);
     }
   }

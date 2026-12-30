@@ -343,6 +343,29 @@ const Chargebee = {
   },
 
   /**
+   * How a raw Chargebee subscription stands: the two fields of the unified shape that need no
+   * product of the config
+   * @returns {{ status: string, cancellation: { pending: boolean, date: object } }}
+   */
+  toStanding(rawSubscription) {
+    return { status: resolveStatus(rawSubscription), cancellation: resolveCancellation(rawSubscription) };
+  },
+
+  /**
+   * The term a raw Chargebee subscription is in, by which a cancel ends it now or on its last day.
+   * Chargebee keeps a plan whose payment failed `active` and only counts its open invoice, so
+   * `hasPaidTime` says there that the term is not paid.
+   * @returns {{ trial: object, expires: object, hasPaidTime: (boolean|undefined) }} The first two as the unified shape has them
+   */
+  toTerm(rawSubscription) {
+    return {
+      trial: resolveTrial(rawSubscription),
+      expires: resolveExpires(rawSubscription),
+      ...(rawSubscription.due_invoices_count > 0 && { hasPaidTime: false }),
+    };
+  },
+
+  /**
    * Transform a raw Chargebee subscription object into the unified subscription shape
    *
    * @param {object} rawSubscription - Raw Chargebee subscription object
@@ -357,8 +380,7 @@ const Chargebee = {
     options = options || {};
     const config = options.config || {};
 
-    const status = resolveStatus(rawSubscription);
-    const cancellation = resolveCancellation(rawSubscription);
+    const { status, cancellation } = Chargebee.toStanding(rawSubscription);
     const trial = resolveTrial(rawSubscription);
     const frequency = resolveFrequency(rawSubscription);
     const product = resolveProduct(rawSubscription, config);
@@ -601,7 +623,7 @@ function resolveCancellation(raw) {
   if (raw.status === 'non_renewing') {
     return {
       pending: true,
-      date: stamp(raw.current_term_end || 0),
+      date: resolveExpires(raw),
     };
   }
 
@@ -711,10 +733,18 @@ function resolveProduct(raw, config) {
 
 /**
  * Resolve subscription expiration from Chargebee data
- * Uses current_term_end (unix timestamp)
+ * Uses current_term_end (unix timestamp). Chargebee names none before the first paid term, so a
+ * trial ends with its trial_end, also one set to end (non_renewing) or yet to begin (future).
+ * An active plan without its term gets no day: that is a hole in the data, never a trial.
  */
 function resolveExpires(raw) {
-  return stamp(raw.current_term_end || 0);
+  if (raw.status === 'in_trial') {
+    return stamp(raw.trial_end || 0);
+  }
+
+  const mayBeATrial = raw.status === 'non_renewing' || raw.status === 'future';
+
+  return stamp(raw.current_term_end || (mayBeATrial && raw.trial_end) || 0);
 }
 
 /**

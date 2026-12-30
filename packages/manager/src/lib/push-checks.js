@@ -5,22 +5,17 @@
  * once the brand is back on registry versions or turns workkit off.
  * The contract: docs/shared/deploys.md § The push checks of a linked brand.
  */
-const fs = require('node:fs');
 const path = require('node:path');
 const { isDeepStrictEqual } = require('node:util');
-const jetpack = require('fs-jetpack');
 
 const { isPlainObject } = require('@omega.js/config/merge');
 const { CHECKS_REF, checksMessage, findLocalSpecs } = require('@omega.js/devkit/deploy');
-const { readOrigin } = require('@omega.js/devkit/git-remote');
-const { runGit } = require('@omega.js/devkit/push-folder');
-const { shownFile } = require('@omega.js/devkit/typed-path');
 const { writeJson } = require('@omega.js/devkit/write-json');
+const { HOOK_MARK, isOurs, hookFiles, ensureHook, whyForeign, changeLine } = require('./git-hook.js');
 const { readSettings } = require('./settings-file.js');
 
 const SETTINGS_FILE = '.workkit/settings.json';
-// The hook's second line, word for word: how omega knows its own from a brand's that calls omega too
-const HOOK_MARK = '# Written by omega, which rewrites and removes this file: change nothing here.';
+const HOOK_NAME = 'pre-push';
 
 // Git hands the address it pushes to as the second argument, and each ref on a line: `<local ref>
 // <local sha> <remote ref> <remote sha>`. The commit checked out going to a branch is what a check
@@ -63,25 +58,8 @@ const CHECKS_COMMAND = [
 // What that line does, whatever its text: on the branch it finds a commit's snapshot by its message, and unpacks it
 const ENTRY_PARTS = [CHECKS_REF, checksMessage(''), 'git archive'];
 
-const WORDS = { created: ['create', 'Created'], healed: ['heal', 'Healed'], removed: ['remove', 'Removed'] };
 const HOOK_IS = `the pre-push hook that sends the packed omega of each push to ${CHECKS_REF}`;
 const ENTRY_IS = `the ${SETTINGS_FILE} line that installs it on GitHub (commit that file)`;
-
-/** Is this hook file omega's own? */
-const isOurs = (file) => (jetpack.read(file) || '').split('\n')[1] === HOOK_MARK;
-
-/** Is anything at this path? A link to a missing file is, and a write would go through it. */
-const isTaken = (file) => jetpack.inspect(file) !== undefined;
-
-/** Can git start this file? */
-function canRun(file) {
-  try {
-    fs.accessSync(file, fs.constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * The brand's workkit settings: an empty object with no file, and null for a text that is no
@@ -93,51 +71,6 @@ function readWorkkitSettings(file) {
   const { settings } = readSettings(file);
   const hooks = settings?.hooks ?? {};
   return isPlainObject(settings) && isPlainObject(hooks) && Array.isArray(hooks.beforeInstall ?? []) ? settings : null;
-}
-
-/**
- * The two pre-push files that count, each as git resolves it. workkit points `core.hooksPath` at its own
- * folder, whose pre-push ends on the repo's: the folder it saved as the brand's own, else the repo's.
- * @param {string} brandRoot - The brand root, its own repo's toplevel.
- * @param {object} options - `env`, the environment git runs in.
- * @returns {{ own: string, runs: string }|null} `own`, the one in the repo's hooks folder, and `runs`, the
- *   one a push of this brand starts. Null for a repo git cannot read, which pushes nothing.
- */
-function pushHooks(brandRoot, { env }) {
-  const git = (...args) => runGit(args, { cwd: brandRoot, env });
-  const started = (...config) => path.join(git(...config, 'rev-parse', '--path-format=absolute', '--git-path', 'hooks'), 'pre-push');
-
-  try {
-    const own = path.join(git('rev-parse', '--path-format=absolute', '--git-common-dir'), 'hooks', 'pre-push');
-    const runs = started();
-    if (!/[\\/](workflow|workkit)[\\/]githooks[\\/]pre-push$/.test(runs)) return { own, runs };
-
-    const saved = git('config', '--local', '--default', '', '--get', 'workkit.hooksPath');
-    return { own, runs: saved ? started('-c', `core.hooksPath=${saved}`) : own };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Write omega's hook, or take it away. A hook of the brand's own is never touched.
- * @returns {'created'|'healed'|'present'|'removed'|'absent'|'foreign'}
- */
-function ensureHook({ own, runs }, { wanted, dryRun }) {
-  const ours = isOurs(own);
-  if (!wanted) {
-    if (ours && !dryRun) jetpack.remove(own);
-    return ours ? 'removed' : 'absent';
-  }
-
-  if (runs !== own || (!ours && isTaken(own))) return 'foreign';
-  if (ours && jetpack.read(own) === HOOK && canRun(own)) return 'present';
-
-  if (!dryRun) {
-    jetpack.write(own, HOOK);
-    fs.chmodSync(own, 0o755);
-  }
-  return ours ? 'healed' : 'created';
 }
 
 /** Is this entry the runner's line, in any text omega gave it? A line of the brand's own may name the branch too. */
@@ -181,13 +114,13 @@ function ensureEntry(file, settings, { wanted, dryRun }) {
 function ensurePushChecks(brandRoot, { dryRun = false, env = process.env } = {}) {
   const file = path.join(brandRoot, SETTINGS_FILE);
   const settings = readWorkkitSettings(file);
-  // A brand inside another repo has no pushes of its own, and that repo's hooks are not the brand's
-  const hooks = readOrigin({ dir: brandRoot, env }).reason === 'no-git' ? null : pushHooks(brandRoot, { env });
-  if (settings === null) return { hook: hooks && isOurs(hooks.own) ? 'present' : 'absent', entry: 'invalid' };
+  // None for a brand inside another repo, which has no pushes of its own
+  const hook = hookFiles(brandRoot, HOOK_NAME, { env });
+  if (settings === null) return { hook: hook && isOurs(hook.own) ? 'present' : 'absent', entry: 'invalid' };
 
-  const wanted = settings.enabled === true && hooks !== null && findLocalSpecs({ dir: brandRoot }).length > 0;
+  const wanted = settings.enabled === true && hook !== null && findLocalSpecs({ dir: brandRoot }).length > 0;
   return {
-    hook: hooks ? ensureHook(hooks, { wanted, dryRun }) : 'absent',
+    hook: ensureHook(hook, HOOK, { wanted, dryRun }),
     entry: ensureEntry(file, settings, { wanted, dryRun }),
   };
 }
@@ -200,18 +133,12 @@ function ensurePushChecks(brandRoot, { dryRun = false, env = process.env } = {})
  * @returns {{ changes: string[], left: string[] }} What it did, or would do, and what is left to a person.
  */
 function pushChecksLines(brandRoot, { hook, entry }, { dryRun = false, env = process.env } = {}) {
-  const changes = [[hook, HOOK_IS], [entry, ENTRY_IS]]
-    .filter(([state]) => WORDS[state])
-    .map(([state, what]) => `${WORDS[state][dryRun ? 0 : 1]} ${what}`);
+  const changes = [changeLine(hook, HOOK_IS, { dryRun }), changeLine(entry, ENTRY_IS, { dryRun })].filter(Boolean);
 
   const left = [];
   if (hook === 'foreign') {
-    const { runs } = pushHooks(brandRoot, { env });
-    // A folder of the brand's own can hold no pre-push yet
-    const why = isTaken(runs)
-      ? `This brand has a pre-push hook of its own (${shownFile(runs, { env })})`
-      : `This brand keeps its git hooks in ${shownFile(path.dirname(runs), { env })}`;
-    left.push(`${why}, so omega adds none. Run npx omega snapshot for each push, or its checks are red.`);
+    const why = whyForeign(hookFiles(brandRoot, HOOK_NAME, { env }), HOOK_NAME, { verb: 'snapshot', env });
+    if (why) left.push(`${why} Run npx omega snapshot for each push, or its checks are red.`);
   }
   if (entry === 'invalid') {
     left.push(`${SETTINGS_FILE} does not read as workkit's settings (valid JSON, hooks.beforeInstall a list): fix it so omega can keep the push checks there`);

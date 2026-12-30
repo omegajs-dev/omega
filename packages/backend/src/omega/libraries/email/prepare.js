@@ -31,12 +31,49 @@ const {
   DEFAULT_GROUP_KEY,
   SENDERS,
   senderFrom,
+  TEST_ADDRESS,
+  segmentOf,
   sanitizeImagesForEmail,
   encode,
 } = require('./constants.js');
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const { envReader } = require('../env.js');
 const { renderEmail } = require('./generators/lib/mjml-template.js');
+
+/**
+ * The brand's own mail address, as its config spells it.
+ *
+ * @param {object} omega
+ * @returns {string}
+ * @throws {Error} a coded 400 naming the key a brand without one lacks
+ */
+function contactAddress(omega) {
+  const address = omega.config?.brand?.contact?.email;
+
+  if (!address) {
+    throw errorWithCode('Missing brand.contact.email in config/omega.json5', 400);
+  }
+
+  return address;
+}
+
+/**
+ * Where a test campaign goes: the brand's own address, and on a test run a made-up one.
+ *
+ * @param {object} omega
+ * @returns {string} The address in small letters, as the test group holds it
+ * @throws {Error} contactAddress()'s, off a test run
+ */
+function testAddress(omega) {
+  if (omega.isTesting()) {
+    return TEST_ADDRESS;
+  }
+
+  // A brand with none is refused here, so the test group is there to read
+  contactAddress(omega);
+
+  return segmentOf('test_admin', omega.config).conditions[0].value;
+}
 
 /**
  * Resolve brand data with email-safe images (SVG→PNG), plus the RESOLVED
@@ -58,11 +95,7 @@ function resolveBrand(omega) {
   const brand = _.cloneDeep(raw);
   brand.images = sanitizeImagesForEmail(brand.images || {}, brand.url);
 
-  if (!brand.contact?.email) {
-    throw errorWithCode('Missing brand.contact.email in config/omega.json5', 400);
-  }
-
-  const brandDomain = brand.contact.email.split('@')[1];
+  const brandDomain = contactAddress(omega).split('@')[1];
 
   const company = _.cloneDeep(omega.config?.company || {});
   company.images = sanitizeImagesForEmail(company.images || {}, company.url || brand.url);
@@ -312,6 +345,8 @@ async function render({ brand, template, data, utm }) {
 }
 
 module.exports = {
+  contactAddress,
+  testAddress,
   resolveBrand,
   resolveSender,
   renderContent,

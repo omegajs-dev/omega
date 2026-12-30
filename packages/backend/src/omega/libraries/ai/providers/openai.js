@@ -1,12 +1,12 @@
 const crypto = require('crypto');
 const fetch = require('wonderful-fetch');
 const jetpack = require('fs-jetpack');
-const _ = require('lodash');
 const JSON5 = require('json5');
 const path = require('path');
 const { parseJsonReply } = require('@omega.js/devkit/parse-json-reply');
+const { hideKeyInError } = require('../hide-key.js');
 const { emptyTokens, buildTokens, addTokens } = require('../tokens.js');
-const { VALID_PROMPT_ROLES, normalizePrompt } = require('../prompt.js');
+const { VALID_PROMPT_ROLES, normalizePrompt, stringifyContent } = require('../prompt.js');
 const { parseToolArguments } = require('../tool-arguments.js');
 const { createParts } = require('../parts.js');
 const { loadAttachment } = require('./openai-attachment.js');
@@ -17,7 +17,6 @@ const { projectUserForLog, redactTextForLog } = require('../../../helpers/log-re
 
 // Constants
 const DEFAULT_MODEL = 'gpt-5.4-mini';
-const MODERATION_MODEL = 'omni-moderation-latest';
 const IMAGE_DEFAULT_MODEL = 'gpt-image-2';
 
 // OpenAI model pricing table (per 1M tokens)
@@ -362,14 +361,10 @@ OpenAI.prototype.request = function (options) {
   const ctx = self.ctx;
 
   return new Promise(async function(resolve, reject) {
-    // Deep merge options
-    options = _.merge({}, options);
-
-    // Set defaults
+    // Set defaults, on the copy that ai.request() made
     options.model = typeof options.model === 'undefined' ? DEFAULT_MODEL : options.model;
     options.response = typeof options.response === 'undefined' ? undefined : options.response;
     options.timeout = typeof options.timeout === 'undefined' ? 120000 : options.timeout;
-    options.moderate = typeof options.moderate === 'undefined' ? true : options.moderate;
     options.log = typeof options.log === 'undefined' ? false : options.log;
     options.user = options.user || ctx.user;
 
@@ -425,13 +420,13 @@ OpenAI.prototype.request = function (options) {
 
     // Direct-messages mode: a unified messages[] array IS the full conversation, so
     // prompt/message/history are ignored and it maps straight to the Responses API
-    // input (see formatMessages). The last user turn's text still feeds moderation.
+    // input (see formatMessages).
     const useMessages = Array.isArray(options.messages) && options.messages.length > 0;
 
     // The prompt segments (one entry per role) and the user message, sent as they come:
     // normalizeOptions() has read their files and filled their placeholders
     const promptSegments = useMessages ? [] : options.prompt;
-    const message = useMessages ? lastUserText(options.messages) : options.message.content;
+    const message = options.message.content;
     const user = safetyIdentifier(ctx, options.user);
 
     // Log
@@ -441,32 +436,8 @@ OpenAI.prototype.request = function (options) {
     _log('Message', message);
     _log('User', user);
 
-    // Moderate if needed (skipped in direct-messages mode when the last turn
-    // carries no user text — e.g. a tool-result continuation turn)
-    let moderation = null;
-    if (options.moderate && !(useMessages && !message)) {
-      moderation = await makeRequest('moderations', options, self, promptSegments, message, user, _log)
-      .then(async (r) => {
-        // { id, model, results: [{ flagged, categories, category_scores,
-        //   category_applied_input_types }] }
-
-        // Log
-        _log('Moderated', r);
-
-        // Return results
-        return r.results[0];
-      })
-      .catch((e) => e);
-
-      // Check for moderation flag
-      if (moderation?.flagged) {
-        return reject(ctx.report(`This request is inappropriate`, {code: 451}));
-      }
-    }
-
-
     // Make attempt
-    attemptRequest(options, self, promptSegments, message, user, moderation, attempt, ctx, resolve, reject, _log);
+    attemptRequest(options, self, promptSegments, message, user, attempt, ctx, resolve, reject, _log);
   });
 }
 
@@ -487,12 +458,6 @@ OpenAI.prototype.image = function (options) {
   const ctx = self.ctx;
 
   return new Promise(async function (resolve, reject) {
-    options = _.merge({}, options);
-
-    if (!options.prompt) {
-      return reject(ctx.report(`image(): {prompt} is required`, { code: 400 }));
-    }
-
     options.model = options.model || IMAGE_DEFAULT_MODEL;
     options.size = options.size || '1024x1024';
     options.quality = options.quality || 'medium';
@@ -532,7 +497,7 @@ OpenAI.prototype.image = function (options) {
         body: body,
       });
     } catch (e) {
-      return reject(ctx.report(`OpenAI.image() request failed: ${e.message}`, { code: e.code || 500 }));
+      return reject(ctx.report(`OpenAI.image() request failed: ${hideKeyInError(e, self.key).message}`, { code: e.code || 500 }));
     }
 
     if (!data?.data?.length) {
@@ -616,23 +581,13 @@ function resolveSchema(schema, _log) {
   return JSON5.parse(raw);
 }
 
-function formatMessageContent(content, attachments, _log, mode = 'responses', role = 'user') {
+function formatMessageContent(content, attachments, _log, role) {
   const formattedContent = [];
 
   // Format text content
   if (content) {
-    let contentType = 'text';
-
-    if (mode === 'moderations') {
-      contentType = 'text';
-    } else if (role === 'assistant') {
-      contentType = 'output_text';
-    } else {
-      contentType = 'input_text';
-    }
-
     formattedContent.push({
-      type: contentType,
+      type: role === 'assistant' ? 'output_text' : 'input_text',
       text: content,
     });
   }
@@ -653,23 +608,14 @@ function formatMessageContent(content, attachments, _log, mode = 'responses', ro
 
         // Handle image attachments
         if (attachment.type === 'image' && loadedAttachment) {
-          if (mode === 'moderations') {
-            formattedContent.push({
-              type: 'image_url',
-              image_url: {
-                url: loadedAttachment.data
-              }
-            });
-          } else {
-            formattedContent.push({
-              type: 'input_image',
-              image_url: loadedAttachment.data,
-              detail: attachment.detail || 'low',
-            });
-          }
+          formattedContent.push({
+            type: 'input_image',
+            image_url: loadedAttachment.data,
+            detail: attachment.detail || 'low',
+          });
         }
-        // Handle file attachments (only for responses, not moderation)
-        else if (attachment.type === 'file' && loadedAttachment && mode !== 'moderations') {
+        // Handle file attachments
+        else if (attachment.type === 'file' && loadedAttachment) {
           const fileContent = {
             type: 'input_file',
           };
@@ -732,11 +678,10 @@ function formatHistory(options, promptSegments, message, _log) {
   // Format history into new objects (avoid mutating originals which may be persisted by the caller)
   const formatted = history.map((m) => {
     const role = m.role || 'developer';
-    const content = typeof m.content === 'string' ? m.content.trim() : String(m.content || '');
 
     const result = {
       role: role,
-      content: formatMessageContent(content, m.attachments, _log, 'responses', role),
+      content: formatMessageContent(stringifyContent(m.content).trim(), m.attachments, _log, role),
     };
 
     // Log
@@ -752,7 +697,7 @@ function formatHistory(options, promptSegments, message, _log) {
  * Map a unified messages[] array straight to the Responses API input array.
  *
  * Unified turn shapes:
- *   - { role: 'system'|'developer'|'user'|'assistant', content: string }
+ *   - { role: 'system'|'developer'|'user'|'assistant', content: string or a list of blocks }
  *   - { role: 'assistant', content?, toolCalls: [{ id, name, arguments }] }
  *     → message item (if content) + function_call items
  *   - { role: 'tool', toolCallId, content } → function_call_output item
@@ -773,12 +718,12 @@ function formatMessages(messages, _log) {
 
     // Assistant turn with tool calls → message item (if text) + function_call items
     if (m.role === 'assistant' && Array.isArray(m.toolCalls) && m.toolCalls.length) {
-      const text = typeof m.content === 'string' ? m.content.trim() : '';
+      const text = stringifyContent(m.content).trim();
 
       if (text) {
         input.push({
           role: 'assistant',
-          content: formatMessageContent(text, [], _log, 'responses', 'assistant'),
+          content: formatMessageContent(text, [], _log, 'assistant'),
         });
       }
 
@@ -796,21 +741,14 @@ function formatMessages(messages, _log) {
 
     // Plain text turn
     const role = m.role || 'user';
-    const content = typeof m.content === 'string' ? m.content.trim() : String(m.content || '');
 
     input.push({
       role: role,
-      content: formatMessageContent(content, m.attachments, _log, 'responses', role),
+      content: formatMessageContent(stringifyContent(m.content).trim(), m.attachments, _log, role),
     });
   }
 
   return input;
-}
-
-// Last user turn's text — feeds moderation in direct-messages mode
-function lastUserText(messages) {
-  const lastUser = [...messages].reverse().find((m) => m.role === 'user' && typeof m.content === 'string');
-  return lastUser?.content || '';
 }
 
 // Normalized function tools ({ name, description, parameters }) get the
@@ -838,7 +776,7 @@ function normalizeToolChoice(choice) {
   return choice;
 }
 
-function attemptRequest(options, self, promptSegments, message, user, moderation, attempt, ctx, resolve, reject, _log) {
+function attemptRequest(options, self, promptSegments, message, user, attempt, ctx, resolve, reject, _log) {
   const retries = options.retries;
   const triggers = options.retryTriggers;
 
@@ -852,7 +790,7 @@ function attemptRequest(options, self, promptSegments, message, user, moderation
   const parts = options.onPart ? createParts(options) : null;
 
   // Request
-  makeRequest('responses', options, self, promptSegments, message, user, _log, parts)
+  makeRequest(options, self, promptSegments, message, user, _log, parts)
   .then((r) => {
     // { status, incomplete_details,
     //   output: [{ type: 'message', role, content: [{ type: 'output_text', text, annotations }] }],
@@ -907,7 +845,6 @@ function attemptRequest(options, self, promptSegments, message, user, moderation
         output: content,
         content: parsed,
         tokens: tokens,
-        moderation: moderation,
         raw: r,
         toolCalls: toolCalls,
         stopReason: stopReason,
@@ -918,7 +855,7 @@ function attemptRequest(options, self, promptSegments, message, user, moderation
 
       // Retry
       if (attempt.count < retries && triggers.includes('parse')) {
-        return attemptRequest(options, self, promptSegments, message, user, moderation, attempt, ctx, resolve, reject, _log);
+        return attemptRequest(options, self, promptSegments, message, user, attempt, ctx, resolve, reject, _log);
       }
 
       // Return
@@ -940,7 +877,7 @@ function attemptRequest(options, self, promptSegments, message, user, moderation
 
     // Retry
     if (attempt.count < retries && triggers.includes('network')) {
-      return attemptRequest(options, self, promptSegments, message, user, moderation, attempt, ctx, resolve, reject, _log);
+      return attemptRequest(options, self, promptSegments, message, user, attempt, ctx, resolve, reject, _log);
     }
 
     // Return
@@ -949,10 +886,17 @@ function attemptRequest(options, self, promptSegments, message, user, moderation
 }
 
 // `parts` hears the reply as it is written, and has it sent as a stream
-function makeRequest(mode, options, self, promptSegments, message, user, _log, parts = null) {
+function makeRequest(options, self, promptSegments, message, user, _log, parts = null) {
   return new Promise(async function(resolve, reject) {
+    // Format input for the Responses API: direct-messages mode maps the
+    // unified messages[] straight through; legacy mode builds from
+    // prompt segments + history + message
+    const history = Array.isArray(options.messages) && options.messages.length
+      ? formatMessages(options.messages, _log)
+      : formatHistory(options, promptSegments, message, _log);
+
     const request = {
-      url: '',
+      url: 'https://api.openai.com/v1/responses',
       method: 'post',
       response: 'json',
       // response: 'raw',
@@ -963,59 +907,35 @@ function makeRequest(mode, options, self, promptSegments, message, user, _log, p
       headers: {
         'Authorization': `Bearer ${self.key}`,
       },
-      body: {},
-    }
-
-    // Format depending on mode
-    if (mode === 'moderations') {
-      // Format moderation input using shared helper
-      const input = formatMessageContent(message, options.message.attachments, _log, 'moderations');
-
-      // Set request
-      request.url = 'https://api.openai.com/v1/moderations';
-      request.body = {
-        model: MODERATION_MODEL,
-        input: input,
-      }
-    } else if (mode === 'responses') {
-      // Format input for the Responses API — direct-messages mode maps the
-      // unified messages[] straight through; legacy mode builds from
-      // prompt segments + history + message
-      const history = Array.isArray(options.messages) && options.messages.length
-        ? formatMessages(options.messages, _log)
-        : formatHistory(options, promptSegments, message, _log);
-
-      // Set request
-      request.url = 'https://api.openai.com/v1/responses';
-      request.body = {
+      body: {
         model: options.model,
         input: history,
         safety_identifier: user,
         max_output_tokens: options.maxTokens,
         text: resolveFormatting(options),
-      }
+      },
+    }
 
-      // Only include temperature if the model supports it
-      const temperature = resolveTemperature(options);
-      if (temperature !== undefined) {
-        request.body.temperature = temperature;
-      }
+    // Only include temperature if the model supports it
+    const temperature = resolveTemperature(options);
+    if (temperature !== undefined) {
+      request.body.temperature = temperature;
+    }
 
-      // Only include reasoning if the model supports it
-      const reasoning = resolveReasoning(options);
-      if (reasoning) {
-        request.body.reasoning = reasoning;
-      }
+    // Only include reasoning if the model supports it
+    const reasoning = resolveReasoning(options);
+    if (reasoning) {
+      request.body.reasoning = reasoning;
+    }
 
-      // Normalized function tools ({ name, description, parameters }) get the
-      // Responses `type: 'function'` envelope; hosted tools (web_search,
-      // code_interpreter) pass verbatim.
-      if (Array.isArray(options.tools?.list) && options.tools.list.length) {
-        request.body.tools = options.tools.list.map(normalizeToolEntry);
+    // Normalized function tools ({ name, description, parameters }) get the
+    // Responses `type: 'function'` envelope; hosted tools (web_search,
+    // code_interpreter) pass verbatim.
+    if (Array.isArray(options.tools?.list) && options.tools.list.length) {
+      request.body.tools = options.tools.list.map(normalizeToolEntry);
 
-        if (options.tools.choice) {
-          request.body.tool_choice = normalizeToolChoice(options.tools.choice);
-        }
+      if (options.tools.choice) {
+        request.body.tool_choice = normalizeToolChoice(options.tools.choice);
       }
     }
 
@@ -1036,7 +956,7 @@ function makeRequest(mode, options, self, promptSegments, message, user, _log, p
       return resolve(r);
     })
     .catch((e) => {
-      return reject(e);
+      return reject(hideKeyInError(e, self.key));
     })
   });
 }

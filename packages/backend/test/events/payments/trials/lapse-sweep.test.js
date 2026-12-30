@@ -14,7 +14,9 @@ const analytics = require('../../../../dist/omega/events/firestore/payments-webh
 const { loadHandler } = require('../../../../dist/omega/libraries/load-handler.js');
 const sweep = loadHandler(require.resolve('../../../../dist/omega/events/cron/daily/trial-lapse-sweep.js'));
 const TestLib = require('../../../../dist/omega/libraries/payment/providers/test.js');
-const { CONFIG, subscriptionPayload, stripeAccount, withStripe, withPayPalRequest, requestReturning, stamp, trialCandidate } = require('../../../lib/_webhook-harness.js');
+const Chargebee = require('../../../../dist/omega/libraries/payment/providers/chargebee.js');
+const CHARGEBEE_TRIAL = require('../../../fixtures/chargebee/subscription-in-trial.json');
+const { CONFIG, subscriptionPayload, stripeAccount, withStripe, withPayPalRequest, withChargebeeRequest, requestReturning, stamp, trialCandidate } = require('../../../lib/_webhook-harness.js');
 const { ownFirestore } = require('../../../lib/_own-firestore.js');
 const { ownOmega, ownContext } = require('../../../lib/_own-omega.js');
 const assert = require('node:assert/strict');
@@ -313,6 +315,75 @@ describe('Trial-lapse sweep: a PayPal subscription whose plan PayPal no longer h
   });
 });
 
+describe('Trial-lapse sweep: a trial that Chargebee ended', () => {
+  test('is-lapsed-and-reported', async () => {
+    const uid = '_test-trial-lapse-chargebee';
+    const endedUNIX = Math.floor(Date.now() / 1000) - 5 * DAY;
+    const [item] = CHARGEBEE_TRIAL.subscription_items;
+    const trial = { ...CHARGEBEE_TRIAL, trial_start: endedUNIX - 14 * DAY, trial_end: endedUNIX, subscription_items: [{ ...item, item_price_id: 'premium-monthly' }] };
+    // The record as the event of the trial's start wrote it
+    const subscription = Chargebee.toUnifiedSubscription(trial, { config: CONFIG });
+    subscription.payment.updatedBy.date = stamp(trial.trial_start);
+
+    const own = await ownFirestore({ docs: { [`users/${uid}`]: { subscription } }, authUids: [uid] });
+    const omega = ownOmega({ config: CONFIG, admin: own.admin });
+    const request = requestReturning({ [`/subscriptions/${trial.id}`]: { subscription: { ...trial, status: 'cancelled', cancelled_at: endedUNIX } } }, [], { provider: 'chargebee' });
+
+    await withChargebeeRequest(request, () => sweep({ omega, ctx: ownContext(omega).ctx, context: {} }));
+
+    const { status, product, trial: { outcome } } = (await own.read(`users/${uid}`)).subscription;
+    assert.deepStrictEqual([status, product.id, outcome], ['cancelled', 'basic', 'lapsed']);
+    assert.strictEqual(resolveTrialOutcomeConversion(subscription, outcome)?.event, 'trial_lapse');
+  });
+});
+
+describe('Trial-lapse sweep: the order of the trial', () => {
+  const uid = '_test-trial-lapse-order';
+  const orderId = `${uid}-1`;
+  const resourceId = 'sub_test_trial_order';
+  // What omega has of it: a trial that runs
+  const held = order({ id: orderId, owner: uid, productId: 'premium', resourceId, status: 'active', provider: 'stripe' });
+
+  /** Sweep the trial, whose record names the order, with Stripe calling it `status` by now: the project after it. */
+  async function swept(status, docs) {
+    const candidate = trialCandidate('stripe', resourceId, Math.floor(Date.now() / 1000) - 5 * DAY);
+    candidate.subscription.payment.orderId = orderId;
+    const own = await ownFirestore({ docs: { [`users/${uid}`]: candidate, ...docs }, authUids: [uid] });
+    const omega = ownOmega({ config: CONFIG, admin: own.admin });
+    const live = { ...subscriptionPayload({ uid, orderId, resourceId }), status };
+
+    await withStripe(stripeAccount({ subscriptions: [live] }), () => sweep({ omega, ctx: ownContext(omega).ctx, context: {} }));
+
+    return { ...own, subscription: (await own.read(`users/${uid}`)).subscription };
+  }
+
+  test('a-lapse-ends-it-too-and-touches-nothing-else-of-it', async () => {
+    const { read, subscription } = await swept('canceled', { [`payments-orders/${orderId}`]: held });
+    const { date } = subscription.cancellation;
+
+    assert.deepStrictEqual([subscription.trial.outcome, subscription.status], ['lapsed', 'cancelled']);
+    assert.deepStrictEqual(await read(`payments-orders/${orderId}`), {
+      ...held,
+      unified: { ...held.unified, status: 'cancelled', cancellation: { pending: false, date } },
+      metadata: { ...held.metadata, updated: date, updatedBy: { event: { name: 'cron/daily/trial-lapse-sweep', id: null } } },
+    });
+  });
+
+  test('a-conversion-leaves-it-as-it-is', async () => {
+    const { read, subscription } = await swept('active', { [`payments-orders/${orderId}`]: held });
+
+    assert.strictEqual(subscription.trial.outcome, 'converted');
+    assert.deepStrictEqual(await read(`payments-orders/${orderId}`), held);
+  });
+
+  test('a-lapse-makes-none-where-the-one-its-record-names-is-not-there', async () => {
+    const { all, subscription } = await swept('canceled', {});
+
+    assert.strictEqual(subscription.trial.outcome, 'lapsed');
+    assert.deepStrictEqual([...(await all()).keys()], [`users/${uid}`]);
+  });
+});
+
 describe('Trial-lapse sweep: the tracking answer behind a converted trial', () => {
   test('the-ad-platforms-hear-of-it-by-the-answer-on-its-order-and-by-the-persons-own-only-without-an-order', async (t) => {
     const refusal = { trackingConsent: { analytics: false, marketing: false, region: 'opt-in' } };
@@ -392,7 +463,7 @@ describe('Trial-lapse sweep: the end of a run', () => {
  * The purchase record the test provider answers `fetchResource` from — its `unified`
  * status IS what the provider reports for the subscription
  */
-function order({ id, owner, productId, resourceId, status }) {
+function order({ id, owner, productId, resourceId, status, provider = 'test' }) {
   const nowUNIX = Math.floor(Date.now() / 1000);
 
   return {
@@ -400,7 +471,7 @@ function order({ id, owner, productId, resourceId, status }) {
     type: 'subscription',
     owner: owner,
     productId: productId,
-    provider: 'test',
+    provider: provider,
     resourceId: resourceId,
     unified: {
       product: { id: productId },
@@ -408,7 +479,7 @@ function order({ id, owner, productId, resourceId, status }) {
       expires: stamp(nowUNIX + 30 * DAY),
       trial: { claimed: true, expires: stamp(nowUNIX - 5 * DAY) },
       cancellation: { pending: false },
-      payment: { provider: 'test', orderId: id, resourceId: resourceId, frequency: 'monthly' },
+      payment: { provider: provider, orderId: id, resourceId: resourceId, frequency: 'monthly' },
     },
     metadata: {
       created: stamp(nowUNIX - 20 * DAY),

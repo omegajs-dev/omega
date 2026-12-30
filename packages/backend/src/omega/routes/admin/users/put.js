@@ -3,8 +3,9 @@
  *
  * Admin-only. Each field sent does its own thing and nothing else, and every check comes before
  * any write. All of them change the record. `disabled` is `auth.disabled` there, by which the
- * backend refuses the account's key and token, and then the sign-in at Firebase Auth. It answers
- * the account as GET /admin/users reads it. Its params: the schema, schemas/admin/users/put.js.
+ * backend refuses the account's key and token, and then the sign-in at Firebase Auth. Turning off
+ * and the free plan are a 400 while a payment service still charges the account. It answers the
+ * account as GET /admin/users reads it. Its params: the schema, schemas/admin/users/put.js.
  */
 import { stamp } from '@omega.js/client/modules/stamp.js';
 import { isPlainObject } from '@omega.js/config/merge';
@@ -12,6 +13,7 @@ import accounts from '../../../helpers/account.js';
 import { requireAdmin } from '../../../helpers/guards.js';
 import { sentFields } from '../../../helpers/schema.js';
 import { lookUp } from '../../../libraries/look-up.js';
+import { runningPlan } from '../../../libraries/person/may-end.js';
 import { readAccount, ROLES } from './utils.js';
 
 const { FREE_PLAN, givenPlan } = accounts;
@@ -44,6 +46,16 @@ export default async ({ ctx, omega, user, data, analytics }) => {
 
   // The lines from here on name the account acted on, not the admin who acts on it
   ctx = ctx.forUser(uid);
+
+  // Neither ends a plan at the payment service. An admin acts here, on an account of their own
+  // too, so the refusal is never the one that leads a person to their billing page
+  const obstacle = sent.disabled === true || sent.plan === FREE_PLAN.id
+    ? await runningPlan({ ctx, omega, uid, record: account.record, isOwn: false })
+    : null;
+
+  if (obstacle) {
+    return ctx.respond(obstacle.message, { code: 400, additional: { code: obstacle.code } });
+  }
 
   // The admin key is no account, so it has no uid
   const said = `Changed by ${user.auth.uid || 'the admin key'}`;
@@ -191,7 +203,8 @@ function changesOf(sent, account, plans) {
   }
 
   if ('plan' in sent) {
-    const { product, status } = givenPlan(plans.find(({ id }) => id === sent.plan));
+    const current = account.record.subscription;
+    const { product, status, payment, cancellation } = givenPlan(plans.find(({ id }) => id === sent.plan), current);
 
     writes['subscription.product.id'] = product.id;
     writes['subscription.product.name'] = product.name;
@@ -201,6 +214,17 @@ function changesOf(sent, account, plans) {
     // A plan that had ended and is given back changes by its status alone
     if (account.subscriptionStatus && account.subscriptionStatus !== status) {
       changes.push(`status ${account.subscriptionStatus} to ${status}`);
+    }
+
+    // Alone by its path: what says that the person has paid before stays
+    if (payment) {
+      writes['subscription.payment.resourceId'] = payment.resourceId;
+      changes.push(`${current.payment.provider} plan ${current.payment.resourceId} to none`);
+    }
+
+    if (cancellation) {
+      writes['subscription.cancellation.pending'] = cancellation.pending;
+      changes.push('cancellation pending to none');
     }
   }
 

@@ -1,7 +1,7 @@
 /**
  * runDeployPrecheck: the shared runner for `omega deploy`'s NETWORK checks, run
- * before the dispatch. The steps are `omega-release`, which names a newer omega and
- * moves nothing, then each framework's own list.
+ * before the dispatch: `omega-release`, which names a newer omega and moves nothing, each
+ * framework's own list, then `stale-secrets`, which deletes the old keys at GitHub.
  *
  *   - `--no-secrets` (parsed as `secrets: false`) skips the whole precheck.
  *   - A throwing step is a warning and the run continues. A step marked `fatal`
@@ -10,7 +10,9 @@
  *   - A step that answers `failed: [{ key, message }]` (a half publish) failed too.
  *   - A DRY RUN runs the precheck too: each step is a read or a plan under `dryRun`.
  */
-const { failedKeys } = require('./actions-secrets.js');
+const { deleteActionsSecrets, failedKeys } = require('./actions-secrets.js');
+const { dryRunLine } = require('./dry-run.js');
+const { deletedLine, findStaleSecrets, nothingDeletedLine, staleDeed } = require('./stale-secrets.js');
 const { newerRelease, releaseLine } = require('./update.js');
 
 /**
@@ -27,6 +29,24 @@ function releaseStep(framework) {
     },
   };
 }
+
+// The step every target ends with, once its keys are sent: a refused send has stopped the run
+// before it. Not fatal itself, since an old key left at GitHub breaks no deploy
+const STALE_STEP = {
+  name: 'stale-secrets',
+  run: async ({ projectDir, log, warn, dryRun, env }) => {
+    const { repo, stale, kept, reason } = findStaleSecrets({ dir: projectDir, env });
+    if (kept) warn(kept);
+    if (reason) return log(nothingDeletedLine(reason));
+    if (stale.length === 0) return undefined;
+    if (dryRun) return log(dryRunLine(staleDeed({ repo, stale })));
+
+    const { deleted, failed } = deleteActionsSecrets({ repo, keys: stale, env });
+    if (deleted.length > 0) log(deletedLine({ repo, stale: deleted }));
+
+    return { failed };
+  },
+};
 
 /**
  * @param {object} input
@@ -50,7 +70,7 @@ async function runDeployPrecheck({ projectDir, framework, options, logger, steps
   const warn = (line) => logger.warn(line);
   const ran = [];
 
-  for (const step of [releaseStep(framework), ...steps]) {
+  for (const step of [releaseStep(framework), ...steps, STALE_STEP]) {
     try {
       const answer = await step.run({ projectDir, log, warn, dryRun: dryRun === true, env });
       if (answer?.failed?.length) throw new Error(failedKeys(answer.failed));

@@ -170,6 +170,20 @@ const Test = {
   },
 
   /**
+   * How a raw subscription stands: delegates to Stripe's toStanding (same data shape)
+   */
+  toStanding(rawSubscription) {
+    return Stripe.toStanding(rawSubscription);
+  },
+
+  /**
+   * The term a raw subscription is in: delegates to Stripe's toTerm (same data shape)
+   */
+  toTerm(rawSubscription) {
+    return Stripe.toTerm(rawSubscription);
+  },
+
+  /**
    * Transform raw subscription into unified shape
    * Delegates to Stripe's toUnifiedSubscription (same data shape), stamps provider as 'test'
    */

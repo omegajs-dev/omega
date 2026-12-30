@@ -5,6 +5,7 @@
  * Tests the pure function directly — no emulator, no Firestore, no HTTP
  */
 const Chargebee = require('../../../dist/omega/libraries/payment/providers/chargebee.js');
+const isTrialing = require('../../../dist/omega/routes/payments/cancel/_is-trialing.js');
 
 // Chargebee fixtures
 const FIXTURE_ACTIVE = require('../../fixtures/chargebee/subscription-active.json');
@@ -317,6 +318,24 @@ describe('Chargebee toUnifiedSubscription() transformation', () => {
     assert.strictEqual(result.expires.timestampUNIX, 0, 'Missing current_term_end → epoch');
   });
 
+  // Chargebee names no term before the first one that is paid for, so a trial's last day is its end, also when
+  // it is yet to begin or set to end. A term that is missing from a paid plan is a hole in what it sent
+  const OLD_TRIAL = { trial_start: 1695000000, trial_end: 1696000000 };
+  for (const [what, raw, { lastDay, inTrial, endsOn = 0 }] of [
+    ['a-trial-expires-with-its-trial', FIXTURE_TRIAL, { lastDay: FIXTURE_TRIAL.trial_end, inTrial: true }],
+    ['a-trial-that-is-yet-to-begin-does-too', { ...FIXTURE_TRIAL, status: 'future' }, { lastDay: FIXTURE_TRIAL.trial_end, inTrial: true }],
+    ['a-trial-that-is-set-to-end-does-too', { ...FIXTURE_TRIAL, status: 'non_renewing' }, { lastDay: FIXTURE_TRIAL.trial_end, inTrial: true, endsOn: FIXTURE_TRIAL.trial_end }],
+    ['a-plan-paid-after-its-trial-expires-with-its-term', { ...FIXTURE_ACTIVE, ...OLD_TRIAL }, { lastDay: FIXTURE_ACTIVE.current_term_end, inTrial: false }],
+    ['a-plan-paid-after-its-trial-that-is-set-to-end-does-too', { ...FIXTURE_NON_RENEWING, ...OLD_TRIAL }, { lastDay: FIXTURE_NON_RENEWING.current_term_end, inTrial: false, endsOn: FIXTURE_NON_RENEWING.current_term_end }],
+    ['a-plan-paid-after-its-trial-whose-term-is-missing-is-not-back-in-the-trial', { ...FIXTURE_ACTIVE, ...OLD_TRIAL, current_term_end: undefined }, { lastDay: 0, inTrial: false }],
+  ]) {
+    test(what, async () => {
+      const unified = toUnifiedSubscription(raw);
+
+      assert.deepStrictEqual([unified.expires.timestampUNIX, isTrialing(unified), unified.cancellation.date.timestampUNIX], [lastDay, inTrial, endsOn]);
+    });
+  }
+
   test('start-date-from-started-at', async () => {
     const startTimestamp = Math.floor(Date.now() / 1000) - 86400 * 30;
     const result = toUnifiedSubscription({ started_at: startTimestamp });
@@ -506,7 +525,6 @@ describe('Chargebee toUnifiedSubscription() transformation', () => {
       status: 'non_renewing',
       trial_start: now - 86400 * 3,
       trial_end: now + 86400 * 11,
-      current_term_end: now + 86400 * 11,
       started_at: now - 86400 * 3,
       subscription_items: [{ item_price_id: 'somiibo-pro-monthly' }],
     });

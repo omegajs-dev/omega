@@ -89,6 +89,7 @@ auth.user.active                 # Boolean: a paid plan is active (trialing and 
 auth.user.trialing               # Boolean
 auth.user.cancelling             # Boolean
 auth.user.everPaid               # Boolean
+auth.user.charged                # Boolean: a payment service will still take money for the plan
 auth.user.agreed                 # Boolean: agreed to the terms
 auth.user.roles.admin            # Boolean (any stored field reads by its path)
 auth.user.roles.betaTester       # Boolean

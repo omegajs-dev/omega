@@ -6,10 +6,10 @@
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/devkit/test');
 
-const { User, resolveAccount } = require('../../src/index.js');
+const { User, resolveAccount, isCharged } = require('../../src/index.js');
 const { nameWrittenStamps } = require('../lib/written-stamps.js');
 
-const GETTERS = ['authenticated', 'uid', 'email', 'agreed', 'plan', 'active', 'trialing', 'cancelling', 'everPaid'];
+const GETTERS = ['authenticated', 'uid', 'email', 'agreed', 'plan', 'active', 'trialing', 'cancelling', 'everPaid', 'charged'];
 
 // A claimed trial on a paid plan whose cancellation waits for it, ending at `expiresUnix`
 const trialUser = (expiresUnix) => new User({
@@ -159,6 +159,29 @@ describe('user', () => {
       assert.strictEqual(user.trialing, false, status);
       assert.strictEqual(user.cancelling, false, status);
     }
+  });
+
+  // ─── Whether a payment service charges ───
+  for (const [what, charged, subscription] of [
+    ['a plan that runs', true, {}],
+    ['a trial', true, { trial: { claimed: true, expires: { timestampUNIX: Math.floor(Date.now() / 1000) + 86400 } } }],
+    ['a plan whose payment failed', true, { status: 'suspended' }],
+    ['one whose payment failed, with a cancellation pending', true, { status: 'suspended', cancellation: { pending: true } }],
+    ['a plan with a cancellation pending', false, { cancellation: { pending: true } }],
+    ['a cancelled plan', false, { status: 'cancelled' }],
+    ['a plan given by hand, which no payment service knows', false, { payment: {} }],
+    ['the free plan, whatever payment stands beside it', false, { product: { id: 'basic' } }],
+  ]) {
+    test(`charged: ${what} is ${charged}`, () => {
+      const user = new User({ subscription: { product: { id: 'premium' }, status: 'active', payment: { provider: 'stripe', resourceId: 'sub_1' }, ...subscription } });
+
+      assert.strictEqual(user.charged, charged);
+    });
+  }
+
+  test('charged: nobody is charged, and a payment service\'s own answer, which names no product, is read alike', () => {
+    assert.strictEqual(new User().charged, false);
+    assert.strictEqual(isCharged({ status: 'active', cancellation: { pending: false }, payment: { resourceId: 'sub_1' } }), true);
   });
 
   test('the getters follow an in-place mutation of the subscription', () => {

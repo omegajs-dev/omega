@@ -26,8 +26,8 @@ The payment system follows a linear pipeline: **Intent → Webhook → On-Write 
 
 | Outcome | What it means | What the pipeline does |
 |---|---|---|
-| **Not found** | The provider affirmatively does not have the resource (Stripe `resource_missing`/404, a Chargebee 404, a Coinbase Commerce 404, `PayPal API 404`) | **Refuse and acknowledge.** Nothing is written — no subscription, no order, no intent, no conversion. The event doc completes with `refusal` = `{ reason: 'resource-not-found', resourceType, resourceId }` and a loud `RESOURCE NOT FOUND` error naming the provider and the resource. Completed, not failed: no retry could ever turn a resource the provider does not have into one it does, so the ladder is not burned and the provider stops redelivering |
-| **Unreachable** | A timeout, a 5xx, an expired key — the answer exists and this attempt could not read it | **Defer.** The throw marks the doc `failed`, which is what the [retry sweep](#payments-webhooks-retry-state) re-pends: the redelivery IS the reconciliation mechanism. Still nothing is written off the payload |
+| **Not found** | The provider affirmatively does not have the resource (Stripe `resource_missing`/404 with a key of the right mode, a Chargebee 404, a Coinbase Commerce 404, `PayPal API 404`) | **Refuse and acknowledge.** Nothing is written: no subscription, no order, no intent, no conversion. The event doc completes with `refusal` = `{ reason: 'resource-not-found', resourceType, resourceId }` and a loud `RESOURCE NOT FOUND` error naming the provider and the resource. Completed, not failed: no retry could ever turn a resource the provider does not have into one it does, so the ladder is not burned and the provider stops redelivering |
+| **Unreachable** | A timeout, a 5xx, an expired key, a Stripe key of the other mode (`a similar object exists in live mode`): the answer exists and this attempt could not read it | **Defer.** The throw marks the doc `failed`, which is what the [retry sweep](#payments-webhooks-retry-state) re-pends: the redelivery IS the reconciliation mechanism. Still nothing is written off the payload |
 | **Permanent** | No retry can ever make the event processable. Two instances: a Stripe refund envelope carrying no charge id at `data.object.id`, so the lookup can never even be ATTEMPTED; and a resource whose product matches no `config.payment.products` entry ([below](#product-resolution)) | **Fail terminally.** The doc is marked `failed` AND `deadLetter: true` on its FIRST attempt, with a loud `PERMANENT FAILURE` line. The envelope case carries its actual shape (`type=`, `data.object.object=`, `data.object keys=[…]`) in the message; the product case carries `UNRESOLVED PRODUCT` and names the resource and the product it named. Nothing is written for the user or the order. Handing `undefined` to the SDK threw something that is not a 404, so the envelope case used to classify as unreachable and burn the whole ladder ten minutes at a time before dead-lettering something the first attempt already knew was unprocessable ([#536](https://github.com/omegajs-dev/omega/issues/536)) |
 
 The split is one rule for every provider, in `libraries/payment/provider-errors.js` — the same classifier the cancel route and the trial-lapse sweep force-write against — and `libraries/payment/fetch-failure.js` is what every library's lookup throws through — `fetchResource()` and `getRefundDetails()` alike, each naming itself in the message so the failure points at the call that actually missed — so no provider names its own not-found shape twice. Anything unrecognized is unreachable by construction: an unknown error must never be the one that drops an event.
@@ -165,6 +165,25 @@ The seam is real, not theoretical: a QA checkout run locally against the emulato
 - One that names no order cannot be told from a payment of somebody this project never had. It is refused as [above](#a-payment-never-creates-a-user-doc), with the report and the id on its record.
 - **A dispute is worked off as always**, the money given back and the brand mailed. Its record is stored without the person.
 
+### A payment for an account that is turned off
+
+- An account cannot be [turned off](common-operations.md#an-account-that-is-turned-off) while a plan is charged, but a checkout opened before can still be paid. **Such a payment is stored as every other, and reported once**: one error in the log, and at Sentry where the brand has it. Nothing is cancelled and nothing is given back by itself.
+- The report holds the account's id, the payment service, and the numbers of the plan and the order. It holds no address and no name. It says what to do:
+
+| What came in | What the report asks for |
+|---|---|
+| A new plan, a trial, or a first payment the service tries again | End it with "Cancel plan" on the users page |
+| A thing bought once | Give the money back at the payment service, or turn the account on again |
+
+- The two events of one purchase make one report, by the claim that lets one mail go out. The end of a plan is not reported.
+- An account that was turned off with a running plan before omega had this check is reported by nothing. "Cancel plan" stands in its row on the users page.
+
+### A late word about a plan that is over
+
+- **When the record holds another plan by now, one given by hand or bought since, an event of a plan that has ended or is cancelled with time left changes its order alone.** The record stays as it is.
+- A payment of the old plan that fails late changes nothing on the record either, and nobody is mailed about it.
+- The first end of the old plan is mailed and reported, and so is a late refund. A second end is not.
+
 ## 3-Layer Architecture
 
 The payment system is cleanly separated into three independent layers:
@@ -182,11 +201,13 @@ Each provider transforms its raw data into the **same unified shape**. Once data
 
 ## Subscription Statuses
 
-| Status | Meaning | User can delete account? |
+| Status | Meaning | Can the account be deleted? |
 |--------|---------|--------------------------|
-| `active` | Subscription is current and valid (includes trialing) | No (unless `product.id === 'basic'`) |
-| `suspended` | Payment failed (Stripe: `past_due`, `unpaid`) | No |
+| `active` | Subscription is current and valid (includes trialing) | No, while a payment service charges for it. Yes for one that is cancelled with time left or was given by hand |
+| `suspended` | Payment failed (Stripe: `past_due`, `unpaid`) | No, since the service tries the charge again |
 | `cancelled` | Subscription terminated (Stripe: `canceled`, `incomplete`, `incomplete_expired`) | Yes |
+
+- The payment service's own answer decides that, not the record ([the whole list of checks](personal-data.md#when-an-account-may-end)).
 
 `suspended` is the dunning entry state for **both** failure shapes: a renewal that fails on a live subscription, and a FIRST checkout that declines. The two are told apart by the transition, not the status — `payment-failed` for the renewal, `checkout-declined` for the first checkout ([Subscription Transitions](#subscription-transitions)).
 
@@ -202,6 +223,18 @@ Each provider transforms its raw data into the **same unified shape**. Once data
 | `incomplete` | `cancelled` | Never completed initial payment |
 | `incomplete_expired` | `cancelled` | Expired before completion |
 | `active` + `cancel_at_period_end` | `active` | `cancellation.pending = true` |
+| `active` + `cancel_at` within the paid period | `active` | `cancellation.pending = true`. A later date is no cancellation yet, since Stripe charges until then |
+
+### PayPal Status Mapping
+
+| PayPal Status | `subscription.status` | Notes |
+|---|---|---|
+| `ACTIVE`, `APPROVED` | `active` | Normal active subscription |
+| `SUSPENDED` | `suspended` | Payment failed, or somebody paused the plan |
+| `CANCELLED` with paid time left | `active` | `cancellation.pending = true`, dated with the last paid day |
+| `CANCELLED` with none left | `cancelled` | Subscription terminated. A trial, and a plan whose payment failed, have no paid time |
+| `EXPIRED` | `cancelled` | Billing cycles completed |
+| `APPROVAL_PENDING` | `cancelled` | The person never approved it at PayPal |
 
 ## Unified Subscription Object (`users/{uid}.subscription`)
 
@@ -286,6 +319,7 @@ A route reads the caller as `user`, already a `User`. Framework code that holds 
 | `trialing` | `boolean` | In an active trial (status `'active'` + `trial.claimed` + unexpired `trial.expires`) |
 | `cancelling` | `boolean` | Cancellation pending (status `'active'` + `cancellation.pending` + NOT trialing) |
 | `everPaid` | `boolean` | The user has ever paid (a payment start date exists) |
+| `charged` | `boolean` | A payment service will still take money for the plan: it runs, a trial included, or its payment failed. False for one that is cancelled with time left, given by hand, or `basic` |
 
 The getters never reach `toJSON()`, so a Firestore write or an API response carries the stored document alone. The browser's `omega.auth.user` is the same class, so both sides read the same answer.
 
@@ -360,10 +394,11 @@ The analytics fire is dropped WHOLE rather than re-resolved without its transiti
   - `payment-failed` outside a trial: the provider still retries the charge.
 - **The trial check reads the subscription's term, never an invoice amount.** So a real charge taken while the trial term still runs books nothing.
 
-**Order is behavior.** `payment-refunded` is checked first, from the event type alone (a refund may not move the subscription's state at all). The rest are an ordered ladder — most specific first — and the table lists them in that order (`checkout-declined` is reached by two rules, hence two rows). Two placements carry the weight:
+**Order is behavior.** `payment-refunded` is checked first, from the event type alone (a refund may not move the subscription's state at all). The rest are an ordered ladder, most specific first, and the table lists them in that order (`checkout-declined` is reached by two rules, hence two rows). Two placements and one exception carry the weight:
 
 - `subscription-winback` and both `checkout-declined` rules sit **ahead of** `payment-failed`. Users are born active on `basic`, and a full cancellation leaves the paid product id in place, so without them a returning subscriber matched nothing (no confirmation email, and analytics read the checkout as a renewal) and a declined FIRST checkout read as active → suspended and sent renewal-dunning copy to someone who never had access to lose. The cancelled-paid → suspended rule closes the last branch of that pair: a win-back whose payment declines used to match no rule at all, so the webhook completed with no transition, no log and no analytics ([#223](https://github.com/omegajs-dev/omega/issues/223)).
 - `cancellation-removed` sits **behind** `payment-recovered` and requires the same product, so a recovery or a plan change that also clears the schedule keeps its own, more meaningful, name.
+- A suspended plan that is active again with a newly pending cancellation is `cancellation-requested`, not `payment-recovered`: it was cancelled with paid time left, and no payment went through.
 
 Two transitions are deliberately log-only:
 
@@ -372,9 +407,9 @@ Two transitions are deliberately log-only:
 
 **`subscription-cancelled` inside the trial term is a lapse, not churn** ([#414](https://github.com/omegajs-dev/omega/issues/414)). The transition and its email are unchanged (the subscription did cancel), but analytics books `trial_lapse`, because a customer who never paid cannot be lost revenue. It reaches that branch on every provider: Chargebee ends a trial with no card on file by cancelling it, and a Stripe or PayPal subscriber may simply quit mid-trial. The check reads the unified term the way the `payment-failed` lapse does, never a provider name. What stops the sweep telling the same story again is that a cancelled subscription drops out of its `status == active` candidate query; the subscription-keyed event id both paths derive only collapses a race on Meta and TikTok — GA4 deduplicates ecommerce on `transaction_id`, and `trial_lapse` is a custom event it never dedupes at all ([#656](https://github.com/omegajs-dev/omega/issues/656)).
 
-**A trial that already lapsed is not booked twice.** The provider suspends the subscription at the failed charge, which is where the lapse is reported, then exhausts dunning and cancels what it was holding. That second webhook books **nothing**: its prior state is a suspension whose term never moved past the trial's end, so the outcome it carries was told already, and booking it added paid-churn revenue plus a Meta/TikTok audience signal behind a customer who never paid. A subscriber who converted and lapsed on dunning months later is untouched by the rule, because their term did move.
+**A trial that already lapsed is not booked twice.** The provider suspends the subscription at the failed charge, which is where the lapse is reported, then exhausts dunning and cancels what it was holding. That second webhook books **nothing**: its prior state is a suspension whose term never moved past the trial's end, so the outcome it carries was told already, and booking it added paid-churn revenue plus a Meta/TikTok audience signal behind a customer who never paid. A subscriber who converted and lapsed on dunning months later is still churn: their term moved past the trial's end, or, where PayPal names none for a suspended plan, `trial.outcome` says `converted`.
 
-**The cancelled payload's own evidence overrules the record on file.** The prior state is a stored delivery like any other, so a degraded one carries no term and reads as a long-past trial; a cancellation whose payload names a term reaching past the trial's end is a subscriber who paid, whatever the record lost. Neither the lapse nor the silence above applies then. Both rules read `before` from the user doc, so a cancellation with no prior subscription at all books plain churn.
+**The cancelled payload's own evidence overrules the record on file.** The record can have missed the event of the charge and still read as a trial. A cancellation whose payload names a term past the trial's end is a subscriber who paid, whatever the record says. So is one whose record says `trial.outcome: 'converted'`. The mail of a cancelled plan asks the same rule, `endedInItsTrial()`, so it says "free trial" only when the trial was what ended. Neither the lapse nor the silence above applies then. Both rules read `before` from the user doc, so a cancellation with no prior subscription at all books plain churn.
 
 Which leaves `subscription_cancel` for the cancellations a trial does not explain: a subscriber who left their trial behind, and one who never had a trial at all. It is no longer where a never-paid trialist lands.
 
@@ -427,34 +462,48 @@ export default async function ({ ctx, before, after, order, uid, userDoc, refund
 
 ## Subscription Management Routes
 
-Owned, cross-provider endpoints for managing a live subscription. They write **no subscription state** — they delegate to the provider and let the resulting webhook drive the pipeline.
+Owned, cross-provider endpoints for managing a live subscription. But for a plan that is [over at its service already](#post-paymentscancel), they write **no subscription state**: they delegate to the provider and let the resulting webhook drive the pipeline.
 
 ### POST /payments/cancel
 
-Ends the caller's subscription: at the close of the current billing period normally, **immediately when the subscription is still in its free trial** (Ian's ruling, 2026-08-15 — we do not keep serving a trial we know will not convert). Input: `reason`, `feedback`, `confirmed`, and the privileged `skipGuards`.
+- **Ends a subscription at its payment service**: the caller's own, or for an admin the one of the `uid` they name. The person gets the usual mail either way.
+  - Anybody else who names a `uid` is a 403, `Admin required`. The admin key is no account, so without a `uid` it is a 400.
+- **A paid plan runs to the end of its billing period. A free trial and a plan whose payment failed (`suspended`) end at once**, by one rule, `routes/payments/cancel/_ends-now.js`.
+  - A trial was never paid. A suspended plan gives no access, and its service would try the charge again until the term is over, which can be a year.
+  - A plan paused at PayPal is `suspended` too, with its paid time left. So that one runs to its last day.
+  - Chargebee keeps a plan whose payment failed `active` and counts its open invoice (`due_invoices_count`). While one is open, a cancel ends the plan at once.
+  - Chargebee names no term before the first paid one, so a trial's last day on the record is its `trial_end`. That holds for a trial that is set to end (`non_renewing`) or is yet to begin (`future`) too.
+  - An `active` Chargebee plan that names no term gets no last day, and never counts as a trial.
+  - The account page says so before the person confirms. For a suspended plan it says that a failed payment ends it at once, and that a paused one can run on: the record does not tell the two apart, and a plan paused at Chargebee ends at once too. Neither a trial nor a suspended plan gets a save offer.
+    - An open invoice at Chargebee behind a record that reads `active` is not known to the page. It promises the last day then, and only the answer's `ended` tells.
+- Input: `uid`, `reason`, `feedback`, `confirmed`, and the privileged `skipGuards`.
+- **Every 200 holds `ended`**: `true` when the plan is over now, `false` when it runs to its last day.
+- **Guards**: authenticated, `confirmed: true`, an active or suspended paid subscription, no cancellation already pending, a known provider and resource id, and the 24-hour young-subscription guard.
+  - `skipGuards` is honored only for an admin or outside a real deployment (the suites and the dev palette cancel seeded subscriptions minutes old). Every other caller is ignored, loudly.
+  - A suspended plan with a cancellation pending can be cancelled again, since its service still tries the charge.
+- **What ends at once is exempt from the 24-hour guard.** That guard stops a cancellation racing a PAID checkout that is still settling, and neither has a payment to settle ([#267](https://github.com/omegajs-dev/omega/issues/267)).
+- **omega asks the service how the plan stands before it cancels.** That answer decides between now and the last day, never the record, which can be an event behind.
+  - A plan that is over there is over here too: the person is back on the free plan at once, its order is closed with it, and the answer is a 200 with `ended: true`.
+  - One the service does not know is reset like that only when the record says `suspended`. For an `active` one it can be the wrong key, so the answer is a 500 and nothing is written.
+  - When the service cannot say, nothing is written either: a 500 with `We could not cancel your subscription right now. Please try again shortly.`
+- **The mail of a plan that has ended names no date**, whatever its term says, since a cancelled plan gives no access. Only the mail of one that runs on names its last day (`cancellation-requested`).
 
-Guards: authenticated, `confirmed: true`, an active or suspended paid subscription, no cancellation already pending, a known provider and resource id, and the **24-hour young-subscription guard**. `skipGuards` is honored only for an admin or outside a real deployment (the suites and the dev palette cancel seeded subscriptions minutes old); every other caller is ignored, loudly.
+**"Still inside the trial" has ONE definition**, `routes/payments/cancel/_is-trialing.js`: the trial is claimed, the subscription is `active`, and `expires` still equals `trial.expires` (conversion moves `expires` out to the end of the first paid period while `trial.expires` stays put, so the two stop matching the moment real money is involved; an expiry missing on both sides reads false, because a guard must never be waived by absent data). `endsNow()` asks it, and the route and all four cancel providers ask `endsNow()`, which keeps the guard waiver and the cancel mode from disagreeing.
 
-**A trial is exempt from the 24-hour guard.** That guard exists to stop a cancellation racing a PAID checkout that is still settling, and a trial has no payment to settle — blocking it told the most common trial behavior there is, cancelling the same day you started, that the subscription "is still being set up" ([#267](https://github.com/omegajs-dev/omega/issues/267)).
-
-**"Still inside the trial" has ONE definition**, `routes/payments/cancel/_is-trialing.js` — the trial is claimed, the subscription is `active`, and `expires` still equals `trial.expires` (conversion moves `expires` out to the end of the first paid period while `trial.expires` stays put, so the two stop matching the moment real money is involved; an expiry missing on both sides reads false, because a guard must never be waived by absent data). The route and all four cancel providers consult that one function, which is what keeps the guard waiver and the cancel mode from disagreeing — they were three per-provider copies of the same comparison before.
-
-**Analytics consults it too, with one documented widening** (`events/firestore/payments-webhooks/analytics.js` `isInsideTrial()`, which the trial-lapse sweep also reads). Chargebee's in-trial payload names no `current_term_end` at all, so `expires` folds to the epoch and the timestamp match cannot see a Chargebee trial — every Chargebee conversion read as a renewal and every Chargebee lapse reported nothing ([#407](https://github.com/omegajs-dev/omega/issues/407)). An epoch expiry is the ABSENCE of a term, not a term that ended in 1970, so for REPORTING a claimed trial with a real trial expiry and no term at all still counts. That widening stays out of `_is-trialing.js` deliberately: the shared predicate also waives the 24-hour guard, and a guard must never be waived by missing data. Reporting carries no such stake.
-
-**The widening is bounded by the state the payload arrived FROM** ([#414](https://github.com/omegajs-dev/omega/issues/414)). A degraded delivery carried no term either: the pipeline used to hand over the webhook's own body when the provider API was unreachable, and an active PAID subscription in that body is shaped exactly like a Chargebee trial — same claimed trial, same epoch expiry. Nothing inside such a payload separates them, so the prior state does. That degraded path no longer exists at all — a lookup the provider cannot answer now refuses or defers rather than processing the body ([above](#a-lookup-the-provider-cannot-answer-never-processes-the-payload)) — and the bound stays as the guard for any other object that reaches the transformers without a term. A subscription already paid through a real term did not lose that term by trialing, so a term missing there is a hole in the delivery and the widening does not apply. Unbounded, a renewal on that path matched no branch at all and booked nothing: real revenue, silently unreported. The bound needs one healthy delivery behind it, which is its limit: two degraded deliveries in a row leave no term on either side, so that renewal still books nothing. It fails toward silence, never toward a fabricated number.
-
-The sweep passes no prior state and keeps the unbounded widening. Two other things bound it there: its candidate query only reaches trials whose `trial.expires` sits between 30 days and 24 hours ago, and `trial.outcome` is stamped once and never revisited, so a degraded record can be misread at most once and only inside that window.
+**Analytics and the trial-lapse sweep ask the same rule.** A plan whose last day is missing is in no trial for them either, so its end is booked as churn and its payment is never taken for a trial's.
 
 How each provider performs the immediate half:
 
-| Provider | Trial cancel | Paid cancel |
+| Provider | A trial, or a plan whose payment failed | Paid cancel |
 |---|---|---|
-| **Stripe** | `subscriptions.cancel()` — the subscription ends now | `subscriptions.update({ cancel_at_period_end: true })` |
+| **Stripe** | `subscriptions.cancel()`: the subscription ends now, and Stripe stops trying its open bills | `subscriptions.update({ cancel_at_period_end: true })` |
 | **Chargebee** | `cancel_for_items` with `cancel_option: 'immediately'` | the same call with `end_of_term` |
-| **PayPal** | the one cancel endpoint, with a trial `reason` — immediacy is enforced on OUR side (below) | the same endpoint; the remaining paid term rides as `cancellation.pending` |
+| **PayPal** | the one cancel endpoint, a trial's with a `reason` of its own. OUR side makes it end at once (below) | the same endpoint; the remaining paid term rides as `cancellation.pending` |
 | **test** | fabricates `customer.subscription.deleted` | fabricates `customer.subscription.updated` with `cancel_at_period_end` |
 
 **PayPal has no second cancel mode**, so the immediacy lives in the unified transform: `calculatePeriodEnd()` returns null for a subscription still inside its trial WINDOW (the trial end computed from `start_time` + the plan's `TRIAL` cycle is still ahead), so the cancellation webhook resolves it to `cancelled` with nothing pending and no future expiry. Reading the payment record instead handed a cancelled trialer a full paid period whenever the plan charged a setup fee on day zero — `billing_info.last_payment` exists during a trial, and it is not a billing period.
+
+- It returns null for a plan whose payment failed too, by `billing_info.failed_payments_count`. A payment that worked after the last failed one keeps the paid time. So a plan with a failed one is over with its cancellation, and nobody is told that a payment recovered.
 
 ### POST /payments/uncancel
 
@@ -462,7 +511,7 @@ Withdraws a scheduled cancellation, so the subscription renews as normal instead
 
 Guards: authenticated, `confirmed: true`, an ACTIVE paid subscription whose `cancellation.pending === true`, and a known provider.
 
-Delegates to the provider — Stripe clears `cancel_at_period_end`, Chargebee calls `remove_scheduled_cancellation` — and the webhook that follows fires the `cancellation-removed` transition. The only thing the route writes is the withdrawal of the request itself: `payments-orders/{orderId}.requests.cancellation` is cleared, because leaving the reason/feedback behind would misreport the order's state.
+Delegates to the provider (Stripe clears `cancel_at_period_end` and takes off a `cancel_at` date, Chargebee calls `remove_scheduled_cancellation`), and the webhook that follows fires the `cancellation-removed` transition. The only thing the route writes is the withdrawal of the request itself: `payments-orders/{orderId}.requests.cancellation` is cleared, because leaving the reason/feedback behind would misreport the order's state.
 
 **PayPal is not supported.** PayPal cannot resume a cancelled subscription — its only reactivation verb (`/v1/billing/subscriptions/{id}/activate`) works on a SUSPENDED subscription, and a cancelled one is terminal. PayPal also has no cancel-at-period-end: our cancel route cancels the PayPal subscription outright and the pipeline represents the remaining paid term as `cancellation.pending`, so a PayPal subscriber reading "pending cancellation" is already cancelled at PayPal.
 
@@ -635,7 +684,7 @@ module.exports = {
 
 ```javascript
 module.exports = {
-  async cancelAtPeriodEnd({ resourceId, uid, subscription, ctx }) { /* cancel at end of period */ },
+  async cancelAtPeriodEnd({ resourceId, uid, subscription, ctx }) { /* cancel at end of period, or at once where endsNow(subscription) */ },
 };
 ```
 
@@ -703,12 +752,19 @@ module.exports = {
   async placeEvent(event, { raw, ctx }) { /* return { ...event, records }, placed or as it came */ },
   // Stripe, Chargebee and PayPal: throws when the provider cannot answer; only Stripe reads `records`
   async isFirstCharge(subscription, chargeId, { records, ctx }) { /* return true or false */ },
+  // Where subscriptions are sold: the two fields that need no product of the config
+  toStanding(rawSubscription) { /* return { status, cancellation } */ },
+  // The term it is in, which the cancel route reads. `hasPaidTime` where the status does not tell: PayPal always, Chargebee with an open invoice
+  toTerm(rawSubscription) { /* return { trial, expires, hasPaidTime? } */ },
   toUnifiedSubscription(rawSubscription, options) { /* return unified object */ },
   toUnifiedOneTime(rawResource, options) { /* return unified object; `options.intent` holds the list price of the sale */ },
 };
 ```
 
 **`fetchResource()` never falls back.** It returns what the provider answered or throws the classified failure the pipeline branches on ([above](#a-lookup-the-provider-cannot-answer-never-processes-the-payload)) — a provider library that swallows its own lookup failure is the bug [#506](https://github.com/omegajs-dev/omega/issues/506) closed.
+
+- **To ask how one plan stands now**, use `libraries/payment/live-subscription.js`. `liveStanding(provider, resourceId, { admin, ctx, config })` answers `{ status, cancellation }`, or `null` when the service has none of that number. With `{ withTerm: true }` behind them it adds what `toTerm()` answers. It throws when the service cannot answer.
+  - The checks before [an account ends](personal-data.md#when-an-account-may-end), the cancel route and the trial-lapse sweep ask through that file. A plan the brand no longer sells is answered too.
 
 **`getRefundDetails()` answers about the resource it was handed.** The `options` bag carries the lookup KEYS the envelope supplies (`raw`, `refundId`) and the `resourceType` that says which back-pointer to read; the record it fetches is asserted against `resource` through `libraries/payment/refund-linkage.js` before its numbers are returned ([above](#a-refund-record-has-to-belong-to-the-event-that-named-it)).
 
@@ -930,6 +986,7 @@ The webhook route answers the provider `200` the moment the event is stored, so 
 - A `pending` or a `processing` one only once nothing has touched it for 30 minutes. Its run was lost, which counts as a try.
 - One log line counts the events that came in longer ago, which stay as they are.
 - After **5** tries the event gets `deadLetter: true`, once and with a loud line, and is left alone: something permanent is wrong with it and it needs a human, not another pass.
+- **The plan that a `failed` event names holds its person's account**, with tries left or none, for as long as the payment service says that it charges for it ([the checks](personal-data.md#when-an-account-may-end)).
 - The same sweep serves three more kinds of jobs. One helper holds the rule, `events/cron/helpers/job-sweep.js`:
   - those of new accounts, `users-signups` ([the steps of a sign-up](auth-hooks.md#the-steps-of-a-sign-up));
   - those of deleted accounts, `users-deletions` ([how a deletion runs](personal-data.md#how-the-deletion-runs)), whose second look it starts too;
@@ -989,7 +1046,7 @@ So the sweep **asks the provider**. It never infers a lapse from dates:
 1. **Windowed candidate query** — trial claimed, subscription still `active`, and `trial.expires.timestampUNIX` between 30 days ago and 24 hours ago. The 24-hour grace exists because webhook lag at trial end is normal and PayPal's stored trial expiry is a computed estimate (PayPal fires no trial-end event); the 30-day floor keeps this a backstop for missed webhooks rather than a re-examination of every trial ever claimed.
 2. **Skip** the ones already stamped, already on `basic`, or with no provider to ask.
 3. **Fetch the live subscription** — the provider's answer is the only thing this sweep acts on, so a fetch that cannot answer waits for the next run instead of fabricating a cancellation. Only "no such subscription" counts as gone (the same `notFound` classification the webhook pipeline refuses on). A miss on a lookup behind it, such as a PayPal plan, is not the subscription gone: that candidate counts as failed and nothing is written for it.
-4. **Decide.** Provider says active → the trial `converted`: stamp `trial.outcome` and touch nothing else. Gone or cancelled → the trial `lapsed`: the same end state the cancel route writes (status `cancelled`, back on `basic`, nothing pending) plus the stamp. Anything else (a suspended subscription still in dunning) → neither outcome is true yet, nothing is stamped, and the next run asks again.
+4. **Decide.** Provider says active → the trial `converted`: stamp `trial.outcome` and touch nothing else. Gone or cancelled → the trial `lapsed`: the same end state the cancel route writes (status `cancelled`, back on `basic`, nothing pending) plus the stamp, and its order ends with it, where there is one. Anything else (a suspended subscription still in dunning) → neither outcome is true yet, nothing is stamped, and the next run asks again.
 5. **Re-read and write in ONE transaction**, so a webhook that landed since the query is never clobbered. Both halves of that guard matter and both were wrong once ([#212](https://github.com/omegajs-dev/omega/issues/212)): a bare read followed by a separate `set` left a window where a webhook committing between the two was overwritten anyway (the guard proved freshness at a moment that had already passed), and the comparison against the run's read stamp was a strict `>` — but both numbers are whole SECONDS, so a webhook writing inside the sweep's own second read as OLDER, which is exactly the write the guard exists to protect. Equal now counts as newer; the cost of being wrong is one candidate re-examined next run.
 6. **Report the outcome**: `trial_convert` or `trial_lapse`, through the same `deliverConversion` path the payment webhook uses. The tracking answer is the one on the trial's order. The person's own counts only where there is no order.
 
@@ -1057,7 +1114,7 @@ The test provider's remaining share is the **payload it fabricates**, carrying t
 - The name of a flat Stripe coupon holds its amount alone, `WELCOME10OFF ($10.00 off)`, since Stripe takes 40 characters.
 - Both builders are proven on the params they ask the provider to create; live-provider verification is a Stage 3 item ([#212](https://github.com/omegajs-dev/omega/issues/212)).
 
-- Both coupon lookups ask `isAlreadyGone()` (`libraries/payment/provider-errors.js`) whether the coupon is missing, the way every other lookup does: Stripe's `resource_missing` or Chargebee's own 404 creates the coupon, and any other failure (a `StripeConnectionError`, a `Chargebee API 503`) fails the checkout with that error and creates nothing.
+- A coupon that is missing is created: Stripe's `resource_missing`, also for one that only the other mode has, and at Chargebee what `isAlreadyGone()` (`libraries/payment/provider-errors.js`) says of its 404. Any other failure (a `StripeConnectionError`, a `Chargebee API 503`) fails the checkout with that error and creates nothing.
 
 **A `validate()` result OMITS the shape a code does not have**: it never carries `unitAmount: undefined`, because the result is not just read, it is WRITTEN: `POST /payments/intent` persists it as `payments-intents/{orderId}.discount`, and firebase-admin refuses a document containing an undefined value, throwing synchronously and failing the checkout before any provider session is created. Readers branch with `discountCodes.promoShape(discount)` → `'percent' | 'unitAmount' | null`. The `null` arm is not defensive padding: a discount read back off an old order can be `valid` with neither shape, and an order mail that throws on a missing shape is logged, never sent again, so it costs the customer their receipt.
 
@@ -1110,12 +1167,12 @@ Every scenario in [#212](https://github.com/omegajs-dev/omega/issues/212)'s spec
 | 4 | plan switch + frequency switch, proration | `events/payments/plans/journey-plan-switch.test.js`, `events/payments/trials/journey-plan-switch.test.js`, `events/payments/plans/journey-plan-change.test.js`, `routes/payments/plan.test.js`, `routes/payments/refunds/paypal-proration.test.js`; rule 9, and the **frequency-only switch has no rule** — pinned as a known gap |
 | 5 | refunds: full, prorated, partial, one-time | `events/payments/refunds/journey-{webhook,no-order,one-time-refund}.test.js`, `routes/payments/refunds/{refund,one-time}.test.js`, `events/payments/refunds/webhook-*.test.js`, `purchase-refunded-handler.test.js`; refund priority + idempotency in `transitions-detect.test.js` |
 | 6 | trial: claim, convert, cancel mid-trial, lapse | `events/payments/trials/journey-trial.test.js`, `events/payments/trials/journey-cancel.test.js`, `events/payments/trials/lapse-sweep.test.js`, `events/payments/trials/lapse-sweep-staleness.test.js`, `routes/payments/trial-eligibility.test.js` |
-| 7 | dunning: decline → retry → recovery → cancel | `events/payments/checkout/journey-decline.test.js`, `events/payments/journey-suspend.test.js`, `events/payments/journey-failure.test.js`, `events/payments/cancel/journey-winback-decline.test.js`; rules 3, 3b, 4, 5 |
+| 7 | dunning: decline → retry → recovery → cancel | `events/payments/checkout/journey-decline.test.js`, `events/payments/journey-suspend.test.js`, `events/payments/journey-failure.test.js`, `events/payments/cancel/journey-winback-decline.test.js`, `events/payments/cancel/paypal-failed-payment.test.js`; rules 3, 3b, 4, 5 |
 | 8 | payment-method update mid-subscription | `events/payments/webhooks/ordering.test.js` (`a-payment-method-update-refreshes-state-and-emails-nobody`), `routes/payments/portal.test.js`, `portal-return-url.test.js` |
 | 9 | chargebacks / disputes → forced cancel | `events/payments/journey-dispute.test.js` (end to end), `events/payments/stripe-dispute-match.test.js` (which charge, and whose), `routes/payments/dispute-alert.test.js`, `dispute-email-status.test.js`, `dedup-race.test.js` |
 | 10 | webhook robustness: duplicates, ordering, unknown types | `events/payments/webhooks/ordering.test.js`, `dedup-race.test.js`, `events/payments/webhooks/retry-sweep.test.js`, `events/payments/webhooks/atomic-writes.test.js`, `routes/payments/webhooks/endpoint.test.js`, `test-processor-doc-shape.test.js`; real deliveries in `test/stripe-live/subscription-lifecycle.test.js` (opt-in lane) |
 | 11 | abandoned checkout — no residue | `events/payments/checkout/journey-abandoned.test.js`; the reminder sweep's activity rule in `events/payments/checkout/abandoned-cart-activity.test.js` |
-| 12 | account deletion with an active subscription | `test/routes/user/delete.test.js` (deletion is REFUSED while a paid subscription stands) |
+| 12 | an account that ends while somebody still charges it, and a payment that comes in after it was turned off | `user/may-end.test.js` (the list of checks), `routes/user/delete.test.js`, `routes/admin/users/update.test.js`, `events/payments/webhooks/turned-off-account.test.js` |
 | 13 | one-time: purchase, refund, re-purchase | `events/payments/one-time/journey-{purchase,decline,failure}.test.js`, `events/payments/refunds/journey-one-time-refund.test.js`, `routes/payments/checkout/one-time-metadata.test.js`, `routes/payments/webhooks/stripe-refund-one-time.test.js`; the transition mails in `purchase-refunded-handler.test.js` + `purchase-failed-handler.test.js`, the account surface in `routes/user/orders.test.js` + web's `pages/account/orders.test.js` |
 | 14 | order ids are unique | `payments/order-id.test.js` (mint, collide, retry, fail loudly) |
 

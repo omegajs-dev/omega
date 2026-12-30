@@ -49,19 +49,18 @@ const missingToolLine = (target, tool) => machineToolLine(
   missingMachineTools([{ name: target, type: 'backend' }], { platform: process.platform, execFn: toolProbe(tool) })[0],
 );
 
-/** A brand whose targets are `types`, each named for its type, declaring its framework and a `start` script. */
-function stageBrand(types = []) {
+/** A brand with these targets, by name to config entry, in order, each with its framework and a `start` script. */
+function stageTargets(targets) {
   const root = mkTmp('omega-dev-zero-');
   fs.mkdirSync(path.join(root, 'config'));
-  fs.writeFileSync(path.join(root, 'config', 'omega.json5'), `{
-  brand: { id: 'empty-brand', name: 'Empty Brand', url: 'https://empty-brand.test' },
-  targets: { ${types.map((type) => `${type}: { type: '${type}' }`).join(', ')} },
-}
-`);
-  for (const type of types) {
-    fs.mkdirSync(path.join(root, 'targets', type), { recursive: true });
-    fs.writeFileSync(path.join(root, 'targets', type, 'package.json'), JSON.stringify({
-      name: `fixture-${type}`,
+  fs.writeFileSync(path.join(root, 'config', 'omega.json5'), JSON.stringify({
+    brand: { id: 'empty-brand', name: 'Empty Brand', url: 'https://empty-brand.test' },
+    targets,
+  }));
+  for (const [name, { type }] of Object.entries(targets)) {
+    fs.mkdirSync(path.join(root, 'targets', name), { recursive: true });
+    fs.writeFileSync(path.join(root, 'targets', name, 'package.json'), JSON.stringify({
+      name: `fixture-${name}`,
       private: true,
       dependencies: { [`@omega.js/${type}`]: '*' },
       scripts: { start: 'omega dev' },
@@ -69,6 +68,9 @@ function stageBrand(types = []) {
   }
   return root;
 }
+
+/** A brand whose targets are `types`, each named for its type. */
+const stageBrand = (types = []) => stageTargets(Object.fromEntries(types.map((type) => [type, { type }])));
 
 /**
  * Run the dev command in `root` with the console captured and process.exit
@@ -130,6 +132,20 @@ describe('dev-zero-targets', () => {
     assert.ok(run.output.includes(missingToolLine('backend', 'java')), `the skip names the tool, the target and the install command: ${run.output}`);
     assert.notStrictEqual(run.code, 1, `the exit code is not 1: ${JSON.stringify(run.exits)} / ${run.exitCode}`);
   });
+
+  for (const order of [['api', 'server'], ['server', 'api']]) {
+    test(`with one backend of each kind, ${order[0]} declared first, and Java missing, the server starts and the Firebase one is skipped with the line`, async (t) => {
+      const entries = { api: { type: 'backend' }, server: { type: 'backend', projectType: 'custom' } };
+      const root = stageTargets(Object.fromEntries(order.map((name) => [name, entries[name]])));
+      const from = calls.length;
+
+      const run = await runDev(t, root, { target: 'api,server', execFn: toolProbe('java') }, 500);
+
+      assert.strictEqual(run.outcome, 'running', `the server holds the terminal: ${run.output}`);
+      assert.deepStrictEqual(legsSince(from), ['server']);
+      assert.strictEqual(run.output.split(missingToolLine('api', 'java')).length - 1, 1, `one line, for the Firebase one: ${run.output}`);
+    });
+  }
 
   test('when the only picked target misses a tool, dev prints the line and exits 1', async (t) => {
     const from = calls.length;

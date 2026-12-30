@@ -8,7 +8,7 @@
 require('../../lib/machine-floor.js');
 
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp, applyEnv, ownEnv, captureConsole, run, runOk, writeTree } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv, captureConsole, run, runOk, writeTree } = require('@omega.js/devkit/test');
 const { recordTools, NO_RECORDED_TOOLS } = require('@omega.js/devkit/test/recorded-tools');
 const { typedFromEnv } = require('@omega.js/devkit/typed-path');
 const fs = require('node:fs');
@@ -21,12 +21,8 @@ const jetpack = require('fs-jetpack');
 const { runService } = require('../../../src/manage.js');
 const { loadBrand } = require('../../../src/lib/brand.js');
 const { installedMachine } = require('../../lib/fake-claude.js');
+const { gitBrand, writeManifests } = require('../../lib/git-brand.js');
 const { snapshot } = require('../../lib/tree-snapshot.js');
-
-// git has a home and a config of this file's own, so it reads nobody's name, signing key, hooks folder or credentials.
-// The upkeep it starts on its own after a commit would change the files of a repo while a case compares them
-const HOME = writeTree({ gitconfig: '[user]\n\tname = Fixture\n\temail = fixture@example.com\n[maintenance]\n\tauto = false\n' }, 'omega-push-checks-home-');
-applyEnv({ HOME, XDG_CONFIG_HOME: undefined, GIT_CONFIG_GLOBAL: path.join(HOME, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1', GIT_ALLOW_PROTOCOL: 'file' });
 
 const DEPLOYS_GUIDE = path.join(__dirname, '..', '..', '..', '..', '..', 'docs', 'shared', 'deploys.md');
 
@@ -39,46 +35,20 @@ const OWN_LINE = { command: 'npm install -g firebase-tools' };
 // Another text of omega's own line: it finds the commit's snapshot on the branch and unpacks it, in fewer words
 const OLDER_LINE = { command: 'git fetch origin omega-checks && git archive "$(git log -1 --format=%H --grep="chore(checks): snapshot $(git rev-parse HEAD)" FETCH_HEAD)" | tar -xf -' };
 
-// A pre-push hook the brand wrote: it starts the same verb, and is no less the brand's
-const OWN_HOOK = '#!/bin/sh\nnpx omega snapshot\nnpm run lint\n';
+// A pre-push hook the brand wrote, and one that starts the verb: that one is no less the brand's
+const OWN_HOOK = '#!/bin/sh\nnpm run lint\n';
+const CALLING_HOOK = '#!/bin/sh\nnpx omega snapshot\nnpm run lint\n';
 
 // Loaded in the case that asks: the cases of a brand that gets nothing ask the walk alone
 const ensurePushChecks = async (...args) => require('../../../src/lib/push-checks.js').ensurePushChecks(...args);
 
 // ─── A brand and its repo ───
 
-/** Write the brand's two manifests: omega linked to the checkout beside it, or at a registry version. */
-function writeManifests(root, { linked }) {
-  jetpack.write(path.join(root, 'package.json'), {
-    name: 'fixture-brand', version: '0.0.1', private: true, workspaces: ['targets/*'], devDependencies: { '@omega.js/web': linked ? 'file:../packages/web' : '1.0.0' },
-  });
-  jetpack.write(path.join(root, 'targets', 'web', 'package.json'), {
-    name: 'fixture-web', version: '0.0.1', private: true, dependencies: { '@omega.js/web': linked ? 'file:../../../packages/web' : '1.0.0' },
-  });
-}
-
-/**
- * A brand of one website, committed whole, on a machine that has the omega plugin already.
- * @param {{ linked?: boolean, nested?: boolean, settings?: object|string|null }} [shape] - Whether omega is linked or a registry
- *   version, whether the brand sits in a repo around it, and what its workkit settings file holds, null for none
- * @returns {{ root: string, repo: string, env: object, git: function(...string): string }} The brand, the repo it is in, the
- *   env of its machine, and git run in that repo
- */
-function brandWorld({ linked = true, nested = false, settings = { enabled: true, hooks: { beforeInstall: [OWN_LINE] } } } = {}) {
-  const base = mkTmp('omega-push-checks-');
-  const root = path.join(base, 'brand');
-  jetpack.write(path.join(base, 'packages', 'web', 'package.json'), { name: '@omega.js/web', version: '1.0.0' });
-  jetpack.write(path.join(root, 'config', 'omega.json5'), '{ brand: { id: \'fixture-brand\', name: \'Fixture Brand\', url: \'https://fixture-brand.test\' }, targets: { web: { type: \'web\' } } }\n');
-  writeManifests(root, { linked });
-  if (settings !== null) jetpack.write(path.join(root, SETTINGS), settings);
-
-  const repo = nested ? base : root;
-  const git = (...args) => runOk('git', args, { cwd: repo }).trim();
-  git('init', '-q', '-b', 'main', '--template=');
-  git('add', '-A');
-  git('commit', '-qm', 'the brand');
-  return { root, repo, env: installedMachine().claudeOnPath(), git };
-}
+/** A linked brand that uses workkit unless gitBrand()'s <shape> says otherwise, on a machine that has the omega plugin already. */
+const brandWorld = (shape) => ({
+  ...gitBrand({ linked: true, settings: { enabled: true, hooks: { beforeInstall: [OWN_LINE] } }, ...shape }),
+  env: installedMachine().claudeOnPath(),
+});
 
 /** Run the workspace service on the brand, as `omega manage`, `npm start` and a root `omega deploy` do. */
 async function runWorkspace({ root, env }, options = {}) {
@@ -297,13 +267,15 @@ describe('workspace-push-checks', () => {
 
   const HAS_HOOK = /This brand has a pre-push hook of its own \(.+\), so omega adds none\. Run npx omega snapshot for each push, or its checks are red\./;
   const HAS_FOLDER = /This brand keeps its git hooks in \.husky, so omega adds none\. Run npx omega snapshot for each push, or its checks are red\./;
+  const BY_HAND = 'keeps it as it is and gets no hook: one line says to send each push by hand';
   for (const [label, file, text, config, says] of [
-    ['a pre-push hook of its own', HOOK, OWN_HOOK, () => ({}), HAS_HOOK],
-    ['its hooks in a folder of its own, with no pre-push in it', '.husky/pre-commit', '#!/bin/sh\nnpm run lint\n', () => ({ 'core.hooksPath': '.husky' }), HAS_FOLDER],
+    [`a pre-push hook of its own ${BY_HAND}`, HOOK, OWN_HOOK, () => ({}), [HAS_HOOK]],
+    [`its hooks in a folder of its own, with no pre-push in it, ${BY_HAND}`, '.husky/pre-commit', OWN_HOOK, () => ({ 'core.hooksPath': '.husky' }), [HAS_FOLDER]],
     // workkit runs the saved folder's pre-push in place of the one in .git/hooks, so omega's would never start there
-    ['its own hooks folder saved by workkit', '.husky/pre-push', OWN_HOOK, () => ({ 'core.hooksPath': workkitFolder(), 'workkit.hooksPath': '.husky' }), HAS_HOOK],
+    [`its own hooks folder saved by workkit ${BY_HAND}`, '.husky/pre-push', OWN_HOOK, () => ({ 'core.hooksPath': workkitFolder(), 'workkit.hooksPath': '.husky' }), [HAS_HOOK]],
+    ['a pre-push hook of its own that calls omega snapshot keeps it as it is, and no line asks for more', HOOK, CALLING_HOOK, () => ({}), []],
   ]) {
-    test(`a brand with ${label} keeps it as it is and gets no hook: one line says to send each push by hand`, async (t) => {
+    test(`a brand with ${label}`, async (t) => {
       const world = brandWorld();
       const { root, git } = world;
       jetpack.write(path.join(root, file), text);
@@ -317,8 +289,8 @@ describe('workspace-push-checks', () => {
       assert.strictEqual(textOf(root, file), text);
       assert.deepStrictEqual([HOOK, '.husky/pre-push'].filter((each) => each !== file && textOf(root, each) !== undefined), []);
       const told = lines.map(stripVTControlCharacters).filter((line) => line.includes('npx omega snapshot'));
-      assert.strictEqual(told.length, 1, lines.join('\n'));
-      assert.match(told[0], says);
+      assert.strictEqual(told.length, says.length, lines.join('\n'));
+      says.forEach((line, index) => assert.match(told[index], line));
       assert.strictEqual(linesOf(root).filter(isOmegas).length, 1, 'a snapshot sent by hand is still what its check takes');
     });
   }

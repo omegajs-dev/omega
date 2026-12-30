@@ -10,7 +10,7 @@
  */
 const { Liquid } = require('liquidjs');
 const { registerLiquid, jekyllCompat: { COMPAT_REPLACEMENTS } } = require('@omega.js/template-kit');
-const { registerSectionTags } = require('../sections.js');
+const { registerSectionTags, SLOT_TAGS } = require('../sections.js');
 
 // Jekyll-only tags with no LiquidJS/engine equivalent — hard findings
 const JEKYLL_ONLY_TAGS = {
@@ -46,6 +46,8 @@ function knownNames() {
   // Block tags close with end<name>; Liquid's own end tags are parser-internal
   for (const tag of [...tags]) tags.add(`end${tag}`);
   ['else', 'elsif', 'when', 'endif', 'endfor', 'endunless', 'endcase', 'endcapture', 'endcomment', 'endraw', 'endtablerow'].forEach((tag) => tags.add(tag));
+  // No engine registers a slot: the section and component tags read it out of their block's text
+  SLOT_TAGS.forEach((tag) => tags.add(tag));
   registry = { filters, tags };
   return registry;
 }

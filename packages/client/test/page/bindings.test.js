@@ -68,7 +68,7 @@ describe('bindings', () => {
 
     assert.deepStrictEqual(await bound(
       { subscription: { product: { id: 'pro' }, status: 'active' } },
-      { uid: 'user-1', email: 'user@test.com' },
+      { uid: 'user-1', email: 'user@example.com' },
     ), ['pro', true, false]);
     assert.deepStrictEqual(await bound(), ['basic', false, true]);
   });

@@ -3,7 +3,8 @@
  *
  * When the backend cannot find out who calls, the request ends with a 503 that says to
  * try again: its route does not run, nothing is counted, and the error reports get one
- * error. A key of nobody and a token that is not good stay a visitor's.
+ * error. A key of nobody and a token that is not good stay a visitor's, and so does a
+ * good one that comes in a cookie.
  *
  * Whole requests to a real instance, over a project of the case's own on the emulators.
  * The one read or write a case names fails (_firestore-faults.js), and all else is real.
@@ -41,7 +42,8 @@ const COUNTED_WITH_ALL = 'usage/signed-out-<day>';
 /**
  * A backend of the case's own that knows Ada, with her record in `docs`: ownFirestore's
  * answer, `omega`, `reports`, every error it reported, and `ask`, one request to a route
- * that counts a use, signed in by `bearer`: its answer, and the code its header says.
+ * that counts a use, signed in by `bearer`, its `__session` cookie holding `session`: its
+ * answer, and the code its header says.
  */
 async function backend(t, { docs = DOCS } = {}) {
   const own = await ownFirestore({ docs, authUsers: [ADA, NOBODY] });
@@ -51,16 +53,23 @@ async function backend(t, { docs = DOCS } = {}) {
   // The error reports go to a cloud, so they are kept here
   omega.sentry = { captureException: (error) => reports.push(error) };
 
-  async function ask({ bearer, headers, body = {} }) {
+  async function ask({ bearer, session, headers, body = {} }) {
     let response;
     const answer = await serveOnce((req, res) => {
       response = res;
+      // Read from its header, as a cookie reader of the brand's own does
+      if (session) req.cookies = { __session: session };
       return omega.functions.omega_api(req, res);
     }, {
       path: '/omega/test/usage',
       method: 'POST',
       body,
-      headers: { 'x-forwarded-for': ADDRESS, ...(bearer && { authorization: `Bearer ${bearer}` }), ...headers },
+      headers: {
+        'x-forwarded-for': ADDRESS,
+        ...(bearer && { authorization: `Bearer ${bearer}` }),
+        ...(session && { cookie: `__session=${session}` }),
+        ...headers,
+      },
     });
 
     return { ...answer, code: JSON.parse(response.getHeader('omega-properties')).code };
@@ -150,17 +159,17 @@ describe('a lookup that fails ends the request', () => {
   });
 });
 
-describe('a key or a token that is not good is a visitor\'s, and nothing is reported', () => {
-  /** That the request ran as a visitor's, counted there alone. */
-  async function assertVisitor({ reports, changed }, { status, text }) {
-    assert.strictEqual(status, 200, text);
-    assert.deepStrictEqual({
-      authenticated: JSON.parse(text).authenticated,
-      written: (await changed()).map((docPath) => docPath.replace(/\d{4}-\d{2}-\d{2}$/, '<day>')),
-      reported: reports.map(({ message }) => message),
-    }, { authenticated: false, written: [COUNTED_AS_VISITOR, COUNTED_WITH_ALL], reported: [] });
-  }
+/** That the request ran as a visitor's, counted there alone. */
+async function assertVisitor({ reports, changed }, { status, text }) {
+  assert.strictEqual(status, 200, text);
+  assert.deepStrictEqual({
+    authenticated: JSON.parse(text).authenticated,
+    written: (await changed()).map((docPath) => docPath.replace(/\d{4}-\d{2}-\d{2}$/, '<day>')),
+    reported: reports.map(({ message }) => message),
+  }, { authenticated: false, written: [COUNTED_AS_VISITOR, COUNTED_WITH_ALL], reported: [] });
+}
 
+describe('a key or a token that is not good is a visitor\'s, and nothing is reported', () => {
   const NOT_GOOD = {
     'a key of nobody': () => 'key-of-nobody',
     'a token that has expired': (projectId) => idTokenOf(ADA, projectId, { expired: true }),
@@ -218,6 +227,44 @@ describe('a key or a token that is not good is a visitor\'s, and nothing is repo
       await assertVisitor(own, answer);
       // The names alone: a failed compare of the calls prints the live client they ran on
       assert.deepStrictEqual(collection.mock.calls.map(({ arguments: [name] }) => name).filter((name) => name === 'users'), []);
+    });
+  }
+});
+
+describe('a cookie signs nobody in', () => {
+  const GOOD = {
+    'a good key': () => KEY,
+    'a good sign-in token': (projectId) => idTokenOf(ADA, projectId),
+  };
+
+  for (const [what, sessionOf] of Object.entries(GOOD)) {
+    test(`${what} in a cookie alone is a visitor's, and nothing is reported`, async (t) => {
+      const own = await backend(t);
+
+      await assertVisitor(own, await own.ask({ session: sessionOf(own.projectId) }));
+    });
+  }
+
+  const BOB = person('bob');
+  const BOBS_KEY = 'key-of-bob';
+  const BOTH = {
+    ...DOCS,
+    'users/bob': { ...DOCS[RECORD], auth: { uid: BOB.uid, email: BOB.email }, api: { clientId: 'client-of-bob', privateKey: BOBS_KEY } },
+  };
+  const ADAS = {
+    'in the body': { body: { apiKey: KEY } },
+    'in the header': { bearer: KEY },
+  };
+
+  for (const [where, request] of Object.entries(ADAS)) {
+    test(`a key ${where} says who calls, whoever's key is in the cookie`, async (t) => {
+      const { ask, changed } = await backend(t, { docs: BOTH });
+
+      const { status, text } = await ask({ ...request, session: BOBS_KEY });
+
+      assert.strictEqual(status, 200, text);
+      assert.strictEqual(JSON.parse(text).authenticated, true);
+      assert.deepStrictEqual(await changed(), [RECORD], 'the use is counted on her record alone');
     });
   }
 });

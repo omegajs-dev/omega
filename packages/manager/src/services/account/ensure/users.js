@@ -212,8 +212,10 @@ async function ensureAdmin(context, { email, uid, doc }) {
   }
   if (!hasPlan) {
     gives.push(`the plan ${maxProduct.id}`);
-    data.subscription = givenPlan(maxProduct);
+    data.subscription = givenPlan(maxProduct, doc?.subscription);
     fieldPaths.push('subscription.product.id', 'subscription.product.name', 'subscription.status');
+    if (data.subscription.payment) fieldPaths.push('subscription.payment.resourceId');
+    if (data.subscription.cancellation) fieldPaths.push('subscription.cancellation.pending');
   }
 
   await change(context, {

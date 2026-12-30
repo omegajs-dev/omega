@@ -43,6 +43,12 @@ const MANAGER_RULES = [
     description: "false (or `certificates: false`) skips the manager's certificates service: no bundle ids, no signing certificates, no provisioning profiles for this brand. A brand with no desktop or mobile target is skipped either way.",
   },
   {
+    path:        'ai.enabled',
+    type:        'boolean',
+    required:    false,
+    description: "The manager's AI-provider setup gate: the `ai` service asks once for OPENAI_API_KEY / ANTHROPIC_API_KEY. `false` is the permanent opt-out the gate's Disable lands; absence means ask.",
+  },
+  {
     path:        'account.enabled',
     type:        'boolean',
     required:    false,

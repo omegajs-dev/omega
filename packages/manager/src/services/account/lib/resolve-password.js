@@ -1,8 +1,8 @@
 /**
  * Per-account password resolution, strongest channel first:
  *
- *   1. env:  OMEGA_ACCOUNT_PASSWORD__SUPPORT_ACME_COM pins support@acme.com,
- *            from the brand or the company .env.
+ *   1. env:  OMEGA_ACCOUNT_PASSWORD__SUPPORT_EXAMPLE_COM pins
+ *            support@example.com, from the brand or the company .env.
  *   2. hook: config/hooks/account/password.js, in the brand or its company. A
  *            broken hook throws: an owner who wrote one never gets a fallback.
  *   3. seed: derived from ACCOUNT_PASSWORD_SEED, which is generated LAZILY, so a
@@ -27,7 +27,7 @@ const MIN_PASSWORD_LENGTH = 6;
 /**
  * The env var that pins a specific account's password.
  * @param {string} email - Resolved account email (templates already applied)
- * @returns {string} e.g. 'OMEGA_ACCOUNT_PASSWORD__SUPPORT_ACME_COM'
+ * @returns {string} e.g. 'OMEGA_ACCOUNT_PASSWORD__SUPPORT_EXAMPLE_COM'
  */
 function passwordEnvVar(email) {
   const key = email.toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '');

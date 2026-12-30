@@ -235,7 +235,7 @@ data.accessCode = '[REDACTED]';
   - `usage` covers `usage.overrides` too (the admin-granted extra credits a counted feature's limit resolves against), and `owns` names the documents a feature's counters mirror onto: a client writing either would grant itself quota or aim another account's counters.
   - `connections` is a CREDENTIAL STORE, not a record: the account page renders whatever sits there as a live connection, and `GET /user/connections` hands `connections.<provider>.<id>.token.refresh_token` straight to the provider, so a client write forges a connection AND plants a token the server then spends.
   - `activity` is where and on what the person was last seen (IP, user agent, locale), written by the same route; a client writing it would edit its own audit record.
-  - The names `User` derives or defines on itself (`authenticated` through `profile`, `agreed` among them): a stored key named like one makes `User` throw on every request for that account.
+  - The names `User` derives or defines on itself (`authenticated` through `profile`, `charged` and `agreed` among them): a stored key named like one makes `User` throw on every request for that account.
 
 ## See also
 

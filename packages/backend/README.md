@@ -86,7 +86,7 @@ omega.initialize(options);
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `projectType` | `targets.backend.projectType` (default `'firebase'`) | `'firebase'` for Cloud Functions, `'custom'` for an Express server on `PORT`. The brand's `config/omega.json5` is the switch; pass it here only to override the config |
+| `projectType` | The target's own `projectType` in the config (default `'firebase'`) | `'firebase'` for Cloud Functions, `'custom'` for an Express server on `PORT`. The brand's `config/omega.json5` is the switch; pass it here only to override the config |
 | `identity` | `true` | Wire the blocking auth functions (`omega_authBeforeCreate`, `omega_authBeforeSignIn`) |
 | `routes` | `'/routes'` | Directory for custom route handlers |
 | `schemas` | `'/schemas'` | Directory for schema definitions |
@@ -458,6 +458,7 @@ user.active;          // an active paid plan (including trialing and cancelling)
 user.trialing;
 user.cancelling;
 user.everPaid;
+user.charged;         // a payment service will still take money for the plan
 user.agreed;          // the person agreed to the terms (true for a service's account too)
 user.profile;         // { displayName, photoURL, emailVerified } from the ID token
 user.toJSON();        // the stored document alone
@@ -649,12 +650,14 @@ storage.set('nested.path', { data: true }).write();
 
 @omega.js/backend supports multiple authentication methods (checked in order):
 
-1. **Bearer Token (JWT)**
+1. **Bearer header**, with a Firebase sign-in token (JWT) or the account's API key
    ```
    Authorization: Bearer <firebase-id-token>
+   // or
+   Authorization: Bearer <user-private-key>
    ```
 
-2. **API Key**
+2. **A key in the request's data**, its body or its address, read only without a Bearer header
    ```javascript
    { apiKey: 'user-private-key' }
    // or
@@ -666,11 +669,6 @@ storage.set('nested.path', { data: true }).write();
    omega-admin-key: <OMEGA_ADMIN_KEY>
    ```
    A separate lane from `Authorization` (which stays user-only), so one request can be admin-authenticated AND carry a user token at the same time.
-
-4. **Session Cookie**
-   ```
-   Cookie: __session=<firebase-id-token>
-   ```
 
 **The authenticated caller** is `ctx.user` (the route's `user`), a `User`:
 
@@ -717,7 +715,7 @@ npx omega <command> --target=backend
 | `omega firestore:delete <path>` | Delete a Firestore document |
 | `omega auth:get <uid-or-email>` | Get an Auth user |
 | `omega auth:list` | List Auth users |
-| `omega auth:delete <uid-or-email>` | Delete an Auth user |
+| `omega auth:delete <uid-or-email>` | Delete an account and all that is stored for its person, through the backend. It is refused [while somebody can still be charged](../../docs/backend/personal-data.md#when-an-account-may-end) |
 | `omega auth:set-claims <uid-or-email> '<json>'` | Set custom claims on an Auth user |
 | `omega auth:token <uid-or-email>` | Make a sign-in token for a user, with a link that signs in |
 | `omega logs:read` | Fetch the functions' logs from Google Cloud Logging |
@@ -862,33 +860,8 @@ See [docs/backend/test-framework.md](../../docs/backend/test-framework.md) for t
 
 ### Subscription Statuses
 
-| Status | Meaning | User can delete account? |
-|--------|---------|--------------------------|
-| `active` | Subscription is current and valid (includes trialing) | No (unless `product.id === 'basic'`) |
-| `suspended` | Payment failed (Stripe: `past_due`, `unpaid`) | No |
-| `cancelled` | Subscription terminated (Stripe: `canceled`, `incomplete`, `incomplete_expired`) | Yes |
-
-### Stripe Status Mapping
-
-| Stripe Status | `subscription.status` | Notes |
-|---|---|---|
-| `active` | `active` | Normal active subscription |
-| `trialing` | `active` | `trial.claimed = true` |
-| `past_due` | `suspended` | Payment failed, retrying |
-| `unpaid` | `suspended` | Payment failed |
-| `canceled` | `cancelled` | Subscription terminated |
-| `incomplete` | `cancelled` | Never completed initial payment |
-| `incomplete_expired` | `cancelled` | Expired before completion |
-| `active` + `cancel_at_period_end` | `active` | `cancellation.pending = true` |
-
-### PayPal Status Mapping
-
-| PayPal Status | `subscription.status` | Notes |
-|---|---|---|
-| `ACTIVE` | `active` | Normal active subscription |
-| `SUSPENDED` | `suspended` | Payment failed or manually suspended |
-| `CANCELLED` | `cancelled` | Subscription terminated |
-| `EXPIRED` | `cancelled` | Billing cycles completed |
+- A plan is `active`, `suspended` or `cancelled`. What each one means, and which status of Stripe's and of PayPal's becomes it: [docs/backend/payment-system.md](../../docs/backend/payment-system.md#subscription-statuses).
+- Which plan holds an account that somebody wants to delete: [docs/backend/personal-data.md](../../docs/backend/personal-data.md#when-an-account-may-end).
 
 ### Product Configuration
 
@@ -980,6 +953,7 @@ user.active;      // an active paid plan (including trialing and cancelling)
 user.trialing;    // in an active trial (status 'active' + claimed + unexpired)
 user.cancelling;  // cancellation pending (status 'active' + cancellation.pending, not trialing)
 user.everPaid;    // the user has ever paid
+user.charged;     // a payment service will still take money for the plan
 ```
 
 Prefer the getters over the manual checks above: they hold the derivation logic in one place.

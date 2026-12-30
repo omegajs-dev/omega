@@ -4,6 +4,7 @@
  * Each description is also the cancel_subscription MCP tool's (routeInputSchema()).
  */
 export default() => ({
+  uid: { type: 'string', description: 'Whose plan is cancelled, by their UID (admin only); the authenticated user\'s own when omitted' },
   reason: { type: 'string', description: 'Cancellation reason' },
   feedback: { type: 'string', description: 'Additional feedback' },
   confirmed: { type: 'boolean', required: true, description: 'Must be true to confirm cancellation' },

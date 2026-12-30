@@ -1,14 +1,14 @@
 /**
  * The failed-delete orphan backstop (`core/js/libs/auth/orphan.js`):
- * `libs/auth/oauth.js` MARKS the uid when the reversal's .delete() fails,
+ * `libs/auth/oauth.js` MARKS the uid when the reversal's delete fails,
  * `core/auth.js` RETRIES it on a later visit, and `libs/auth/forms.js` CLEARS the
  * marker the moment a signup captures consent.
  *
  * The marker is the whole false-positive gate: every account is consent-less for
  * the seconds before its page's own request lands, so only the browser that failed
- * the delete can tell an orphan. The delete here is the real SDK's, Google's
- * answer to it on the route. The backend has the last word about the terms, and
- * says nothing unless a case has it answer; what a page does with a no is agree.test.js's.
+ * the delete can tell an orphan. The delete is the backend's, its answer on the
+ * route. The backend has the last word about the terms too, and says nothing of
+ * them unless a case has it answer; what a page does with a no is agree.test.js's.
  */
 const assert = require('node:assert/strict');
 const { describe, test, happensWithin, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
@@ -16,7 +16,7 @@ const path = require('node:path');
 const { LISTEN, NETWORK_CHECK } = require('../../dist/vendor/devkit/test/firebase-emulator.js');
 const { arrived } = require('../lib/arrived.js');
 const { brandPage } = require('../lib/brand-page.js');
-const { googleAuth, session, AUTH, CLOUD } = require('../lib/google-auth.js');
+const { googleAuth, session, claimsOf, AUTH, CLOUD } = require('../lib/google-auth.js');
 const { CORE_DIR } = require('../lib/web-target.js');
 
 const MODULES = {
@@ -29,6 +29,7 @@ const MODULES = {
 };
 
 const ACTIVITY = 'POST /omega/user/activity';
+const DELETE = 'DELETE /omega/user';
 
 // A live orphan as the listener sees it: signed in, and consent-less because the
 // account was never signed up for.
@@ -43,8 +44,14 @@ const ACCOUNT_PAGE = 'https://brand.test/dashboard/account';
 // The backend's no: this person never agreed.
 const NEVER_AGREED = { [ACTIVITY]: { json: { agreed: false } } };
 
-// Google never answers the delete: the account survives.
-const DELETE_FAILS = { [AUTH.delete]: { abort: true } };
+const DELETED = { json: { success: true } };
+
+// The delete never reaches the backend: the account survives.
+const LOST = { abort: true };
+const DELETE_FAILS = { [DELETE]: LOST };
+
+/** Whose account each delete was asked for, by the token it carried. */
+const askedFor = (deletes) => deletes.map(({ headers }) => claimsOf(headers.authorization).sub);
 
 // Nothing gets through to Firestore, so the client's own read of the account fails.
 const NO_CONNECTION = { ...NETWORK_CHECK, [LISTEN]: { abort: true } };
@@ -58,7 +65,7 @@ async function openPage({ href, policy = 'authenticated', authConfig = {}, html 
   const page = await brandPage({
     url: href,
     html: `<html data-page-path="${pathname}"><body>${html}</body></html>`,
-    routes: { ...googleAuth({ uid }), [ACTIVITY]: () => new Promise(() => {}), ...routes },
+    routes: { ...googleAuth({ uid }), [ACTIVITY]: () => new Promise(() => {}), [DELETE]: DELETED, ...routes },
     modules: MODULES,
   });
   await page.call(async ({ omega, visit }, config, blob, visitor) => {
@@ -97,7 +104,7 @@ async function comeBack(t, { leaves = false, routes, ...options }) {
   const seen = await page.look();
   await arrived(t, page.requests, seen.sentTo);
 
-  return { ...seen, deletes: page.requests(AUTH.delete), sent: page.requests(ACTIVITY) };
+  return { ...seen, deletes: page.requests(DELETE), sent: page.requests(ACTIVITY) };
 }
 
 /** Each agreement the page sent. */
@@ -121,7 +128,7 @@ async function reverse(routes = {}) {
   const page = await reversing(routes);
   await page.reversed();
 
-  return { ...await page.look(), deletes: page.requests(AUTH.delete) };
+  return { ...await page.look(), deletes: page.requests(DELETE), google: page.requests(AUTH.delete) };
 }
 
 /** The sign-in page at this address, its guard and its form started, for the marked account the backend says no of. */
@@ -149,7 +156,7 @@ describe('auth-orphan', () => {
   test('orphan: a marked account is deleted on return, and the marker is dropped', async (t) => {
     const seen = await comeBack(t, { leaves: true, stored: MARKED, account: CONSENTLESS_ACCOUNT, routes: NEVER_AGREED });
 
-    assert.strictEqual(seen.deletes.length, 1, 'the reversal that failed is re-attempted');
+    assert.deepStrictEqual(askedFor(seen.deletes), [ORPHAN_UID], 'the reversal that failed is re-attempted');
     assert.strictEqual(seen.marker, null, 'a cleaned-up orphan is not marked any more');
     assert.strictEqual(seen.signedIn, null);
     assert.deepStrictEqual(agreements(seen), [], 'nobody agreed for an orphan');
@@ -160,8 +167,9 @@ describe('auth-orphan', () => {
   test('orphan: a second delete failure signs the user out and reports it, marker held', async (t) => {
     const seen = await comeBack(t, { leaves: true, stored: MARKED, account: CONSENTLESS_ACCOUNT, routes: { ...NEVER_AGREED, ...DELETE_FAILS } });
 
-    assert.strictEqual(seen.deletes.length, 1, 'precondition: the delete was tried');
-    assert.strictEqual(seen.signedIn, null, 'the old backstop\'s effect: the orphan does not stay signed in');
+    // A lost request may be sent once more, always for the same account
+    assert.deepStrictEqual([...new Set(askedFor(seen.deletes))], [ORPHAN_UID], 'precondition: the delete was tried');
+    assert.strictEqual(seen.signedIn, null, 'the orphan does not stay signed in');
     assert.deepStrictEqual(seen.reports.map(({ message }) => message), ['Failed to delete an orphaned account on return'], 'a delete that failed twice is worth a report');
     assert.deepStrictEqual(seen.notifications.map(({ danger }) => danger), [true]);
     assert.strictEqual(seen.marker, MARKED_AT, 'the marker holds: the next visit tries again');
@@ -192,7 +200,7 @@ describe('auth-orphan', () => {
     }, ORPHAN_UID, MARKED_AT, { ...CONSENTLESS_ACCOUNT, subscription: { product: { id: 'premium' }, status: 'active' } });
     const seen = await look();
 
-    assert.deepStrictEqual(requests(AUTH.delete), []);
+    assert.deepStrictEqual(requests(DELETE), []);
     assert.strictEqual(seen.signedIn, ORPHAN_UID);
     assert.strictEqual(seen.marker, MARKED_AT, 'and the next visit still finds it');
   });
@@ -210,7 +218,7 @@ describe('auth-orphan', () => {
   // Whether the page deleted a marked account in a short while, or signed it out.
   const isTouched = (t, page) => happensWithin(t, async () => {
     const { signOuts, signedIn } = await page.look();
-    assert.ok(page.requests(AUTH.delete).length + signOuts.length > 0 || signedIn === null);
+    assert.ok(page.requests(DELETE).length + signOuts.length > 0 || signedIn === null);
   }, { timeout: 750, interval: 1 });
 
   // An account that cannot be read looks like one nobody signed up for, and this one is somebody's.
@@ -260,16 +268,16 @@ describe('auth-orphan', () => {
     await page.page.waitForSelector('#auth-form[data-form-state="ready"]', { timeout: SPAWN_TIMEOUT });
   });
 
-  // The form is open while Google still answers, and whoever comes through it is not the account that goes.
-  for (const [named, answer] of [['is deleted', { json: {} }], ['cannot be deleted', { abort: true }]]) {
+  // The form is open while the backend still answers, and whoever comes through it is not the account that goes.
+  for (const [named, answer] of [['is deleted', DELETED], ['cannot be deleted', LOST]]) {
     test(`orphan: somebody who signs in through the form meanwhile stays signed in once the marked account before them ${named}`, async (t) => {
-      const google = Promise.withResolvers();
+      const backend = Promise.withResolvers();
       const page = await signInPage('https://brand.test/signin', {
         html: `<form id="auth-form"><input type="email" name="email"><input type="password" name="password">
           <button type="submit" data-provider="email">Sign in</button></form>`,
-        routes: { [AUTH.delete]: () => google.promise },
+        routes: { [DELETE]: () => backend.promise },
       });
-      await t.waitFor(() => assert.strictEqual(page.requests(AUTH.delete).length, 1, 'the delete is on its way'), { timeout: SPAWN_TIMEOUT });
+      await t.waitFor(() => assert.strictEqual(page.requests(DELETE).length, 1, 'the delete is on its way'), { timeout: SPAWN_TIMEOUT });
       // The clean-up that runs, so the case waits for its end
       await page.call(({ orphan }, uid) => { window.cleaned = orphan.retryOrphanCleanup({ user: { uid }, stale: true }); }, ORPHAN_UID);
 
@@ -279,7 +287,7 @@ describe('auth-orphan', () => {
       await page.page.click('[data-provider="email"]');
       await t.waitFor(async () => assert.strictEqual((await page.look()).signedIn, 'b@brand.test', 'the form signs them in'), { timeout: SPAWN_TIMEOUT });
 
-      google.resolve(answer);
+      backend.resolve(answer);
       const seen = await page.call(async ({ omega, visit }) => {
         const isHandled = await window.cleaned;
         return {
@@ -305,33 +313,36 @@ describe('auth-orphan', () => {
       const { signedIn, sentTo, marker } = await page.look();
       assert.deepStrictEqual({ signedIn, sentTo, marker }, { signedIn: null, sentTo: ['https://brand.test/signin'], marker: null });
     }, { timeout: SPAWN_TIMEOUT });
-    assert.strictEqual(page.requests(AUTH.delete).length, 1);
+    assert.strictEqual(page.requests(DELETE).length, 1);
   });
 
   test('orphan: a reversal whose delete fails marks the uid for the next visit', async (t) => {
     const seen = await reverse(DELETE_FAILS);
 
-    assert.strictEqual(seen.deletes.length, 1, 'precondition: the delete was tried');
+    assert.deepStrictEqual([...new Set(askedFor(seen.deletes))], [ORPHAN_UID], 'precondition: the delete was tried');
     assert.ok(seen.marker, 'the browser that failed the delete is the only thing that knows');
+    assert.strictEqual(seen.signedIn, null, 'nobody goes on in an account that is to go');
     assert.deepStrictEqual(seen.reports.map(({ message }) => message), ['Failed to reverse accidental signup'], 'the failure is still reported');
   });
 
-  test('orphan: a reversal that deletes cleanly marks nothing', async (t) => {
+  test('orphan: a reversal has the backend delete that account, asks nothing of Google, ends its session and marks nothing', async () => {
     const seen = await reverse();
 
-    assert.strictEqual(seen.deletes.length, 1, 'precondition: the account was deleted');
+    assert.deepStrictEqual(askedFor(seen.deletes), [ORPHAN_UID]);
+    assert.deepStrictEqual(seen.google, []);
+    assert.strictEqual(seen.signedIn, null);
     assert.strictEqual(seen.marker, null, 'nothing survived to clean up');
   });
 
-  // The form is shut while Google answers, and another tab of the same browser is not
-  for (const [named, answer, isMarked] of [['is deleted', { json: {} }, false], ['cannot be deleted', { abort: true }, true]]) {
+  // The form is shut while the backend answers, and another tab of the same browser is not
+  for (const [named, answer, isMarked] of [['is deleted', DELETED, false], ['cannot be deleted', LOST, true]]) {
     test(`orphan: somebody another tab signs in while an accidental account goes stays signed in once it ${named}`, async (t) => {
-      const google = Promise.withResolvers();
-      const page = await reversing({ [AUTH.delete]: () => google.promise });
-      await t.waitFor(() => assert.strictEqual(page.requests(AUTH.delete).length, 1, 'the delete is on its way'), { timeout: SPAWN_TIMEOUT });
+      const backend = Promise.withResolvers();
+      const page = await reversing({ [DELETE]: () => backend.promise });
+      await t.waitFor(() => assert.strictEqual(page.requests(DELETE).length, 1, 'the delete is on its way'), { timeout: SPAWN_TIMEOUT });
       await page.call(({ visit }) => visit.signIn('b@brand.test'));
 
-      google.resolve(answer);
+      backend.resolve(answer);
       await page.reversed();
 
       const { signedIn, marker } = await page.look();

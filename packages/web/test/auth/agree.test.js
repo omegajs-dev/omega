@@ -9,6 +9,8 @@ const assert = require('node:assert/strict');
 const { describe, test, happensWithin, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const { settledDoc } = require('../../dist/vendor/devkit/test/settled-doc.js');
 const { authSite, signinWith, tokenFor, ACTIVITY, ACCOUNT } = require('../lib/auth-site.js');
+const { paidAccount, refusal } = require('../lib/billing-page.js');
+const { STILL_CHARGED } = require('../lib/still-charged.js');
 const { notAgreed, askedToAgree, agree, NOT_AGREED, BUTTON } = require('../lib/terms.js');
 
 const wait = { timeout: SPAWN_TIMEOUT };
@@ -17,6 +19,11 @@ const briefly = { timeout: 750, interval: 1 };
 
 const PERSON = 'p@brand.test';
 const DELETE = '#agree-delete-form button';
+const CONTACT = 'a[href*="/contact"]';
+
+// The backend's no to a deletion, whose code says which one it is
+const PLAN_RUNS = 'Your plan Premium is still being charged. Cancel it on your billing page first, then delete the account. If it is not there, contact us.';
+const CHECKOUT_OPEN = 'A checkout you opened can still be paid until Thu, 31 Dec 2026 12:00:00 GMT. Try again after that.';
 
 // The pages a person may read before they have agreed.
 const OPEN = ['/terms', '/privacy', '/cookies', '/contact', '/portal/email-preferences'];
@@ -164,7 +171,7 @@ describe('auth-agree', () => {
 
   for (const [how, answer] of [
     ['deleted', { json: { success: true } }],
-    ['kept', { status: 400, body: 'This account cannot be deleted because it has a paid subscription attached to it.' }],
+    ['kept', refusal('plan-running', PLAN_RUNS)],
   ]) {
     test(`agree: the account of a person is ${how} once somebody else has signed in: the next one stays signed in, and sees no line of it`, async (t) => {
       const { promise: arrived, resolve: arrive } = Promise.withResolvers();
@@ -277,32 +284,63 @@ describe('auth-agree', () => {
     await tab.lands('/pricing');
   });
 
-  test('agree: a person whose paid plan keeps their account from being deleted is led to /contact, and one whose backend broke is not', async (t) => {
-    const CONTACT = 'a[href*="/contact"]';
+  // The page's record can be behind: the backend alone asks the payment service
+  test('agree: a person the backend keeps for a plan that still runs is led to /contact, and one whose backend broke is not', async (t) => {
     const { account, routes } = notAgreed();
-    const broken = { status: 500, body: 'Failed to delete user' };
-    const paid = { status: 400, body: 'This account cannot be deleted because it has a paid subscription attached to it.' };
-    let answer = broken;
+    let answer = null;
     const { tab } = await authSite(t, { pages: PAGES, account, routes: { ...routes, 'DELETE /omega/user': () => answer } });
     // Nobody sits at the prompt that asks once more
     tab.page.on('dialog', (dialog) => dialog.accept('DELETE'));
     await signInTo(tab, '/dashboard');
     await askedToAgree(t, tab, '/dashboard');
-    const refusedWith = async ({ body }) => {
+    const refusedWith = async (refused, words) => {
+      answer = refused;
       // The form takes a press again only once it is through with the last one
       await t.waitFor(async () => assert.strictEqual(await tab.page.$eval(DELETE, ($button) => $button.disabled), false), wait);
       await tab.press(DELETE);
-      await t.waitFor(async () => assert.ok((await tab.messages()).some((message) => message.includes(body))), wait);
+      await t.waitFor(async () => assert.ok((await tab.messages()).some((message) => message.includes(words))), wait);
     };
 
-    await refusedWith(broken);
+    await refusedWith({ status: 500, body: 'Failed to delete user' }, 'Failed to delete user');
     assert.strictEqual(await tab.shows(CONTACT), false);
 
-    answer = paid;
-    await refusedWith(paid);
+    await refusedWith(refusal('plan-running', PLAN_RUNS), PLAN_RUNS);
     assert.strictEqual(await tab.shows(CONTACT), true);
     await tab.press(CONTACT);
     await tab.lands('/contact');
+  });
+
+  test('agree: a person with a checkout that can still be paid reads the backend\'s words, with no way to /contact', async (t) => {
+    const { account, routes } = notAgreed();
+    const { tab } = await authSite(t, { pages: PAGES, account, routes: { ...routes, 'DELETE /omega/user': refusal('checkout-open', CHECKOUT_OPEN) } });
+    tab.page.on('dialog', (dialog) => dialog.accept('DELETE'));
+    await signInTo(tab, '/dashboard');
+    await askedToAgree(t, tab, '/dashboard');
+
+    await tab.press(DELETE);
+
+    await t.waitFor(async () => assert.ok((await reasonOf(tab)).includes(CHECKOUT_OPEN)), wait);
+    assert.strictEqual(await tab.shows(CONTACT), false);
+  });
+
+  test('agree: a person whose plan is still charged is told to cancel it first, with the way to /contact, before anything is asked or sent', async (t) => {
+    const { tab, requests } = await authSite(t, {
+      pages: PAGES, account: () => ({ ...NOT_AGREED, ...paidAccount() }), routes: { 'DELETE /omega/user': { json: { success: true } } },
+    });
+    const asked = [];
+    tab.page.on('dialog', (dialog) => {
+      asked.push(dialog.message());
+      return dialog.accept('DELETE');
+    });
+    await signInTo(tab, '/dashboard');
+    await askedToAgree(t, tab, '/dashboard');
+
+    await tab.press(DELETE);
+
+    await t.waitFor(async () => assert.ok((await reasonOf(tab)).includes(STILL_CHARGED)), wait);
+    assert.strictEqual(await tab.shows(CONTACT), true);
+    const goesOn = () => assert.notDeepStrictEqual([asked, requests('DELETE /omega/user')], [[], []]);
+    assert.strictEqual(await happensWithin(t, goesOn, briefly), false);
   });
 
   test('agree: the terms can be read, and a mail preference changed, without agreeing', async (t) => {

@@ -5,6 +5,7 @@ import { redactTextForLog } from '../../../helpers/log-redaction.js';
 import loadProvider from '../../../libraries/load-provider.js';
 import { deliverConversion, delivered } from '../../../libraries/analytics/conversions.js';
 import { buildAttributionContext, buildIdentity } from '../../../libraries/analytics/match-data.js';
+import liveSubscription from '../../../libraries/payment/live-subscription.js';
 import { isNewerThanSweep, resolveTrialOutcomeConversion } from '../helpers/trial-lapse-sweep.js';
 
 const PROVIDERS_DIR = path.join(import.meta.dirname, '../../../libraries/payment/providers');
@@ -24,8 +25,8 @@ const SWEEP_LIMIT = 200;
  * user on a paid product never paid for (`trial.claimed` never says "converted").
  * Every candidate is CONFIRMED against live provider state before a write, never
  * inferred from dates: active stamps `trial.outcome` converted and nothing else;
- * gone or cancelled resets to basic and stamps lapsed; dunning waits for the next
- * run. Each write re-reads in a transaction so a newer webhook is never clobbered.
+ * gone or cancelled resets to basic, stamps lapsed and ends its order too; dunning waits
+ * for the next run. Each write re-reads in a transaction so a newer webhook is never clobbered.
  *
  * No email is sent from here. The outcome is reported through `deliverConversion`,
  * the only signal PayPal ever gives (it fires no trial-end event); the guard against
@@ -112,29 +113,25 @@ export default async ({ ctx: jobCtx, omega, context }) => {
 
       // Ask the provider. Its answer is the only thing this sweep acts on — a fetch
       // that cannot answer throws rather than handing back anything older.
-      let live = null;
+      let live;
 
       try {
-        live = await library.fetchResource('subscription', resourceId, { admin, ctx, config: omega.config });
+        live = await liveSubscription(library, resourceId, { admin, ctx, config: omega.config });
       } catch (e) {
-        // A provider that cannot answer is not a provider saying "cancelled". Only
-        // "no such subscription" means gone; everything else is transient and waits
-        // for the next run rather than fabricating a cancellation.
-        if (!e.notFound) {
-          ctx.warn(`skip ${uid}: provider ${provider} could not confirm ${resourceId} (${redactTextForLog(e.message)}), retrying next run`);
-          skipped++;
-          continue;
-        }
-
         // A lookup behind the subscription that missed (PayPal's plan) is not the
         // subscription gone: it fails this candidate like any other broken record
-        if (e.resourceType !== 'subscription') {
+        if (e.notFound) {
           throw e;
         }
+
+        // A provider that cannot answer is not a provider saying "cancelled": it waits
+        // for the next run rather than fabricating a cancellation.
+        ctx.warn(`skip ${uid}: provider ${provider} could not confirm ${resourceId} (${redactTextForLog(e.message)}), retrying next run`);
+        skipped++;
+        continue;
       }
 
-      // No resource, or one with no status, is the provider saying it is gone
-      const gone = !live || !live.status;
+      const gone = !live;
       const liveStatus = gone ? null : library.toUnifiedSubscription(live, { config: omega.config, ctx }).status;
 
       let outcome;
@@ -156,16 +153,10 @@ export default async ({ ctx: jobCtx, omega, context }) => {
       // NOTHING else — the subscription the user is paying for is correct as it is.
       // A lapse writes the same end state the cancel route does for a subscription
       // gone from the provider: cancelled, back on basic, nothing pending.
+      const over = { status: 'cancelled', cancellation: { pending: false, date: now } };
       const write = outcome === 'converted'
         ? { subscription: { trial: { outcome: 'converted' } } }
-        : {
-          subscription: {
-            status: 'cancelled',
-            product: account.FREE_PLAN,
-            cancellation: { pending: false, date: now },
-            trial: { outcome: 'lapsed' },
-          },
-        };
+        : { subscription: { ...over, product: account.FREE_PLAN, trial: { outcome: 'lapsed' } } };
 
       // Re-read and write in ONE transaction: the snapshot above is from the top of the
       // run, and a webhook's write since then is the newer truth the sweep must never
@@ -185,9 +176,18 @@ export default async ({ ctx: jobCtx, omega, context }) => {
 
         // Read before the write, so an order nobody could read leaves the candidate for the next run
         const orderId = freshSub.payment?.orderId;
-        const order = orderId ? (await transaction.get(admin.firestore().doc(`payments-orders/${orderId}`))).data() : null;
+        const orderRef = orderId ? admin.firestore().doc(`payments-orders/${orderId}`) : null;
+        const order = orderRef ? (await transaction.get(orderRef)).data() : null;
 
         transaction.set(doc.ref, write, { merge: true });
+
+        // With the record, or the person's list of orders calls the plan active for good
+        if (outcome === 'lapsed' && order) {
+          transaction.set(orderRef, {
+            unified: over,
+            metadata: { updated: now, updatedBy: { event: { name: 'cron/daily/trial-lapse-sweep', id: null } } },
+          }, { merge: true });
+        }
 
         return { userData: fresh.data() || {}, order, sub: freshSub };
       });

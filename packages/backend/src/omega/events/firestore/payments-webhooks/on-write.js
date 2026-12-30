@@ -1,6 +1,5 @@
 import path from 'path';
 import { stamp } from '@omega.js/client/modules/stamp.js';
-import { titleCase } from '@omega.js/client/modules/text-case.js';
 import transitions from './transitions/index.js';
 import { trackPayment, isTrialConversion, resolveFirstCharge } from './analytics.js';
 import { ACCOUNT_DELETED, acknowledgeRefusal, completeWithoutPerson, refuseDeletedAccount, refuseRefundWithoutOrder, refuseResourceNotFound, refuseUidMismatch, refuseRefundNotLinked, refuseUserWithoutAuth } from './refusals.js';
@@ -14,6 +13,8 @@ import { takeJob } from '../../../libraries/take-job.js';
 import account from '../../../helpers/account.js';
 import { redactTextForLog } from '../../../helpers/log-redaction.js';
 import { closeOpenCart } from './close-cart.js';
+import { extractCustomerName } from './customer-name.js';
+import { reportTurnedOff } from './report-turned-off.js';
 
 /**
  * Firestore trigger: payments-webhooks/{eventId} onWrite
@@ -514,7 +515,6 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
   // Read current user doc (needed for transition detection + handler context)
   const userDoc = await admin.firestore().doc(`users/${uid}`).get();
   const userData = userDoc.exists ? userDoc.data() : {};
-  const before = isSubscription ? (userData.subscription || null) : null;
 
   ctx.log(`User doc for ${uid}: exists=${userDoc.exists}, subscription=${userData?.subscription?.product?.id || 'null'}`);
   ctx.debug(`User doc for ${uid}: email=${userData?.auth?.email || 'null'}, name=${userData?.personal?.name?.first || 'null'}`);
@@ -571,17 +571,27 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
     }
   }
 
-  // Override: immediately suspend on payment denial
-  // Providers keep the sub active while retrying, but we revoke access right away.
-  // If the retry succeeds (e.g. PAYMENT.SALE.COMPLETED), it will restore active status.
+  // A word about a plan nobody charges for, on a record that holds another one: the order hears
+  // of it and the record does not. Decided on what the provider said, so ahead of the override
+  // below, whose suspended plan counts as charged
+  const held = isSubscription ? (userData.subscription || null) : null;
+  const isAside = isSubscription && isAboutAnother(held, unified);
+
+  // Override: suspend at once on a payment denial. Providers keep the sub active while retrying,
+  // but we revoke access right away, and a retry that succeeds restores it. A plan beside the
+  // record's gives no access to revoke.
   // PayPal: PAYMENT.SALE.DENIED, Stripe: invoice.payment_failed, Chargebee: payment_failed
   const PAYMENT_DENIED_EVENTS = ['PAYMENT.SALE.DENIED', 'invoice.payment_failed', 'payment_failed'];
-  if (isSubscription && PAYMENT_DENIED_EVENTS.includes(eventType) && unified.status === 'active') {
+  if (isSubscription && !isAside && PAYMENT_DENIED_EVENTS.includes(eventType) && unified.status === 'active') {
     ctx.log(`Overriding status to suspended: ${eventType} received but provider still says active`);
     unified.status = 'suspended';
   }
 
   ctx.log(`Unified ${category}: product=${unified.product.id}, status=${unified.status}`, unified);
+
+  // What changed on a plan beside the record's is what its order did not say yet, so its first
+  // end is told and a second one is not
+  const before = isAside ? existingOrder?.unified || unified : held;
 
   // Build the order object (single source of truth for handlers + Firestore)
   const order = {
@@ -702,7 +712,7 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
   // stamps `trial.outcome`, or the next renewal reads exactly like the conversion. It is
   // STATE, not reporting, so it is written whether or not the analytics ran, and the
   // trial-lapse sweep stamps the same field.
-  if (isSubscription) {
+  if (isSubscription && !isAside) {
     const subscriptionWrite = { ...unified };
 
     if (discountWrite) {
@@ -754,7 +764,9 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
 
   await batch.commit();
 
-  if (isSubscription) {
+  if (isAside) {
+    ctx.log(`Kept users/${uid}.subscription (product=${held.product.id}): ${unified.payment.resourceId} is charged no more, and the record holds another plan by now`);
+  } else if (isSubscription) {
     ctx.log(`Updated users/${uid}.subscription: status=${unified.status}, product=${unified.product.id}`);
 
     // Sync marketing contact with updated subscription data. Suppressed on a lost claim
@@ -781,12 +793,32 @@ async function processPaymentEvent({ category, library, resource, resourceType, 
     ctx.log(`Updated payments-intents/${orderId}: status=completed`);
   }
 
+  // Once for a purchase, whose two events race for the one claim
+  if (transitionName && !suppressedBy) {
+    reportTurnedOff({ ctx, uid, userData, provider, orderId, unified, transitionName });
+  }
+
   // Only a completed purchase closes the shopper's cart; any other event leaves it be
   if (transitions.PURCHASE_TRANSITIONS.includes(transitionName)) {
     await closeOpenCart({ admin, uid, now, ctx });
   }
 
   return { transition: transitionName, refusal: null };
+}
+
+/**
+ * Whether an event is about a plan that has ended, or runs out on its last day, while the record
+ * holds another one that counts: one given by hand, which names no payment, or one bought since.
+ *
+ * @param {object|null} held - The subscription on the user's record
+ * @param {object} unified - The subscription the event is about, as its provider has it
+ * @returns {boolean}
+ */
+function isAboutAnother(held, unified) {
+  return !account.isCharged(unified)
+    && !!transitions.isPaid(held)
+    && held.status !== 'cancelled'
+    && (held.payment?.resourceId || null) !== unified.payment.resourceId;
 }
 
 /**
@@ -813,60 +845,5 @@ function applyRefundToPurchase(purchase, { refundDetails, updatedBy, now }) {
       },
       updatedBy: updatedBy,
     },
-  };
-}
-
-/**
- * Extract customer name from a raw payment provider resource
- *
- * @param {object} resource - Raw provider resource (Stripe subscription, session, invoice)
- * @param {string} resourceType - 'subscription' | 'session' | 'invoice'
- * @returns {{ first: string, last: string }|null}
- */
-function extractCustomerName(resource, resourceType) {
-  let fullName = null;
-
-  // Checkout sessions have customer_details.name
-  if (resourceType === 'session') {
-    fullName = resource.customer_details?.name;
-  }
-
-  // Invoices have customer_name
-  if (resourceType === 'invoice') {
-    fullName = resource.customer_name;
-  }
-
-  // PayPal orders have payer.name
-  if (resourceType === 'order') {
-    const givenName = resource.payer?.name?.given_name;
-    const surname = resource.payer?.name?.surname;
-
-    if (givenName) {
-      return {
-        first: titleCase(givenName),
-        last: surname ? titleCase(surname) : null,
-      };
-    }
-  }
-
-  // Chargebee subscriptions carry shipping_address / billing_address with first_name + last_name
-  if (resourceType === 'subscription') {
-    const addr = resource.shipping_address || resource.billing_address;
-    if (addr?.first_name) {
-      return {
-        first: titleCase(addr.first_name),
-        last: addr.last_name ? titleCase(addr.last_name) : null,
-      };
-    }
-  }
-
-  if (!fullName) {
-    return null;
-  }
-
-  const parts = fullName.trim().split(/\s+/);
-  return {
-    first: titleCase(parts[0]) || null,
-    last: titleCase(parts.slice(1).join(' ')) || null,
   };
 }

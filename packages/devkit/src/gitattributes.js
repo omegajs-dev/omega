@@ -59,4 +59,4 @@ function ensureGitattributes(root, options) {
   return ensureMarkedFile(root, FILE_NAME, renderGitattributes(), options);
 }
 
-module.exports = { renderGitattributes, ensureGitattributes, PICTURE_ENDINGS };
+module.exports = { renderGitattributes, ensureGitattributes, PICTURE_ENDINGS, MEDIA_ENDINGS };

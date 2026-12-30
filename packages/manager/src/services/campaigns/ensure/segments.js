@@ -5,7 +5,7 @@
  * query_dsl is rebuilt from its conditions and compared against the live
  * segment (the list endpoint omits query_dsl, so present segments cost one
  * detail read each). This brand's orphaned `__temp_<brand.id>_<digits>`
- * segments (leaked by @omega.js/backend's brand-scoped campaign sends on crash)
+ * segments (leaked by @omega.js/backend's campaign sends on crash)
  * are swept; another brand's, maybe mid-send, stay. Segments @omega.js/backend
  * doesn't own are never touched.
  */
@@ -17,11 +17,10 @@ const { segmentsToWrite } = require('../../../lib/ensure-fields.js');
 const { buildQueryDsl } = require('../lib/segment-query.js');
 const { printRemoved } = require('../../../lib/removed.js');
 
-const SENDGRID_SEGMENTS = segmentsFor(emailProviderForRole('campaigns').id);
-
 module.exports = async function ensureSegments(context) {
   const { sendgridApi: api, brandConfig } = context;
 
+  const wanted = segmentsFor(emailProviderForRole('campaigns').id, brandConfig);
   const existing = await api.getSegments();
 
   const temps = existing.filter((s) => s.name.startsWith(TEMP_SEGMENT_START));
@@ -35,7 +34,7 @@ module.exports = async function ensureSegments(context) {
   const missing = [];
   const stale = [];
 
-  for (const segment of SENDGRID_SEGMENTS) {
+  for (const segment of wanted) {
     const queryDsl = buildQueryDsl(segment.conditions, segment.logic);
     const sgSegment = existingByName[segment.name];
 
@@ -51,7 +50,7 @@ module.exports = async function ensureSegments(context) {
   }
 
   if (missing.length === 0 && stale.length === 0) {
-    console.log(`      ${chalk.green('✓')} All ${SENDGRID_SEGMENTS.length} segments exist`);
+    console.log(`      ${chalk.green('✓')} All ${wanted.length} segments exist`);
   }
 
   // This brand's leaked temporary segments

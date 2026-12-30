@@ -201,6 +201,51 @@ describe('tags', () => {
     assert.strictEqual(await render('{% omega_image %}'), '');
   });
 
+  // The whole markup: a browser takes the first source that fits, so their order and each `media` count
+  for (const [label, option, sources] of [
+    ['max_width 320', ', max_width="320"', [
+      '<source data-lazy="@srcset /assets/images/pic-320px.webp" type="image/webp">',
+      '<source data-lazy="@srcset /assets/images/pic-320px.png">',
+    ]],
+    ['max_width 640', ', max_width="640"', [
+      '<source data-lazy="@srcset /assets/images/pic-320px.webp" media="(max-width: 320px)" type="image/webp">',
+      '<source data-lazy="@srcset /assets/images/pic-640px.webp" type="image/webp">',
+      '<source data-lazy="@srcset /assets/images/pic-320px.png" media="(max-width: 320px)">',
+      '<source data-lazy="@srcset /assets/images/pic-640px.png">',
+    ]],
+    ['max_width 1024', ', max_width="1024"', [
+      '<source data-lazy="@srcset /assets/images/pic-320px.webp" media="(max-width: 320px)" type="image/webp">',
+      '<source data-lazy="@srcset /assets/images/pic-640px.webp" media="(max-width: 640px)" type="image/webp">',
+      '<source data-lazy="@srcset /assets/images/pic-1024px.webp" type="image/webp">',
+      '<source data-lazy="@srcset /assets/images/pic-320px.png" media="(max-width: 320px)">',
+      '<source data-lazy="@srcset /assets/images/pic-640px.png" media="(max-width: 640px)">',
+      '<source data-lazy="@srcset /assets/images/pic-1024px.png">',
+    ]],
+    ['no max_width', '', [
+      '<source data-lazy="@srcset /assets/images/pic-320px.webp" media="(max-width: 320px)" type="image/webp">',
+      '<source data-lazy="@srcset /assets/images/pic-640px.webp" media="(max-width: 640px)" type="image/webp">',
+      '<source data-lazy="@srcset /assets/images/pic-1024px.webp" media="(max-width: 1024px)" type="image/webp">',
+      '<source data-lazy="@srcset /assets/images/pic.webp" type="image/webp">',
+      '<source data-lazy="@srcset /assets/images/pic-320px.png" media="(max-width: 320px)">',
+      '<source data-lazy="@srcset /assets/images/pic-640px.png" media="(max-width: 640px)">',
+      '<source data-lazy="@srcset /assets/images/pic-1024px.png" media="(max-width: 1024px)">',
+      '<source data-lazy="@srcset /assets/images/pic.png" media="(min-width: 1025px)">',
+    ]],
+  ]) {
+    test(`omega_image with ${label} lists its sizes from the smallest, the WebP ones first`, async () => {
+      assert.strictEqual(await rendererOf()(`{% omega_image "/assets/images/pic.png"${option} %}`), [
+        '<picture>',
+        ...sources,
+        '<img',
+        'src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="',
+        'data-lazy="@src /assets/images/pic.png"',
+        'alt=""',
+        '>',
+        '</picture>',
+      ].join('\n'));
+    });
+  }
+
   test('omega_video builds video element with flag attributes and mime types', async () => {
     const render = rendererOf();
     const flags = (html) => html.match(/<video[^>]*>/)[0].match(/\b(?:autoplay|loop|muted|controls)\b/g);

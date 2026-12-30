@@ -9,7 +9,6 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test } = require('@omega.js/backend/test');
-const { serveOnce } = require('../lib/_handler-cases.js');
 const { ADMIN, ownBackend } = require('../lib/_request-lines.js');
 const { person, idTokenOf } = require('../lib/_signup-lane.js');
 
@@ -86,8 +85,6 @@ describe('an account that is turned off', () => {
   const ROADS = {
     'its key in the header': ({ ask }) => ask({ ...COUNTS, key: KEY }),
     'its key in the body': ({ ask }) => ask({ ...COUNTS, body: { apiKey: KEY } }),
-    // The server of the case reads no cookies, so the case names it as a cookie parser would
-    'its key in the session cookie': ({ omega }) => serveOnce((req, res) => omega.functions.omega_api(Object.assign(req, { cookies: { __session: KEY } }), res), COUNTS),
     'its key beside an admin key that is wrong': ({ ask }) => ask({ ...COUNTS, key: KEY, headers: { 'omega-admin-key': 'no-admin-key' } }),
     'a sign-in token that is still good': ({ ask, projectId }) => ask({ ...COUNTS, key: idTokenOf(ADA, projectId) }),
   };

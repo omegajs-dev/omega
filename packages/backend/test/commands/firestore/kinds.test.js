@@ -32,8 +32,9 @@ const SHOWN = {
 
 /**
  * A project of the case's own with the document at SOUP, and a backend target of it.
- * @returns {Promise<object>} `read` and `all` of ownFirestore, and `omega(...args)`, which runs one command
- *   line in the target and answers its `output` and the JSON it `printed`, if any
+ * @returns {Promise<object>} `read` and `all` of ownFirestore, and `omega(args, code)`, which runs one command
+ *   line in the target, checks that it ends with `code`, 0 by default, and answers its `output` and the JSON
+ *   it `printed`, if any
  */
 async function project() {
   const own = await ownFirestore();
@@ -45,9 +46,9 @@ async function project() {
   });
   const env = childEnv({ OMEGA_FIRESTORE_PORT: String(config.emulatorPorts.firestore), NO_COLOR: '1' });
 
-  const omega = (...args) => {
+  const omega = (args, code = 0) => {
     const { status, stdout, output } = run(process.execPath, [CLI_RUN, ...args, '--raw'], { cwd: dir, env });
-    assert.strictEqual(status, 0, output);
+    assert.strictEqual(status, code, output);
     const json = stdout.split('\n').find((line) => /^\[?\{"/.test(line));
 
     return { output, printed: json && JSON.parse(json) };
@@ -60,12 +61,12 @@ describe('A document with kinds that JSON has no word for, on the command line',
   test('is printed as the routes answer it, and written back from what was printed each field is the kind it was', async () => {
     const { omega, read } = await project();
 
-    const { printed } = omega('firestore:get', SOUP);
+    const { printed } = omega(['firestore:get', SOUP]);
     assert.deepStrictEqual(printed.data, SHOWN);
-    assert.deepStrictEqual(omega('firestore:query', 'recipes').printed.map(({ data }) => data), [SHOWN]);
+    assert.deepStrictEqual(omega(['firestore:query', 'recipes']).printed.map(({ data }) => data), [SHOWN]);
 
     // Beside the first, so a write that never came shows
-    const written = omega('firestore:set', 'recipes/stew', JSON.stringify(printed.data));
+    const written = omega(['firestore:set', 'recipes/stew', JSON.stringify(printed.data)]);
     assert.deepStrictEqual(written.printed, SHOWN, 'it prints what it was given');
 
     const [soup, stew] = [await read(SOUP), await read('recipes/stew')];
@@ -77,9 +78,9 @@ describe('A document with kinds that JSON has no word for, on the command line',
   test('is not written when a kind cannot be read, which is named with its field, nor from JSON that is no document', async () => {
     const { omega, all } = await project();
 
-    const { output } = omega('firestore:set', 'recipes/stew', '{"title":"Stew","kitchen":{"opened":{"type":"firestore/timestamp/1.0","seconds":"soon"}}}');
+    const { output } = omega(['firestore:set', 'recipes/stew', '{"title":"Stew","kitchen":{"opened":{"type":"firestore/timestamp/1.0","seconds":"soon"}}}'], 1);
     assert.match(output, /Unreadable firestore\/timestamp\/1\.0 at kitchen\.opened/);
-    omega('firestore:set', 'recipes/stew', '["Stew"]');
+    omega(['firestore:set', 'recipes/stew', '["Stew"]'], 1);
 
     assert.deepStrictEqual([...(await all()).keys()], [SOUP]);
   });

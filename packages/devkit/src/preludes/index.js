@@ -1,11 +1,11 @@
 /**
- * runPreludes: the BOOT PRELUDE list every verb but a read-only one passes through.
- * A prelude is CHEAP, NON-INTERACTIVE and idempotent (it runs again on every
- * re-entry); one that stops the run THROWS one line of why. The contract:
- * docs/devkit/index.md, Boot preludes.
+ * runPreludes: the BOOT PRELUDE list every verb passes through, but for a read-only
+ * one and one a commit waits for (`skipsBootSteps`). A prelude is CHEAP,
+ * NON-INTERACTIVE and idempotent (it runs again on every re-entry); one that stops
+ * the run THROWS one line of why. The contract: docs/devkit/index.md, Boot preludes.
  */
 
-const { findVerb, verbOf, isReadOnlyVerb } = require('../verbs.js');
+const { findVerb, verbOf, skipsBootSteps } = require('../verbs.js');
 
 // The list. Order is the boot order.
 const PRELUDES = [
@@ -49,8 +49,7 @@ function targetsVerb(prelude, verb) {
  */
 function runPreludes(options) {
   const { args, preludes = PRELUDES, env = process.env } = options;
-  // A read-only invocation leaves every file as it was, and a prelude may write or print
-  if (isReadOnlyVerb(args)) return { ran: [] };
+  if (skipsBootSteps(args)) return { ran: [] };
   // The verb the dispatcher reads, by its row's name, so an alias selects what its verb lists
   const verb = findVerb(verbOf(args))?.name ?? null;
   const targetDir = options.targetDir || process.cwd();

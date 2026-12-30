@@ -43,7 +43,7 @@ function decodeParam(encoded) {
 }
 
 // Mask an email address: show first 2 and last char of local part, first 2 chars of domain
-// e.g. "ian.wiedenman+test-unsub@gmail.com" → "ia***************b@gm***.com"
+// e.g. "ada.lovelace+news@example.com" → "ad**************s@ex*****.com"
 function maskEmail(email) {
   const [local, domain] = email.split('@');
 

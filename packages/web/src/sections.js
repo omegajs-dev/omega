@@ -123,10 +123,11 @@ function parseInlineArgs(rest) {
 }
 
 // {% slot name %}…{% endslot %} regions inside a section/component block
-// body. Not a registered tag — pure body-text grammar, so a stray slot
+// body. Not registered tags but pure body-text grammar, so a stray slot
 // outside a block call fails loudly as an unknown tag.
+const SLOT_TAGS = ['slot', 'endslot'];
 const SLOT_RE = /\{%-?\s*slot\s+([A-Za-z_][\w-]*)\s*-?%\}([\s\S]*?)\{%-?\s*endslot\s*-?%\}/g;
-const SLOT_STRAY_RE = /\{%-?\s*(?:slot|endslot)\b/;
+const SLOT_STRAY_RE = new RegExp(`\\{%-?\\s*(?:${SLOT_TAGS.join('|')})\\b`);
 
 /**
  * Split a block body into its YAML remainder and its named slot blocks.
@@ -676,4 +677,4 @@ function registerSectionTags(engine, options) {
   return engine;
 }
 
-module.exports = { registerSectionTags, collectSectionAssets, buildSectionLibrary, parseInlineArgs, levenshtein, KINDS, SECTION_DIRS };
+module.exports = { registerSectionTags, SLOT_TAGS, collectSectionAssets, buildSectionLibrary, parseInlineArgs, levenshtein, KINDS, SECTION_DIRS };

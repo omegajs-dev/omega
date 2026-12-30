@@ -387,6 +387,7 @@ On page load, Firebase Auth takes time to restore the user session. Then the pag
   trialing: false,       // an unexpired trial on an active paid plan
   cancelling: false,     // a cancellation pending on an active paid plan
   everPaid: true,        // a payment start date exists
+  charged: true,         // a payment service will still take money for the plan
   agreed: true,          // agreed to the terms
 
   // From the sign-in, not the stored document

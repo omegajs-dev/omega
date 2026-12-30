@@ -17,8 +17,8 @@ let caseIndex = 0;
 const quiet = { log: () => {}, warn: () => {}, error: () => {} };
 
 // The web template's two cache steps, each restoring its one cache from the workspace
-// root: optimized images keyed on the images' hash, brand images keyed per commit.
-const IMAGEMIN_CACHE = /^ {10}path: \$\{\{ github\.workspace \}\}\/\.omega\/cache\/imagemin\n {10}key: omega-imagemin-\$\{\{ hashFiles\(/m;
+// root: optimized images keyed on the format's version and the images' hash, brand images keyed per commit.
+const IMAGEMIN_CACHE = /^ {10}path: \$\{\{ github\.workspace \}\}\/\.omega\/cache\/imagemin\n {10}key: omega-imagemin-v\d+-\$\{\{ hashFiles\(/m;
 const BRAND_IMAGE_CACHE = /^ {10}path: \$\{\{ github\.workspace \}\}\/\.omega\/cache\/brand-image\n {10}key: omega-brand-image-\$\{\{ github\.sha \}\}\n {10}restore-keys: \|\n {12}omega-brand-image-$/m;
 
 // A workflow template shaped like the ones the frameworks ship — including the

@@ -6,7 +6,8 @@
  * records (providers, verification, disabled, last sign-in) the client
  * SDK can never read. Search = email prefix or exact UID; pagination
  * rides the route's uid cursor. A plan, a role or a sign-in is changed by
- * PUT /admin/users alone.
+ * PUT /admin/users alone, and a plan that a payment service charges for is
+ * ended by POST /payments/cancel.
  */
 
 // Libraries
@@ -19,6 +20,7 @@ import { providerName } from '__main_assets__/js/libs/auth/provider-name.js';
 import { closeWhenEmptied } from '__main_assets__/js/libs/form-dialog.js';
 import { newestOnly, newestOpening } from '__main_assets__/js/libs/newest-only.js';
 import { siteUrl } from '__main_assets__/js/libs/path-prefix.js';
+import { requestCancel, requestChange, requestDelete } from './modules/requests.js';
 import { signInAsUser } from './modules/sign-in-as.js';
 
 // State
@@ -285,6 +287,12 @@ function renderRow(row) {
             Sign in as user
           </a></li>
           <li><hr class="dropdown-divider"></li>
+          ${row.charged
+            ? `<li><a class="dropdown-item small btn-cancel-plan" href="#">
+            <i class="fa-solid fa-xmark fa-sm me-2"></i>
+            Cancel plan
+          </a></li>`
+            : ''}
           <li><a class="dropdown-item small btn-toggle-disabled" href="#">
             ${auth?.disabled
               ? `<i class="fa-solid fa-unlock fa-sm me-2"></i> Enable user`
@@ -323,6 +331,11 @@ function renderRow(row) {
   $row.querySelector('.btn-signin-as').addEventListener('click', (e) => {
     e.preventDefault();
     signInAsUser(uid, email);
+  });
+
+  $row.querySelector('.btn-cancel-plan')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    cancelPlan(row);
   });
 
   $row.querySelector('.btn-toggle-disabled').addEventListener('click', (e) => {
@@ -394,19 +407,37 @@ async function viewUser(uid, email) {
 }
 
 /**
- * Change an account on the backend, which checks the change and logs who made it.
- * @param {string} uid
- * @param {object} fields - what changes, and nothing else: `disabled`, `plan`, `expires`, `roles`
- * @returns {Promise<{ user: object }>} the account as GET /admin/users answers it
+ * End a person's plan at its payment service. The action goes at the press, so no second press
+ * sends it again, and comes back when the backend refuses. The row says when the plan is over at
+ * once, and a message when it runs to its last day.
+ * @param {object} row - their row of the list, one with `charged`
  */
-function changeUser(uid, fields) {
-  return omega.request(`/omega/admin/users`, {
-    method: 'PUT',
-    timeout: 30000,
-    tries: 1,
-    log: true,
-    body: { uid, ...fields },
-  });
+async function cancelPlan(row) {
+  const email = row.email || row.uid;
+
+  if (!confirm(`Cancel the plan of ${email}?\n\nNo further payment is taken. A paid plan runs to its last day. A trial, or a plan whose payment failed, ends at once. They get the mail about it.`)) {
+    return;
+  }
+
+  row.charged = false;
+  renderUsers();
+
+  try {
+    const { ended } = await requestCancel(row.uid);
+
+    if (ended) {
+      row.subscriptionStatus = 'cancelled';
+      renderUsers();
+    } else {
+      omega.utilities.showNotification(`The plan of ${email} is cancelled and runs to its last day.`, 'success');
+    }
+  } catch (error) {
+    row.charged = true;
+    renderUsers();
+
+    console.error(`Failed to cancel the plan: uid=${row.uid}`, error);
+    alert(`Failed to cancel the plan: ${error.message || 'Unknown error'}`);
+  }
 }
 
 async function toggleDisabled(row) {
@@ -418,7 +449,7 @@ async function toggleDisabled(row) {
   }
 
   try {
-    const { user } = await changeUser(row.uid, { disabled });
+    const { user } = await requestChange(row.uid, { disabled });
 
     // Reflect the new state in the cached row
     row.auth = user.auth;
@@ -436,13 +467,7 @@ async function deleteUser(uid, email) {
   }
 
   try {
-    await omega.request(`/omega/user`, {
-      method: 'DELETE',
-      timeout: 30000,
-      tries: 1,
-      log: true,
-      body: { uid: uid },
-    });
+    await requestDelete(uid);
 
     const hasMore = !!nextCursor;
 
@@ -552,7 +577,7 @@ function initEditForm() {
     }
 
     // A refusal goes to FormManager: it says so, and the dialog stays open
-    const { user } = await changeUser(uid, changes);
+    const { user } = await requestChange(uid, changes);
 
     // Update the cached directory row
     const row = rows.find((u) => u.uid === uid);
@@ -560,6 +585,7 @@ function initEditForm() {
       row.plan = user.plan;
       row.subscriptionStatus = user.subscriptionStatus;
       row.roles = user.roles;
+      row.charged = user.charged;
     }
 
     // Close modal and re-render

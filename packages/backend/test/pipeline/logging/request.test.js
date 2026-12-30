@@ -1,10 +1,10 @@
 /**
  * Test: the request + headers lines the request pipeline logs.
  *
- * Every credential the authenticator reads arrives on one of these two channels: an API
- * key in `Authorization: Bearer <api.privateKey>`, the admin key in its own header, an
- * ID token in the `__session` cookie, and `data.apiKey` / `data.authenticationToken` in
- * the payload. Logged raw, each one is a live credential in Cloud Logging.
+ * Every credential a request carries arrives on one of these two channels: an API key in
+ * `Authorization: Bearer <api.privateKey>`, the admin key in its own header, whatever
+ * sign-in a cookie holds, and `data.apiKey` / `data.authenticationToken` in the payload.
+ * Logged raw, each one is a live credential in Cloud Logging.
  *
  * The redaction is pure (a headers/data object in, a copy out), so it runs here directly.
  * What a route says of its own body is one whole request through the pipeline.
@@ -44,10 +44,9 @@ describe('Pipeline request log redaction: no credential reaches a log line', () 
     assert.strictEqual(logged.includes('application/json'), true, `a non-credential header was dropped: ${logged}`);
   });
 
-  test('every-credential-header-the-authenticator-reads-is-redacted', async () => {
-    // The admin key and the __session cookie are the other two header
-    // lanes context/authenticate.js reads: the same class of live credential.
-    // The key of the brand's zone is one too, on a line written before the Context takes it off.
+  test('every-header-that-can-hold-a-credential-is-redacted', async () => {
+    // A cookie signs nobody in here, and can hold a sign-in of another program.
+    // The key of the brand's zone is a credential too, on a line written before the Context takes it off.
     const logged = serialize(redactHeadersForLog({
       'omega-admin-key': ADMIN_KEY,
       cookie: `__session=${SESSION_JWT}; theme=dark`,

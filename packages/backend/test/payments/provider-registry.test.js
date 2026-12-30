@@ -62,6 +62,57 @@ describe('The payment provider registry', () => {
     }
   });
 
+  test('exactly-the-providers-that-sell-subscriptions-say-how-a-plan-stands-whatever-product-it-is-of', async () => {
+    const NOW = Math.floor(Date.now() / 1000);
+    const DAY = 86400;
+    const stripe = {
+      runs: { status: 'active' },
+      cancelledWithTimeLeft: { status: 'active', cancel_at_period_end: true, cancel_at: NOW + DAY },
+      paymentFailed: { status: 'past_due' },
+      over: { status: 'canceled', canceled_at: NOW - DAY },
+    };
+    // Each service's own words for the four. None names a product of a config, since a brand may sell the plan no more
+    const RAW = {
+      stripe,
+      test: stripe,
+      chargebee: {
+        runs: { status: 'active' },
+        cancelledWithTimeLeft: { status: 'non_renewing', current_term_end: NOW + DAY },
+        paymentFailed: { status: 'active', due_invoices_count: 1 },
+        over: { status: 'cancelled', cancelled_at: NOW - DAY },
+      },
+      paypal: {
+        runs: { status: 'ACTIVE' },
+        cancelledWithTimeLeft: {
+          status: 'CANCELLED',
+          billing_info: { last_payment: { time: new Date((NOW - DAY) * 1000).toISOString() } },
+          _plan: { id: 'P-1', billing_cycles: [{ tenure_type: 'REGULAR', frequency: { interval_unit: 'MONTH', interval_count: 1 } }] },
+        },
+        paymentFailed: { status: 'SUSPENDED' },
+        over: { status: 'EXPIRED' },
+      },
+    };
+    const libraryOf = (id) => require(path.join(OMEGA_DIR, 'libraries/payment/providers', `${id}.js`));
+
+    assert.deepStrictEqual(ids(({ id }) => typeof libraryOf(id).toStanding === 'function'), ids((descriptor) => descriptor.subscriptions));
+
+    for (const [id, plans] of Object.entries(RAW)) {
+      const stands = Object.entries(plans).map(([what, raw]) => {
+        const { status, cancellation } = libraryOf(id).toStanding({ id: 'sub_1', ...raw });
+
+        return [what, status, cancellation.pending];
+      });
+
+      assert.deepStrictEqual(stands, [
+        ['runs', 'active', false],
+        ['cancelledWithTimeLeft', 'active', true],
+        // Chargebee goes on calling such a plan active, and counts the invoice that is open
+        ['paymentFailed', id === 'chargebee' ? 'active' : 'suspended', false],
+        ['over', 'cancelled', false],
+      ], id);
+    }
+  });
+
   test('the-zero-charge-refusal-set-equals-the-descriptors', async () => {
     const code = discountCodes.validate('WELCOME10OFF');
     const refused = [];

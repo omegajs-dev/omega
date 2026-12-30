@@ -109,9 +109,11 @@ theme: {
 
 ### How it propagates
 
-Everything rides on Electron's `nativeTheme.themeSource` (same three values). Setting it flips `prefers-color-scheme` in **every renderer of the app — BrowserWindows AND embedded WebContentsViews** — and @omega.js/desktop's preload applier listens via `matchMedia` and rewrites `<html data-bs-theme>` to the **resolved** value (`'light'`/`'dark'`) live. No IPC fan-out, no per-window wiring; native UI (menus, dialogs) follows too.
-
-The applier is **opt-in by presence**: it only manages pages whose `<html>` already carries `data-bs-theme` (stamped by the page template at build). External sites loaded in a consumer's embedded web views get the same preload but are never touched.
+- **Everything rides on Electron's `nativeTheme.themeSource`** (same three values). The main process picks it: the person's choice, else the brand's word, else `'system'`.
+- Setting it flips `prefers-color-scheme` in every renderer of the app, BrowserWindows and embedded WebContentsViews alike. Native UI (menus, dialogs) follows too.
+- The preload keeps `<html data-bs-theme>` on the resolved value (`'light'` or `'dark'`), live. It runs [the one rule every surface has](../client/modules.md#the-look-of-a-page-appearancejs) and asks the computer alone, whose answer in this app is that choice.
+  - Inside a `theme.onChange` handler the page's `data-bs-theme` is already the new one.
+- **It is opt-in by presence**: only a page whose `<html>` already carries `data-bs-theme` (stamped by the page template at build) is managed. A site loaded in a consumer's embedded web view gets the same preload and is never touched.
 
 ### API
 

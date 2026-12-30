@@ -23,6 +23,8 @@ const APPLE_FILE_KEYS = [
     requiredWhen: APPLE_SIGNING,
     delivery:    { desktop: 'ci' },
     heldAt:      { typed: true, ...inAppleFolder('certificates/{type}.p12') },
+    // The key of the password without which the file opens nowhere
+    openedWith:  'CSC_KEY_PASSWORD',
     description: 'Path to the macOS Developer ID signing certificate (.p12) electron-builder signs with: a full path, or a relative one looked for in the target, then the brand root, then the company\'s folder. Unset, the build derives it from the signing tree (<brand root>/.omega/certificates/apple/certificates/DEVELOPER_ID_APPLICATION_G2.p12, else the one in the company tree), then falls back to the Keychain. Required once the brand declares Apple signing (certificates.providers.apple): an `omega deploy` that cannot push it ships an unsigned mac build.',
   },
   {
@@ -34,6 +36,7 @@ const APPLE_FILE_KEYS = [
     required:    false,
     delivery:    { desktop: 'ci' },
     heldAt:      { typed: true },
+    openedWith:  'CSC_INSTALLER_KEY_PASSWORD',
     description: 'Path to the macOS Developer ID Installer certificate (.p12) electron-builder signs a .pkg installer with: a full path, or a relative one looked for in the target, then the brand root, then the company\'s folder. Only for a brand that adds a .pkg in `electronBuilder`: nothing requires it, and nothing derives it.',
   },
   {

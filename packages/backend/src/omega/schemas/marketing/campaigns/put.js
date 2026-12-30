@@ -36,7 +36,7 @@ export default() => ({
   utm: { type: 'object', description: 'UTM values for the campaign links, entered key by key: { utm_source, utm_medium, utm_campaign, utm_term, utm_content }' },
 
   // Config
-  test: { type: 'boolean', description: 'Send as test (to sender only)' },
+  test: { type: 'boolean', description: 'An email goes to the brand\'s own address alone (brand.contact.email), a push to the admin who saved it' },
   sender: { type: 'string', description: 'Sender preset name' },
   providers: { type: 'array', description: 'Email roles to send through (["campaigns"], ["newsletter"]); an empty list sends through campaigns alone' },
   group: { type: 'string', description: 'Unsubscribe group key' },

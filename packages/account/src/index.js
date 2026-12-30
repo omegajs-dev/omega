@@ -10,7 +10,7 @@
  */
 const USER_SCHEMA = require('./schema.js');
 const resolveAccount = require('./resolve-account.js');
-const { FREE_PLAN, resolveSubscription, renewalDate, givenPlan } = require('./subscription.js');
+const { FREE_PLAN, resolveSubscription, renewalDate, isCharged, givenPlan } = require('./subscription.js');
 const User = require('./user.js');
 const { AccountHolder, COUNTER_KEYS } = require('./account-holder.js');
 const { withoutSecrets, savedAccount, holdsRecord, restoreAccount, SAVED_KEY } = require('./saved-account.js');
@@ -39,6 +39,7 @@ module.exports = {
   FREE_PLAN,
   resolveSubscription,
   renewalDate,
+  isCharged,
   givenPlan,
   newAccount,
   ACCOUNT_KINDS,

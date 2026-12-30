@@ -1,7 +1,7 @@
 /**
  * Which SHAPE this backend target runs and deploys as: `firebase` (Cloud Functions,
  * the default) or `custom` (the same Express app on `PORT`, on a container host).
- * The switch is the brand's config, `targets.backend.projectType`, read by the
+ * The switch is this target's own `projectType` in the brand's config, read by the
  * runtime and the CLI alike (docs/backend/index.md § Custom-server mode).
  *
  * The lists below are the ONE home of what custom mode takes away: the Firebase
@@ -9,7 +9,7 @@
  */
 const chalk = require('chalk').default;
 
-const { hasOmegaConfig, loadConfig, backendProjectType, targetNameFromDir } = require('@omega.js/config');
+const { resolveProjectType, targetNameFromDir } = require('@omega.js/config');
 const { projectScripts } = require('@omega.js/devkit/verb-scripts');
 const { missingMachineTools, machineToolLine } = require('@omega.js/devkit/machine-tools');
 // The framework's own manifest: its `projectScripts` are the target scripts the
@@ -19,10 +19,10 @@ const { PACKAGE_JSON } = require('../../utils/package-root.js');
 // verb → what replaces it in custom mode. A refusal that doesn't name the
 // lane is just a wall.
 const FIREBASE_ONLY_VERBS = {
-  deploy: "a custom backend publishes through its host (Render & co) — put that command in this target's `deploy` script, which the brand-root `omega deploy` runs",
+  deploy: "a custom backend publishes through its host (Render & co), so put that command in this target's `deploy` script, which the brand-root `omega deploy` runs",
   dev: "there are no Cloud Functions to emulate: this target's own `start` script boots the server on PORT, and the brand-root `omega dev` runs it",
-  serve: 'a custom backend runs its own server — `npm start` boots it on PORT',
-  emulator: 'there are no Cloud Functions to emulate — `npm start` boots the server on PORT',
+  serve: 'a custom backend runs its own server, which `npm start` boots on PORT',
+  emulator: 'there are no Cloud Functions to emulate, and `npm start` boots the server on PORT',
 };
 
 /**
@@ -69,30 +69,14 @@ const FIREBASE_ONLY_SETUP_CHECKS = [
   'firebase-cli',
 ];
 
-/**
- * The project type of the backend target at `targetRoot`.
- *
- * A missing, unreadable or unparseable config reads 'firebase': that is the
- * default, so it changes nothing, and the config problem itself belongs to the
- * lane that loads it properly (the target checks), not to a shape question.
- *
- * @param {string} targetRoot - The backend target root.
- * @param {object} [options]
- * @param {object} [options.env] - The environment the config is resolved in (default: process.env).
- * @returns {'firebase'|'custom'}
- */
-function resolveProjectType(targetRoot, { env = process.env } = {}) {
-  try {
-    if (!hasOmegaConfig(targetRoot)) return 'firebase';
-    return backendProjectType(loadConfig(targetRoot, 'backend', { env }).config);
-  } catch {
-    return 'firebase';
-  }
+/** The target's name, for a line that is about it: `backend` for one used alone, whose folder names nothing. */
+function nameOf(targetRoot) {
+  return targetNameFromDir(targetRoot) || 'backend';
 }
 
 /**
  * @param {string} targetRoot - The backend target root.
- * @param {object} [options] - `env`, as resolveProjectType takes it.
+ * @param {object} [options] - `env`, as `@omega.js/config`'s resolveProjectType takes it.
  * @returns {boolean} True when this backend runs as a custom server.
  */
 function isCustomProject(targetRoot, options) {
@@ -129,7 +113,7 @@ function frameworkOwnedScripts(targetRoot, options) {
 function refuseWhenCustom(targetRoot, verb, options) {
   if (!isCustomProject(targetRoot, options)) return false;
 
-  console.log(chalk.yellow(`\n⊘ omega ${verb}: this backend runs \`projectType: 'custom'\` (config/omega.json5 → targets.backend) — ${FIREBASE_ONLY_VERBS[verb]}.`));
+  console.log(chalk.yellow(`\n⊘ omega ${verb}: this backend runs \`projectType: 'custom'\` (config/omega.json5 → targets.${nameOf(targetRoot)}): ${FIREBASE_ONLY_VERBS[verb]}.`));
   return true;
 }
 
@@ -142,7 +126,7 @@ function refuseWhenCustom(targetRoot, verb, options) {
  * @returns {Array<object>} The missingMachineTools rows.
  */
 function missingBackendTools(targetRoot, options) {
-  return missingMachineTools([{ name: targetNameFromDir(targetRoot) || 'backend', type: 'backend', projectType: resolveProjectType(targetRoot, options) }], options);
+  return missingMachineTools([{ name: nameOf(targetRoot), type: 'backend', projectType: resolveProjectType(targetRoot, options) }], options);
 }
 
 /**
@@ -164,4 +148,4 @@ function refuseWhenToolsMissing(targetRoot, verb, names, options) {
   return true;
 }
 
-module.exports = { resolveProjectType, isCustomProject, refuseWhenCustom, missingBackendTools, refuseWhenToolsMissing, frameworkOwnedScripts, verbOfCommand, FIREBASE_ONLY_VERBS, FIREBASE_ONLY_SCAFFOLD, FIREBASE_ONLY_SETUP_CHECKS, CUSTOM_OWNED_SCRIPTS };
+module.exports = { isCustomProject, refuseWhenCustom, missingBackendTools, refuseWhenToolsMissing, frameworkOwnedScripts, verbOfCommand, FIREBASE_ONLY_VERBS, FIREBASE_ONLY_SCAFFOLD, FIREBASE_ONLY_SETUP_CHECKS, CUSTOM_OWNED_SCRIPTS };

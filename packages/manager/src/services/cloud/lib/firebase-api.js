@@ -547,8 +547,12 @@ class FirebaseAPI {
     return this._readOrNull(`${IDENTITY_TOOLKIT_API_BASE}/projects/${projectId}/config`);
   }
 
-  async updateIdentityConfig(projectId, config) {
-    const updateMask = Object.keys(config).join(',');
+  /**
+   * Change the sign-in config. A nested field (e.g. 'client.permissions.disabledUserDeletion') is
+   * named by itself: Object.keys would name 'client', and write all of it.
+   */
+  async updateIdentityConfig(projectId, config, updateMaskFields) {
+    const updateMask = (updateMaskFields || Object.keys(config)).join(',');
     return this._ask(`${IDENTITY_TOOLKIT_API_BASE}/projects/${projectId}/config?updateMask=${updateMask}`, {
       method: 'PATCH',
       body: JSON.stringify(config),

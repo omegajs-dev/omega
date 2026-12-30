@@ -48,7 +48,7 @@ const PRODUCTS = [{ id: 'basic', name: 'Basic', features: { saves: 1 } }];
 const FULL_DEPTH = { depth: Infinity, maxArrayLength: null, maxStringLength: null };
 const OMEGA_SUMMARY = ['version', 'brand', 'project', 'cwd'];
 const CTX_SUMMARY = ['id', 'tag', 'meta', 'method', 'path', 'uid'];
-const AI_REQUEST = { provider: 'openai', moderate: false, messages: [{ role: 'user', content: 'hello there' }] };
+const AI_REQUEST = { provider: 'openai', messages: [{ role: 'user', content: 'hello there' }] };
 const OPENAI_ANSWER = {
   status: 'completed',
   output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'answered' }] }],
@@ -82,6 +82,9 @@ function recordWire(t) {
 
     if (['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) return realFetch(input, init);
     calls.push({ url, authorization: new Headers(init.headers).get('authorization') });
+
+    // The check ahead of each text: one verdict for each entry it was sent, none harmful
+    if (url.pathname === '/v1/moderations') return Response.json({ results: JSON.parse(init.body).input.map(() => ({ flagged: false })) });
 
     return Response.json(url.pathname === '/v1/responses' ? OPENAI_ANSWER : {});
   });
@@ -130,7 +133,7 @@ async function usedWorld(t) {
   await ctx.ai.request(AI_REQUEST);
   await instance.ai.request(AI_REQUEST);
 
-  const keyed = wire.filter(({ authorization }) => authorization === `Bearer ${SECRETS['AI key']}`);
+  const keyed = wire.filter(({ url, authorization }) => url.pathname === '/v1/responses' && authorization === `Bearer ${SECRETS['AI key']}`);
   assert.strictEqual(keyed.length, 2, 'the premise: each AI service sent with the key it keeps');
 
   return { instance, ctx };

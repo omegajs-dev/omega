@@ -25,7 +25,7 @@ omega.deepLink.getHandlers()           // the routes there are, omega's own incl
 | A link | Counts when | Its route |
 |---|---|---|
 | `mybrand://user/profile/42` | its type is `brand.id`, or one the brand lists under `protocols` (desktop) | what follows the `//`: `user/profile/42` |
-| `mailto:ada@brand.com` | the brand lists `mailto` under `protocols` (desktop) | what follows the colon: `ada@brand.com` |
+| `mailto:ada@example.com` | the brand lists `mailto` under `protocols` (desktop) | what follows the colon: `ada@example.com` |
 | `https://mybrand.com/token` | its host is the host of `brand.url` | the page's path: `token` |
 
 - In a development or a test build of an extension the local website takes the place of `brand.url`.

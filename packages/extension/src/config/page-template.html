@@ -6,15 +6,19 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>{{ page.title }}</title>
 
+    <!-- The ONE build snapshot: every OMEGA browser surface loads the same
+         file first, so OMEGA_BUILD_JSON is there before any bundle reads it. -->
+    <script src="/build.js?cb={{ cacheBust }}"></script>
+
+    <!-- The look: marks <html> light or dark, before the styles, so nothing is
+         drawn in the other look first. -->
+    <script src="/assets/js/bundles/appearance.bundle.js?cb={{ cacheBust }}"></script>
+
     <!-- Main CSS (includes Font Awesome) -->
     <link href="/assets/css/main.bundle.css?cb={{ cacheBust }}" rel="stylesheet">
 
     <!-- Component-specific CSS -->
     <link href="/assets/css/components/{{ page.name }}.bundle.css?cb={{ cacheBust }}" rel="stylesheet">
-
-    <!-- The ONE build snapshot: every OMEGA browser surface loads the same
-         file first, so OMEGA_BUILD_JSON is there before any bundle reads it. -->
-    <script src="/build.js?cb={{ cacheBust }}"></script>
   </head>
   <body>
     {{ content }}

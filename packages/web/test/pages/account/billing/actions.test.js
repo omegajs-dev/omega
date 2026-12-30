@@ -93,11 +93,23 @@ describe('billing-actions', () => {
         }),
         buttons: { upgrade: false, change: false, manage: true, cancel: true, uncancel: true },
       },
+      {
+        what: 'a cancellation pending on a plan no payment service knows',
+        account: paidAccount({ status: 'active', payment: {}, cancellation: { pending: true, date: { timestampUNIX: HOUR_FROM_NOW } } }),
+        buttons: { upgrade: false, change: false, manage: false, cancel: false, uncancel: false },
+      },
     ];
 
     const states = await billingStates(cases.map(({ account }) => account));
 
     cases.forEach(({ what, buttons }, index) => assert.deepStrictEqual(states[index].buttons, buttons, what));
+  });
+
+  test('billing buttons: a paid plan given by hand has no "Cancel subscription", "Manage billing" or "Change plan", since no payment service knows it', async () => {
+    const { call } = await billingPage(paidAccount({ status: 'active', payment: { frequency: 'monthly', unitAmount: 1000, currency: 'USD' } }));
+
+    const offered = await call((loaded, ids) => ids.filter((id) => document.getElementById(id).checkVisibility()), ['cancel-subscription-trigger-btn', 'manage-billing-btn', 'change-plan-btn']);
+    assert.deepStrictEqual(offered, []);
   });
 
   test('billing details: every paid state shows all three slots: price, cadence, honest date', async () => {
@@ -169,6 +181,16 @@ describe('billing-actions', () => {
     // The row spells every slot out, so nothing a subscription failed to record
     // reaches the user as a language-level accident (`undefined`, `NaN`).
     cases.forEach(({ what, details }, index) => assert.deepStrictEqual(states[index].details, details, what));
+  });
+
+  test('billing details: a plan cancelled with time left whose payment failed since names no last day, and promises no access until one', async () => {
+    const [{ details, alerts }] = await billingStates([
+      paidAccount({ status: 'suspended', expires: { timestampUNIX: TERM_END }, cancellation: { pending: true, date: { timestampUNIX: TERM_END } } }),
+    ]);
+
+    assert.strictEqual(details.date, 'Unknown');
+    assert.notStrictEqual(details.dateLabel, 'Access until');
+    assert.strictEqual(alerts.cancelling, false, 'nor does the line of a cancelled plan stand there');
   });
 
   test('an applied discount is announced on the card, in words', async () => {

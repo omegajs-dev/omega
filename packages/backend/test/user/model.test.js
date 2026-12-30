@@ -99,19 +99,19 @@ describe('User() schema resolver', () => {
   // ─── Preserving real user data ───
   test('real-data-takes-precedence-over-defaults', async () => {
     const user = createUser({
-      auth: { uid: 'user123', email: 'test@test.com', temporary: true },
+      auth: { uid: 'user123', email: 'test@example.com', temporary: true },
       subscription: { product: { id: 'pro', name: 'Pro' }, status: 'cancelled' },
       roles: { admin: true, betaTester: true, developer: false },
-      personal: { name: { first: 'Ian', last: 'W' } },
+      personal: { name: { first: 'Ada', last: 'E' } },
     });
 
     assert.strictEqual(user.auth.uid, 'user123', 'auth.uid should be preserved');
-    assert.strictEqual(user.auth.email, 'test@test.com', 'auth.email should be preserved');
+    assert.strictEqual(user.auth.email, 'test@example.com', 'auth.email should be preserved');
     assert.strictEqual(user.auth.temporary, true, 'auth.temporary should be preserved');
     assert.strictEqual(user.subscription.product.id, 'pro', 'subscription.product.id should be preserved');
     assert.strictEqual(user.subscription.status, 'cancelled', 'subscription.status should be preserved');
     assert.strictEqual(user.roles.admin, true, 'roles.admin should be preserved');
-    assert.strictEqual(user.personal.name.first, 'Ian', 'personal.name.first should be preserved');
+    assert.strictEqual(user.personal.name.first, 'Ada', 'personal.name.first should be preserved');
   });
 
   // ─── $passthrough: connections ───
@@ -131,7 +131,7 @@ describe('User() schema resolver', () => {
         google: {
           'google-sub-1': {
             token: googleToken,
-            identity: { id: 'google-sub-1', email: 'g@gmail.com', name: 'Test' },
+            identity: { id: 'google-sub-1', email: 'g@example.com', name: 'Test' },
           },
         },
         microsoft: {
@@ -145,7 +145,7 @@ describe('User() schema resolver', () => {
 
     assert.strictEqual(user.connections.google['google-sub-1'].token.access_token, 'ya29.xxx', 'google access_token preserved');
     assert.strictEqual(user.connections.google['google-sub-1'].token.refresh_token, '1//xxx', 'google refresh_token preserved');
-    assert.strictEqual(user.connections.google['google-sub-1'].identity.email, 'g@gmail.com', 'google identity preserved');
+    assert.strictEqual(user.connections.google['google-sub-1'].identity.email, 'g@example.com', 'google identity preserved');
     assert.strictEqual(user.connections.microsoft['ms-1'].token.access_token, 'eyJ.xxx', 'microsoft token preserved');
   });
 
@@ -601,10 +601,10 @@ describe('User() schema resolver', () => {
     assert.strictEqual(user.api.privateKey, 'my-secret-key', 'existing privateKey preserved');
   });
 
-  // ─── Complex real-world user ───
-  test('full-real-world-user-preserves-everything', async () => {
+  // ─── A user with every section filled in ───
+  test('full-user-preserves-everything', async () => {
     const user = createUser({
-      auth: { uid: 'V4U9wR0AiLUQRxpcP7WhgA4FX9H2', email: 'ian@example.com', temporary: false },
+      auth: { uid: 'full-user-1', email: 'ada@example.com', temporary: false },
       subscription: {
         product: { id: 'premium', name: 'Premium' },
         status: 'active',
@@ -614,13 +614,13 @@ describe('User() schema resolver', () => {
       },
       roles: { admin: true, betaTester: true, developer: true, superAdmin: true },
       flags: { signupProcessed: true, onboarded: true },
-      affiliate: { code: 'IAN7', referrals: ['ref1', 'ref2'] },
+      affiliate: { code: 'ADA7', referrals: ['ref1', 'ref2'] },
       api: { clientId: 'uuid-123', privateKey: 'key-456' },
       connections: {
         google: {
-          'google-sub-ian': {
-            token: { access_token: 'ya29.real', refresh_token: '1//real', expiry_date: 1700000000 },
-            identity: { id: 'google-sub-ian', email: 'ian@gmail.com', name: 'Ian W', picture: 'https://photo.url' },
+          'google-sub-ada': {
+            token: { access_token: 'ya29.made-up', refresh_token: '1//made-up', expiry_date: 1700000000 },
+            identity: { id: 'google-sub-ada', email: 'google.account@example.com', name: 'Ada E', picture: 'https://example.com/ada.png' },
           },
         },
       },
@@ -629,9 +629,9 @@ describe('User() schema resolver', () => {
         emails: { monthly: 42, total: 2100, last: { id: 'em-z', ...stamp(1764547200) } },
       },
       personal: {
-        name: { first: 'Ian', last: 'Wiedenman' },
-        company: { name: 'ITW Creative Works', position: 'CEO' },
-        birthday: stamp(642729600),
+        name: { first: 'Ada', last: 'Example' },
+        company: { name: 'Example Inc', position: 'Engineer' },
+        birthday: stamp(157766400),
       },
       attribution: {
         affiliate: { code: 'PARTNER1', timestamp: '2024-06-01T00:00:00.000Z' },
@@ -640,19 +640,19 @@ describe('User() schema resolver', () => {
     });
 
     // Everything should be preserved exactly
-    assert.strictEqual(user.auth.uid, 'V4U9wR0AiLUQRxpcP7WhgA4FX9H2', 'uid preserved');
+    assert.strictEqual(user.auth.uid, 'full-user-1', 'uid preserved');
     assert.strictEqual(user.subscription.product.id, 'premium', 'product preserved');
     assert.strictEqual(user.roles.superAdmin, true, 'custom role preserved');
     assert.strictEqual(user.flags.onboarded, true, 'custom flag preserved');
-    assert.strictEqual(user.affiliate.code, 'IAN7', 'affiliate code preserved');
+    assert.strictEqual(user.affiliate.code, 'ADA7', 'affiliate code preserved');
     assert.deepStrictEqual(user.affiliate.referrals, ['ref1', 'ref2'], 'referrals preserved');
     assert.strictEqual(user.api.clientId, 'uuid-123', 'api clientId preserved');
-    assert.strictEqual(user.connections.google['google-sub-ian'].token.access_token, 'ya29.real', 'connections token preserved');
-    assert.strictEqual(user.connections.google['google-sub-ian'].identity.email, 'ian@gmail.com', 'connections identity preserved');
+    assert.strictEqual(user.connections.google['google-sub-ada'].token.access_token, 'ya29.made-up', 'connections token preserved');
+    assert.strictEqual(user.connections.google['google-sub-ada'].identity.email, 'google.account@example.com', 'connections identity preserved');
     assert.strictEqual(user.usage.emails.monthly, 42, 'usage emails preserved');
-    assert.strictEqual(user.personal.name.first, 'Ian', 'name preserved');
-    assert.strictEqual(user.personal.company.name, 'ITW Creative Works', 'company preserved');
-    assert.strictEqual(user.personal.birthday.timestampUNIX, 642729600,'birthday preserved');
+    assert.strictEqual(user.personal.name.first, 'Ada', 'name preserved');
+    assert.strictEqual(user.personal.company.name, 'Example Inc', 'company preserved');
+    assert.strictEqual(user.personal.birthday.timestampUNIX, 157766400, 'birthday preserved');
     assert.strictEqual(user.attribution.last.tags.utm_source, 'twitter', 'utm tags preserved');
   });
 });

@@ -197,6 +197,15 @@ describe('env-rules', () => {
     assert.deepStrictEqual(keys, ['SENTRY_AUTH_TOKEN']);
   });
 
+  test('env-rules op: a backend with Anthropic\'s key and no OpenAI key is told once which key asks for it, and the walk goes on', async (t) => {
+    const { lines, keys } = await runOp(t, { brand: { id: 'fixture' }, targets: { web: { type: 'web' }, backend: { type: 'backend' } } }, {
+      env: { ANTHROPIC_API_KEY: 'fixture-key', OPENAI_API_KEY: null, ...GA_KEYS },
+    });
+
+    assert.strictEqual(lines.filter((line) => line.includes('OPENAI_API_KEY (required by ANTHROPIC_API_KEY) is missing from the .env cascade')).length, 1, lines.join('\n'));
+    assert.deepStrictEqual(keys, ['OPENAI_API_KEY']);
+  });
+
   test('env-rules op: a key the cascade already serves is not a violation', async (t) => {
     const { result } = await runOp(
       t,

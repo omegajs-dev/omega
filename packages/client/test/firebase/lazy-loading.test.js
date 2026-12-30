@@ -27,7 +27,7 @@ describe('firebase-lazy', () => {
     const { call } = await clientPage({ modules, config: PAGE_CONFIG, routes: { [ACTIVITY]: { json: { agreed: true } } } });
     const seen = await call(async ({ omega, auth }) => {
       const loads = auth.callsOf(omega, 'loadFirebaseFirestore');
-      omega.auth._handleAuthStateChange({ uid: 'user-1', email: 'user@test.com', emailVerified: true, providerData: [] });
+      omega.auth._handleAuthStateChange({ uid: 'user-1', email: 'user@example.com', emailVerified: true, providerData: [] });
       await auth.until(() => omega.auth.user.authenticated);
       return { loads: loads.length, denied: omega.auth.state.denied, uid: omega.auth.user.uid };
     });

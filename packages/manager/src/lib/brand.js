@@ -16,7 +16,7 @@ const JSON5 = require('json5');
 
 // resolveBrandRoot lives in @omega.js/config: the hierarchy walk has ONE
 // home there, alongside findBrandRoot and the env cascade.
-const { loadConfig, resolveConfigPath, getEnabledTargets, resolveBrandRoot, backendProjectType } = require('@omega.js/config');
+const { loadConfig, resolveConfigPath, getEnabledTargets, resolveBrandRoot, resolveProjectType } = require('@omega.js/config');
 const { isPlainObject } = require('@omega.js/config/merge');
 const { DEFAULTS, templateObject } = require('../config.js');
 const { customTargetNames } = require('./custom-target.js');
@@ -40,33 +40,43 @@ function readDeclaredTargets(targetPath) {
 }
 
 /**
+ * What a target's entry says of how it RUNS: a backend's own `projectType`, the loader's answer
+ * for its folder. Every other type has one shape, so its entry carries no key.
+ *
+ * @param {string} type - The target's type
+ * @param {string} targetPath - Its folder, which need not be there yet
+ * @param {object} options - `env` and `environment`, as resolveProjectType takes them
+ * @returns {{ projectType?: 'firebase'|'custom' }}
+ */
+function kindOf(type, targetPath, options) {
+  return type === 'backend' ? { projectType: resolveProjectType(targetPath, options) } : {};
+}
+
+/**
  * Discover the targets under {brandRoot}/targets. A brand with no `targets/`
  * folder discovers none.
  *
  * @param {string} brandRoot - Absolute brand-monorepo root
+ * @param {object} [options]
+ * @param {object} [options.env] - The environment a backend's config is resolved in (default: process.env)
+ * @param {string} [options.environment] - The overlay it is resolved with (default: the running one)
  * @returns {Array<{ name, dir, path, target, projectType, declaredTargets }>} -
  *   One entry per target directory; `target` is null when unmapped (workspace
- *   warns), and `projectType` rides the backend entry only.
+ *   warns), and `projectType` rides each backend's entry only, its own.
  */
-function discoverTargets(brandRoot) {
+function discoverTargets(brandRoot, { env = process.env, environment } = {}) {
   // The brand file's own raw view, read here (never through loadBrand, which
   // calls US) purely to learn what each declared NAME is. Discovery must
   // never throw: an unreadable brand file simply declares nothing, and the
   // workspace service reports the real problem.
   let declared = {};
   let customNames = new Set();
-  // How the backend RUNS: 'firebase' (Cloud Functions) or 'custom'
-  // (its own server on a container host). Read from the same raw view, since
-  // it steers which verbs the fan-outs may dispatch at that target.
-  let backendMode = 'firebase';
   try {
     const brandConfigPath = resolveConfigPath(brandRoot);
     if (brandConfigPath) {
       const raw = JSON5.parse(fs.readFileSync(brandConfigPath, 'utf8'));
       declared = isPlainObject(raw.targets) ? raw.targets : {};
       customNames = new Set(customTargetNames(raw));
-      // By TYPE, never by key: the backend may be named anything
-      backendMode = backendProjectType(Object.values(declared).find((target) => target && target.type === 'backend'));
     }
   } catch {
     // Unreadable brand config: no declarations to honor
@@ -108,14 +118,27 @@ function discoverTargets(brandRoot) {
       dir: `targets/${entry.name}`,
       path: targetPath,
       target,
-      // Backend only: the mode decides which verbs its framework can serve.
-      // Every other target has one shape, so it carries no key.
-      ...(target === 'backend' ? { projectType: backendMode } : {}),
+      // It decides which verbs the target's framework can serve
+      ...kindOf(target, targetPath, { env, environment }),
       declaredTargets,
     });
   }
 
   return targets;
+}
+
+/**
+ * A brand's declared targets, each backend with its own kind, one with no folder yet included:
+ * discovery names only the folders that are there. As devkit's missingMachineTools() takes them.
+ *
+ * @param {string} brandRoot - Absolute brand-monorepo root
+ * @param {Array<{ name: string, type: string }>} targets - The declared entries
+ * @param {object} options
+ * @param {object} options.env - The environment each backend's config is resolved in (undefined: process.env)
+ * @returns {Array<{ name: string, type: string, projectType?: string }>}
+ */
+function toolTargets(brandRoot, targets, { env }) {
+  return targets.map(({ name, type }) => ({ name, type, ...kindOf(type, path.join(brandRoot, 'targets', name), { env }) }));
 }
 
 /**
@@ -159,7 +182,7 @@ function loadBrand(brandRoot, options = {}) {
     configError,
     configErrors: loaded ? loaded.errors : [],
     enabledTargets: loaded ? getEnabledTargets(loaded.config) : [],
-    targets: discoverTargets(brandRoot),
+    targets: discoverTargets(brandRoot, { env: options.env, environment: options.environment }),
     files: loaded ? loaded.files : null,
   };
 }
@@ -183,4 +206,4 @@ function absoluteBrandImage(brandConfig, key) {
   return base ? `${base}${value.startsWith('/') ? '' : '/'}${value}` : null;
 }
 
-module.exports = { resolveBrandRoot, loadBrand, discoverTargets, absoluteBrandImage };
+module.exports = { resolveBrandRoot, loadBrand, discoverTargets, toolTargets, absoluteBrandImage };

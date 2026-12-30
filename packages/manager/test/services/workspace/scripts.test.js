@@ -6,11 +6,12 @@
  * proven by bytes).
  */
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, captureConsole } = require('@omega.js/devkit/test');
 const fs = require('node:fs');
 const path = require('node:path');
 const jetpack = require('fs-jetpack');
 const { writeJson } = require('@omega.js/devkit/write-json');
+const { wordsAfter } = require('../../lib/changes.js');
 
 const scriptsOp = require('../../../src/services/workspace/ensure/scripts.js');
 const { healPackageScripts, syncTargetScripts, DEPLOY_SCRIPT, START_SCRIPT, MANAGE_SCRIPT } = require('../../../src/lib/package-scripts.js');
@@ -80,6 +81,33 @@ const BACKEND_PROJECT_SCRIPTS = {
 const REAL_BACKEND_DIR = path.join(__dirname, '..', '..', '..', '..', 'backend');
 const REAL_BACKEND = require(path.join(REAL_BACKEND_DIR, 'package.json'));
 const { CUSTOM_OWNED_SCRIPTS } = require('@omega.js/backend/ensure-target');
+
+/** Put the real backend in `dir`'s node_modules, as an install has it: its manifest, and its scaffold entry, which names the brand-owned scripts. */
+function installBackend(dir) {
+  const pkgDir = path.join(dir, 'node_modules', '@omega.js', 'backend');
+  writeJson(path.join(pkgDir, 'package.json'), REAL_BACKEND);
+  jetpack.write(path.join(pkgDir, REAL_BACKEND.exports['./ensure-target']), `module.exports = require(${JSON.stringify(require.resolve('@omega.js/backend/ensure-target'))});\n`);
+}
+
+// What a server of the brand's own is started and shipped with, and what stood in its Firebase backend
+const OWN_SERVER = { start: 'node server.js', deploy: 'render deploys create' };
+const OWN_API = { start: 'node old-start.js', deploy: 'node old-deploy.js' };
+
+/** A brand with a backend on Firebase, `api`, and a server of its own, `server`, declared in this `order`, each with a start and a deploy of its own. */
+function plantTwoKinds(order) {
+  const entries = { api: { type: 'backend' }, server: { type: 'backend', projectType: 'custom' } };
+  const scripts = { api: OWN_API, server: OWN_SERVER };
+  const root = tmpBrand({ name: 'two-kinds', workspaces: ['targets/*'], scripts: ROOT_OK });
+
+  writeJson(path.join(root, 'config', 'omega.json5'), {
+    brand: { id: 'fixture', name: 'Fixture', url: 'https://fixture.test' },
+    targets: Object.fromEntries(order.map((name) => [name, entries[name]])),
+  });
+  for (const name of order) writeJson(path.join(root, 'targets', name, 'package.json'), { name, dependencies: { '@omega.js/backend': '*' }, scripts: scripts[name] });
+  installBackend(root);
+
+  return root;
+}
 
 describe('workspace-scripts', () => {
   // ─── The heal lib (pure) ─────────────────────────────────────────────────────
@@ -286,12 +314,8 @@ describe('workspace-scripts', () => {
   test('scripts op: a custom-server backend is PER-KEY: the framework-owned subset syncs, its own verbs are left alone', async () => {
     const root = tmpBrand({ name: 'e2', workspaces: ['targets/*'], scripts: ROOT_OK });
     const backendPath = plantTarget(root, 'backend',
-      { name: 'e2-backend', dependencies: { '@omega.js/backend': '*' }, scripts: { start: 'node server.js', test: 'echo stale', render: 'render deploy' } },
-      '@omega.js/backend',
-      REAL_BACKEND);
-    // The installed backend's scaffold entry names its brand-owned scripts
-    const door = path.join(backendPath, 'node_modules', '@omega.js', 'backend', REAL_BACKEND.exports['./ensure-target']);
-    jetpack.write(door, `module.exports = require(${JSON.stringify(require.resolve('@omega.js/backend/ensure-target'))});\n`);
+      { name: 'e2-backend', dependencies: { '@omega.js/backend': '*' }, scripts: { start: 'node server.js', test: 'echo stale', render: 'render deploy' } });
+    installBackend(backendPath);
 
     // A custom-server backend carries projectType 'custom'
     const entries = [{ name: 'backend', dir: 'targets/backend', path: backendPath, target: 'backend', projectType: 'custom' }];
@@ -313,6 +337,31 @@ describe('workspace-scripts', () => {
     assert.strictEqual(await scriptsOp({ brandRoot: root, targets: entries }), null);
     assert.strictEqual(fs.readFileSync(path.join(backendPath, 'package.json'), 'utf8'), bytes);
   });
+
+  for (const order of [['api', 'server'], ['server', 'api']]) {
+    test(`scripts op: with one backend of each kind, ${order[0]} declared first, the server keeps its start and deploy and the Firebase one gets omega's; a dry run plans the same`, async (t) => {
+      const root = plantTwoKinds(order);
+      const scriptsOf = (name) => JSON.parse(fs.readFileSync(path.join(root, 'targets', name, 'package.json'), 'utf8')).scripts;
+      const startAndDeploy = (name) => ({ start: scriptsOf(name).start, deploy: scriptsOf(name).deploy });
+      const lines = captureConsole(t);
+
+      await scriptsOp(opInput(root, { options: { dryRun: true } }));
+
+      const plan = wordsAfter('Dry run: would ', lines).join('\n');
+      const planned = (name) => plan.split('; ').find((part) => part.startsWith(`sync targets/${name} `)) ?? '';
+      for (const line of ["start: 'omega dev'", "deploy: 'omega deploy'"]) {
+        assert.ok(planned('api').includes(line), plan);
+        assert.ok(!planned('server').includes(line), plan);
+      }
+      assert.deepStrictEqual([startAndDeploy('api'), startAndDeploy('server')], [OWN_API, OWN_SERVER], 'the plan wrote nothing');
+
+      await scriptsOp(opInput(root));
+
+      assert.deepStrictEqual(startAndDeploy('api'), { start: 'omega dev', deploy: 'omega deploy' });
+      assert.deepStrictEqual(startAndDeploy('server'), OWN_SERVER);
+      assert.strictEqual(scriptsOf('server').build, 'omega build', 'a script whose verb a server runs too is omega\'s in both');
+    });
+  }
 
   test('scripts op: an unparseable target manifest WARNS the run instead of reporting converged', async () => {
     const root = tmpBrand({ name: 'f', workspaces: ['targets/*'], scripts: ROOT_OK });

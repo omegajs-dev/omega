@@ -9,8 +9,9 @@ const jetpack = require('fs-jetpack');
 const lodash = require('lodash');
 const fetch = require('wonderful-fetch');
 
+const { shrinkPhoto } = require('@omega.js/devkit/shrink-photo');
 const deduplicateImageAlts = require('./deduplicate-image-alts.js');
-const { applyImageCDNParams, formatImageDownloadError, convertToJpeg, resizeImage } = require('./images.js');
+const { applyImageCDNParams, formatImageDownloadError } = require('./images.js');
 
 const IMAGE_REGEX = /!\[(.*?)\]\((.*?)\)/g;
 
@@ -53,9 +54,8 @@ async function storePictures(ctx, { body, header, folder, isNew }) {
 
   const store = async ({ src, alt }) => {
     const words = ctx.omega.utilities.slugify(alt);
-    const download = await downloadImage(ctx, src, words || 'picture');
-    const bytes = jetpack.read(download.path, 'buffer');
-    const filename = `${nameOf(words, bytes, { isNew })}${download.ext}`;
+    const { bytes, ext } = await downloadImage(ctx, src, words || 'picture');
+    const filename = `${nameOf(words, bytes, { isNew })}${ext}`;
     const file = { path: `${folder}/${filename}`, filename, bytes };
 
     // One picture at two addresses is one file
@@ -92,7 +92,7 @@ function nameOf(words, bytes, { isNew }) {
   return isNew ? words : `${words}-${signs}`;
 }
 
-// Helper: Download image
+// Helper: Download image, made light. Answers { bytes, ext }, always a .jpg
 async function downloadImage(ctx, src, name) {
   // Request a server-side resize from supported CDNs so we never download
   // a massive original (e.g. 5184×3456 → ~71MB decoded). This keeps peak
@@ -101,30 +101,27 @@ async function downloadImage(ctx, src, name) {
 
   ctx.log(`downloadImage(): src=${src}, url=${url}, name=${name}`);
 
-  const result = await fetch(url, {
+  const download = await fetch(url, {
     method: 'get',
     download: `${ctx.tmpdir}/${name}`,
   }).catch(e => {
     throw new Error(formatImageDownloadError(src, e));
   });
 
-  result.ext = path.extname(result.path);
+  ctx.log('downloadImage(): Result', download.path);
 
-  ctx.log('downloadImage(): Result', result.path);
+  const ext = path.extname(download.path);
+  const toJpeg = CONVERTIBLE_IMAGE_EXTS.includes(ext);
 
-  // Convert supported non-JPG formats in place (mutates result.path/filename/ext)
-  if (CONVERTIBLE_IMAGE_EXTS.includes(result.ext)) {
-    await convertToJpeg(ctx, result);
+  if (ext !== '.jpg' && !toJpeg) {
+    throw new Error(`Images must be .jpg, .png, or .webp (got ${ext}): ${src}`);
   }
 
-  if (result.ext !== '.jpg') {
-    throw new Error(`Images must be .jpg, .png, or .webp (got ${result.ext}): ${src}`);
-  }
+  const { bytes, width, height, isShrunk } = await shrinkPhoto(jetpack.read(download.path, 'buffer'), { toJpeg });
 
-  // Resize in place if the long edge exceeds IMAGE_MAX_DIMENSION
-  await resizeImage(ctx, result.path);
+  ctx.log(`downloadImage(): ${isShrunk ? 'Saved anew' : 'Kept as it is'} (${width}x${height}, ${bytes.length} bytes)`);
 
-  return result;
+  return { bytes, ext: '.jpg' };
 }
 
 module.exports = { storePictures, picturesElsewhere };

@@ -4,6 +4,7 @@
 
 const LoggerLite = require('./lib/logger-lite.js');
 const { ENVIRONMENT_VAR } = require('@omega.js/config/environment');
+const { followAppearance } = require('@omega.js/client/modules/appearance.js');
 const { whenParsed } = require('@omega.js/client/modules/dom.js');
 const environment = require('./lib/_environment-mixin.js');
 const { titleBarFrom } = require('./lib/_title-bar.js');
@@ -168,22 +169,14 @@ class Omega {
       window.addEventListener(ev, ping, { passive: true, capture: true });
     }
 
-    // Theme applier: keeps `<html data-bs-theme>` on the RESOLVED appearance, live and with
-    // no IPC (main flips nativeTheme.themeSource, matchMedia fires here). Only a page that
-    // already carries the attribute is managed: an external site in a consumer's web view
-    // gets this same preload and must never be touched.
-    const media = window.matchMedia('(prefers-color-scheme: dark)');
-    const apply = () => {
-      const root = document.documentElement;
-      if (!root || !root.hasAttribute('data-bs-theme')) {
-        return;
-      }
-      root.setAttribute('data-bs-theme', media.matches ? 'dark' : 'light');
-    };
+    // Theme applier: main hands the person's choice to nativeTheme.themeSource, whose answer to
+    // matchMedia here IS that choice, so a page asks the computer alone. Only a page that carries
+    // the mark is managed: an external site in a consumer's web view gets this same preload.
+    const mode = () => (document.documentElement?.hasAttribute('data-bs-theme') ? 'system' : null);
 
-    // The stamped attribute only exists once the HTML has parsed.
-    whenParsed(apply);
-    media.addEventListener('change', apply);
+    // Followed before the page's first script, so its `theme.onChange` handlers read the new
+    // mark, and painted once the page has parsed, when the mark is there to replace.
+    whenParsed(followAppearance(window, mode));
 
     // Title bar mode: `<html data-title-bar>` from the switch the window manager hands its
     // windows, so a native window's page hides the omega strip. A page with no switch

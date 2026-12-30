@@ -79,36 +79,19 @@ The repo is still never part of the request: it is the brand's SOURCE monorepo, 
 1. Receives markdown body with external image URLs (e.g., `![alt](https://images.unsplash.com/...)`)
 2. Extracts each `![alt](url)` whose address starts with `http://` or `https://`. A picture the website has itself, such as `@post/cat.jpg`, is left alone
 3. Downloads each image to a tmp dir
-4. **Converts** png/webp sources to progressive JPEG in place (`convertToJpeg` — alpha flattened onto white); other non-JPG formats are rejected, naming the offending URL
-5. **Resizes** each image in place if its long edge exceeds `IMAGE_MAX_DIMENSION` (see below)
-6. Commits all images to `targets/<target>/src/assets/images/blog/post-{id}/` on GitHub (single commit via Git Trees API)
-7. **Rewrites the body** to replace external URLs with `@post/{filename}` format
-8. The website's build resolves the `@post/` prefix to the post's own picture folder (`packages/web/src/markdown-images.js`)
+4. **Makes each one light**, by the one function a commit uses too ([pictures.md](../shared/pictures.md)): 2048 pixels on its long side at most, but a tall one keeps 1024 pixels of width. A `.jpg` stays as it is when the light copy would weigh more than half of it. A png or a webp always becomes a JPEG, with white behind what was see-through. Any other format is rejected, naming the offending URL
+5. Commits all images to `targets/<target>/src/assets/images/blog/post-{id}/` on GitHub (single commit via Git Trees API)
+6. **Rewrites the body** to replace external URLs with `@post/{filename}` format
+7. The website's build resolves the `@post/` prefix to the post's own picture folder (`packages/web/src/markdown-images.js`)
 
-**Download failures:** the header image is fatal (the whole request 400s); body images are skipped with a warning (the body keeps the original external URL, and the post still publishes). Failure reasons go through `formatImageDownloadError`: `Could not download image (<url>): <reason>`, with HTML stripped from the reason (CDN 404 pages return raw HTML bodies) and long reasons truncated, so callers (e.g. sponsorship failure emails) surface something readable. Unsupported formats (anything that isn't jpg/png/webp) are rejected, naming the offending URL. Tests: `test/routes/admin/posts/pictures/download-error.test.js` + `test/routes/admin/posts/pictures/convert.test.js`.
+**Download failures:** the header image is fatal (the whole request 400s); body images are skipped with a warning (the body keeps the original external URL, and the post still publishes). Failure reasons go through `formatImageDownloadError`: `Could not download image (<url>): <reason>`, with HTML stripped from the reason (CDN 404 pages return raw HTML bodies) and long reasons truncated, so callers (e.g. sponsorship failure emails) surface something readable. Unsupported formats (anything that isn't jpg/png/webp) are rejected, naming the offending URL. Tests: `test/routes/admin/posts/pictures/download-error.test.js` + `test/routes/admin/posts/pictures/cdn-params.test.js`.
 
 ## Image resize
 
-Sources from guest-post submissions can be enormous (16384×10576 has been seen in the wild, ~520MB of raw RGB). Sources that large stall downstream Jekyll/imagemin pipelines on the consumer site, and can OOM a 512 MB function when sharp decompresses them (a 5184×3456 JPEG decodes to ~71MB raw pixels).
-
-Two defenses:
-
-1. **CDN pre-scale** — `applyImageCDNParams(src)` adds server-side resize params to supported CDN URLs *before* downloading. Currently supports Unsplash (`images.unsplash.com`, Imgix-style `?w=&q=` params) and Pexels (`images.pexels.com`, `?w=&auto=compress`). The CDN delivers a pre-scaled image (e.g. ~314KB instead of 3.8MB for a 2048px cap), so sharp never sees the massive original. Params are only added if not already present on the URL.
-
-2. **Local sharp resize**: after download, `resizeImage()` checks the long edge against `IMAGE_MAX_DIMENSION` and re-encodes as progressive JPEG at `IMAGE_JPEG_QUALITY` if it exceeds the limit. Images already within the limit pass through untouched. `sharp.cache(false)` is set so decoded pixel buffers are freed immediately between images: without this, processing several images serially can OOM even at 512 MB.
-
-The resize happens in `downloadImage()` (after the `.jpg` extension check, before returning to the caller), so:
-- The base64 content that gets committed to GitHub is the resized version
-- The consumer repo never sees the giant source
-- Future downstream optimization (web's imagemin, etc.) starts from a sane source size
-
-Constants live in `src/omega/routes/admin/posts/images.js` (web's `imagemin.js` uses the same names and values):
-```js
-const IMAGE_MAX_DIMENSION = 2048;
-const IMAGE_JPEG_QUALITY = 80;
-```
-
-If these need to become configurable later, promote to `config/omega.json5` rather than env vars (deploy-environment-specific overrides aren't a real use case — the values are algorithm constants).
+- A picture that somebody sends can be enormous: 16384 by 10576 pixels has been seen, about 520 MB once it is opened. That can end a function of 512 MB. Two things stand in the way:
+  - **The address asks for a small one.** `applyImageCDNParams(src)` adds the size and the quality to an address of Unsplash (`images.unsplash.com`) or Pexels (`images.pexels.com`) before the download. What the address says already stays.
+  - **What is downloaded is made light** by `shrinkPhoto()` of `@omega.js/devkit/shrink-photo`, one picture after the other. [What it keeps as it is](../shared/pictures.md#what-a-commit-does), the size and the quality are the same as for a commit.
+- So the repo never holds the giant one, and the website's build starts from the light one.
 
 ## Listing the posts
 
@@ -218,7 +201,7 @@ content-type: application/json
 
 - `src/omega/routes/admin/posts/post.js`: POST handler (create)
 - `src/omega/routes/admin/posts/store-pictures.js`: `storePictures()`, how create and edit download, shrink and name a post's pictures
-- `src/omega/routes/admin/posts/images.js`: the image helpers and constants (`applyImageCDNParams`, `formatImageDownloadError`, `convertToJpeg`, `resizeImage`, `IMAGE_MAX_DIMENSION`, `IMAGE_JPEG_QUALITY`)
+- `src/omega/routes/admin/posts/images.js`: what stands around a download, `applyImageCDNParams` and `formatImageDownloadError`
 - `src/omega/routes/admin/posts/clean-body.js`: `cleanBody()`, the one body rule create and edit share (the title heading, blank runs)
 - `src/omega/routes/admin/posts/render-post.js`: `renderPost()`, the one place that fills `templates/post.html`, and `editFrontMatter()`, which changes one value and leaves every other sign
 - `src/omega/routes/admin/posts/get.js`: GET handler (the list, and one post by its path)

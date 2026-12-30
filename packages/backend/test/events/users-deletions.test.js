@@ -464,7 +464,7 @@ describe('a deletion that does not end at once', () => {
     ['at the same moment', (lane, request) => lane.requests([request, request])],
   ]) {
     test(`a person who asks twice, ${when}, is told twice that it is done, gets one mail, and all of theirs goes`, async (t) => {
-      const lane = await deletionLane(t, { docs: { ...DOCS, 'users/ada': recordOf('ada', { api: { privateKey: 'key-of-ada' } }) } });
+      const lane = await deletionLane(t, { docs: { ...DOCS, 'users/ada': recordOf('ada', { api: { privateKey: 'key-of-ada' }, flags: { signupProcessed: true } }) } });
       answerSessions(t);
 
       const answers = await ask(lane, ['ada', { ...DELETE_USER, headers: { authorization: 'Bearer key-of-ada' } }]);

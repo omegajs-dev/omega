@@ -2,7 +2,7 @@
 // properties ONLY: themes restyle by redefining tokens, components read `var(--omega-*)`
 // and never hardcode. VALUES are the classy v2 sheet (docs/web/classy-v2/DIRECTION.md);
 // the NAMES plus the light/dark/attribute plumbing below are the contract. `data-bs-theme`
-// (stamped by core/js/core/appearance.js) is keyed here in exactly one place on purpose;
+// (stamped by @omega.js/client's appearance.js) is keyed here in exactly one place on purpose;
 // `data-omega-type` on <html> re-pairs the font tokens. Surface-2 runs OPPOSITE ways per
 // mode, a theme that re-values the accent or a status hue MUST re-value its -rgb twin, and
 // brand.color ramps override the accent at build: the why is in docs/shared/theming.md.
@@ -139,7 +139,7 @@
   }
 }
 
-// …and the appearance.js stamp beats the OS in BOTH directions.
+// …and the stamp of @omega.js/client's appearance.js beats the OS in BOTH directions.
 :root[data-bs-theme='dark'] {
   @include dark-tokens;
 }

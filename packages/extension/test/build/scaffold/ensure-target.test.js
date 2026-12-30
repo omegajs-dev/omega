@@ -216,7 +216,7 @@ describe('ensure-target: the local half every verb runs', () => {
     assert.strictEqual(lines.some((line) => line.includes('Pinned')), false);
   });
 
-  test('deploy precheck: --no-secrets runs no step, a bare deploy looks for a newer omega, then publishes the secrets', { skip: NO_RECORDED_TOOLS }, async (t) => {
+  test('deploy precheck: --no-secrets runs no step, a bare deploy looks for a newer omega, publishes the secrets, then looks for old ones', { skip: NO_RECORDED_TOOLS }, async (t) => {
     const { projectDir, env, ran, logger } = deployable();
     Object.assign(env, (await omegaOut(t, projectDir, package.name, { installed: '1.0.0', latest: '1.0.0' })).setting);
 
@@ -225,8 +225,8 @@ describe('ensure-target: the local half every verb runs', () => {
     assert.deepStrictEqual(ran(), []);
 
     const result = await deployPrecheck({ projectDir, options: {}, logger, env });
-    assert.deepStrictEqual(result, { ran: ['omega-release', 'push-secrets'] });
-    assert.deepStrictEqual(ran(), [
+    assert.deepStrictEqual(result, { ran: ['omega-release', 'push-secrets', 'stale-secrets'] });
+    assert.deepStrictEqual(ran().filter((call) => !call.startsWith('gh secret list ')), [
       'gh api user',
       'gh secret set CHROME_CLIENT_ID --repo acme/staged-brand-omega',
       'gh secret set CHROME_CLIENT_SECRET --repo acme/staged-brand-omega',

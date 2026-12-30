@@ -36,7 +36,7 @@ module.exports = [
   },
   {
     name: 'update_user',
-    description: 'Change a user\'s plan, the day it ends or their roles, or turn their account off and on. Only the fields sent change. A plan given here counts at once, a cancelled one too, and charges nothing: somebody who pays goes on paying for the old plan, and the payment service\'s next event sets it back. disabled: true ends the sign-in, the open sessions and the API key at once, false gives them back.',
+    description: 'Change a user\'s plan, the day it ends or their roles, or turn their account off and on. Only the fields sent change. A plan given here counts at once, a cancelled one too, and charges nothing: somebody who pays goes on paying for the old plan, and the payment service\'s next event sets it back. disabled: true ends the sign-in, the open sessions and the API key at once, false gives them back. plan: "basic" and disabled: true are refused while a payment service still charges the user: call cancel_subscription first.',
     role: 'admin',
     method: 'PUT',
     path: '/omega/admin/users',

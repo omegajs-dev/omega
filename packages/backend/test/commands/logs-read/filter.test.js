@@ -11,7 +11,7 @@ const { describe, test, writeTree, captureConsole } = require('@omega.js/backend
 
 /**
  * One run of the verb in a target whose `.firebaserc` alone names its project, or in one
- * nothing names a project for: what `gcloud` was asked, and what the verb printed.
+ * nothing names a project for: what `gcloud` was asked, what the verb printed, and its exit code.
  */
 async function readLogs(t, { argv, project } = {}) {
   const lines = captureConsole(t);
@@ -22,9 +22,9 @@ async function readLogs(t, { argv, project } = {}) {
     'package.json': '{}',
   }, 'omega-logs-');
 
-  await new LogsCommand({ firebaseProjectPath, argv: { _: ['logs:read'], ...argv }, options: {}, env }).execute();
+  const code = await new LogsCommand({ firebaseProjectPath, argv: { _: ['logs:read'], ...argv }, options: {}, env }).execute();
 
-  return { calls: calls(), printed: lines.join('\n') };
+  return { calls: calls(), printed: lines.join('\n'), code };
 }
 
 /** The filter one run of the verb hands `gcloud`. */
@@ -62,10 +62,10 @@ describe('logs:read in a target with no project at Google', { skip: NO_RECORDED_
     ['one that lives on this computer alone', 'demo-acme', 'demo-acme'],
     ['none named anywhere', undefined, 'demo-project'],
   ]) {
-    test(`${what}: Google is asked nothing, and the verb says which project it is and where one is set`, async (t) => {
-      const { calls, printed } = await readLogs(t, { project });
+    test(`${what}: Google is asked nothing, and the verb ends with 1, and says which project it is and where one is set`, async (t) => {
+      const { calls, printed, code } = await readLogs(t, { project });
 
-      assert.deepStrictEqual(calls, []);
+      assert.deepStrictEqual([calls, code], [[], 1]);
       assert.ok(printed.includes(named), printed);
       // Strongest first, as the project is looked up
       assert.match(printed, /cloud\.config\.projectId.*service-account\.json.*\.firebaserc.*GCLOUD_PROJECT/);

@@ -18,13 +18,16 @@ const { findSecretKeys, SECRET_KEY_PATTERN } = require('./secrets.js');
 const { chosenProvider } = require('./providers.js');
 const { validateConfig, schemaRule, undeclaredPaths, undeclaredAuthoredPaths, undeclaredLine, runSchema, formatErrors, assertValidConfig } = require('./validate.js');
 const { resolvedBrandHost } = require('./brand-host.js');
+const { EDGE_KEY } = require('./edge-key-name.js');
 const { keyPath, itemPath, pathSteps, spellSteps, getAtPath } = require('./paths.js');
 const { loadConfig, composeTargetConfig, hasOmegaConfig, resolveConfigPath, overlayPath, seoSidecarPath, readConfigFile, getEnabledTargets, findBrandRoot, findBrandConfigPath, resolveBrandRoot, FILE_NAME, CONFIG_LOCATIONS } = require('./load.js');
+const { resolveProjectType } = require('./project-type.js');
 const { ENV_ENVIRONMENTS, ENVIRONMENT_VAR, getEnvironment, isDevelopment, isProduction, isTesting, setEnvironment, buildLaneEnvironment } = require('./environment.js');
 const { loadEnv, loadEnvFile, reloadEnv, envEnvironment, resolveEnvChain, envLayerFiles, envLevelFiles, envFileValues, applyDeliverAs, composeTargetEnv, assertEnvReadsBack, envLine, serializeEnv } = require('./env.js');
-const { ENV_SCHEMA, ENV_GROUPS, DELIVERY_MODES, envFileGroups, envSchemaEntry, envKeysForTarget, generatedEnvKeys, envKeysByGroup } = require('./env-schema.js');
+const { ENV_SCHEMA, ENV_GROUPS, DELIVERY_MODES, envFileGroups, envSchemaEntry, envKeysForTarget, generatedEnvKeys, isMadeByOmega, envKeysByGroup } = require('./env-schema.js');
 const { WORKFLOW_OWNED_KEYS, deliveredName, deliveredKeys, workflowSecretKeys, envFileKeys, artifactEnvValues, bakeKeys, publishSecretKeys, renderSecretsBlock, renderEnvFileKeys } = require('./env-delivery.js');
-const { ENV_VERBS, SHIP_SERVICE, missingEnvKeys, baseMissingKeys, missingConfigKeys, serviceAskedKeys } = require('./env-needs.js');
+const { ENV_VERBS, SHIP_SERVICE, missingEnvKeys, baseMissingKeys, missingConfigKeys, serviceAskedKeys, namedServiceKeys } = require('./env-needs.js');
+const { connectionEnvKeys, isConnectionOn } = require('./connections.js');
 const { permissionNames, permissionIds, googleScopes, accessTitle, permissionById, permissionLine, noteMissing, refusedCall, missingPermissions, neededPermissions, cloudflareRefusal, googleApiIsOff } = require('./env-permissions.js');
 const { resolveCompany, resolveCompanyRoot, companyBrandId, companySection, companyDir, recordBrand, readRegistry, registryFile, COMPANY_DIR, COMPANY_RESOLVED_DIR, COMPANY_RESOLVED_FILE, COMPANY_SELF } = require('./company.js');
 const { MINT_ROOT, LOGO_SOURCES_DIR, BRANDMARK_SOURCE, FAVICON_DEST, BRANDMARK_SVG_DEST, BRANDMARK_PNG_DEST, SOCIAL_PNG_DEST } = require('./mint-bridge.js');
@@ -130,6 +133,7 @@ module.exports = {
   envSchemaEntry,
   envKeysForTarget,
   generatedEnvKeys,
+  isMadeByOmega,
   envKeysByGroup,
 
   // The delivery renderer: the ONE derivation of how a declared key
@@ -155,6 +159,12 @@ module.exports = {
   baseMissingKeys,
   missingConfigKeys,
   serviceAskedKeys,
+  namedServiceKeys,
+
+  // The providers a user connects an account of: whether a config has one on, and the
+  // `.env` names of its key pair
+  connectionEnvKeys,
+  isConnectionOn,
 
   // What a key or a sign-in must be allowed to do, off its row: the names, and the
   // scopes Google is asked for, one service's or all
@@ -428,6 +438,9 @@ module.exports = {
   // authDomain validation, and every lane that composes a test persona's email
   resolvedBrandHost,
 
+  // The edge key's `.env` name alone: everything else about it is its own subpath (edge-key.js)
+  EDGE_KEY,
+
   findSecretKeys,
   SECRET_KEY_PATTERN,
 
@@ -493,6 +506,10 @@ module.exports = {
   // One row per target type: every per-type rule, every reader derives from it
   TARGET_TYPE_ROWS,
   targetType,
+
+  // How ONE backend target runs, the loader's answer for its folder: a brand may have a
+  // Firebase backend and a server of its own
+  resolveProjectType,
 
   // The ignored folder of a website a local backend writes its files to and
   // `omega dev` shows posts from

@@ -7,9 +7,9 @@
  * Maps the Claude Messages API onto the OpenAI provider's option shape so callers
  * can swap providers without rewriting call sites.
  */
-const _ = require('lodash');
 const format = require('./anthropic-format.js');
 const { DEFAULT_MODEL, MODEL_TABLE, resolveModel } = require('../claude-models.js');
+const { hideKeyInError } = require('../hide-key.js');
 const { createParts } = require('../parts.js');
 const { emptyTokens, buildTokens, addTokens } = require('../tokens.js');
 const env = require('../../env.js');
@@ -36,8 +36,6 @@ Anthropic.prototype.request = async function (options) {
   const self = this;
   const ctx = self.ctx;
 
-  options = _.merge({}, options);
-
   if (!self.key) {
     throw new Error('Anthropic API key not configured (set ANTHROPIC_API_KEY)');
   }
@@ -62,7 +60,7 @@ Anthropic.prototype.request = async function (options) {
   try {
     raw = await format.sendMessage(client, requestBody, { onText: parts?.text, timeout }, 'anthropic');
   } catch (e) {
-    ctx?.error?.('Anthropic request failed:', redactTextForLog(e));
+    ctx?.error?.('Anthropic request failed:', redactTextForLog(hideKeyInError(e, self.key)));
     throw e;
   }
 

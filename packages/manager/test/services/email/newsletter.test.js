@@ -12,6 +12,7 @@
  */
 const assert = require('node:assert/strict');
 const { setImmediate } = require('node:timers/promises');
+const { stripVTControlCharacters } = require('node:util');
 const { describe, test, ownEnv, applyEnv, captureConsole, freePort } = require('@omega.js/devkit/test');
 const WebSocket = require('ws');
 
@@ -43,16 +44,15 @@ const WEBHOOK_DESCRIPTION = '@omega.js/backend consent pipeline (managed by OMEG
 const EVENT_TYPES = ['subscription.unsubscribed', 'subscription.deleted', 'subscription.paused'];
 
 const BEEHIIV_FIELDS = fieldsFor('beehiiv');
-const BEEHIIV_SEGMENTS = segmentsFor('beehiiv');
 const KIND_MAP = { text: 'string', number: 'integer', date: 'datetime' };
 
 // ─── Fixtures ────────────────────────────────────────────────────────────────
 
 // `company` is the RESOLVED section: a brand with no company of its own
-// resolves to its OWN url.
-function brandConfig({ url = `https://${DOMAIN}`, company = { id: null, url, images: {} }, webhooks = true, publicationId = null, newsletter = {} } = {}) {
+// resolves to its OWN url. A null `address` is a brand with no contact address.
+function brandConfig({ url = `https://${DOMAIN}`, address = `support@${DOMAIN}`, company = { id: null, url, images: {} }, webhooks = true, publicationId = null, newsletter = {} } = {}) {
   return {
-    brand: { id: 'fixture-brand', name: BRAND_NAME, url, description: 'A fixture brand' },
+    brand: { id: 'fixture-brand', name: BRAND_NAME, url, description: 'A fixture brand', ...(address ? { contact: { email: address } } : {}) },
     company: { cloud: { config: {} }, ...company, webhooks },
     marketing: {
       newsletter: {
@@ -64,6 +64,8 @@ function brandConfig({ url = `https://${DOMAIN}`, company = { id: null, url, ima
     targets: { web: { type: 'web' } },
   };
 }
+
+const BEEHIIV_SEGMENTS = segmentsFor('beehiiv', brandConfig());
 
 // What omega needs of a key, by what Beehiiv's list calls it. A plan with no post API lists no `posts`
 const WHOLE_KEY = {
@@ -132,7 +134,7 @@ function loadedBrand({ brand, company, targets = "backend: { type: 'backend' }" 
   const line = (section) => (section ? `marketing: { newsletter: ${section} },` : '');
   const { env } = companyMachine(`{ ${line(company)} }`, { base: ownEnv({ OMEGA_WEBHOOK_KEY: WEBHOOK_KEY }) });
   const brandRoot = makeBrandRoot(`{
-    brand: { id: 'fixture-brand', name: '${BRAND_NAME}', url: 'https://${DOMAIN}' },
+    brand: { id: 'fixture-brand', name: '${BRAND_NAME}', url: 'https://${DOMAIN}', contact: { email: 'support@${DOMAIN}' } },
     company: { id: 'fixture-co' },
     cloud: { provider: 'firebase', config: { projectId: 'fixture-live' } },
     ${line(brand)}
@@ -533,6 +535,39 @@ describe('newsletter', () => {
     assert.deepStrictEqual(result.output.segments.missing, [BEEHIIV_SEGMENTS[0].name, BEEHIIV_SEGMENTS[1].name]);
     // The Beehiiv API has no segment writes — nothing to call even when drifted
     assert.deepStrictEqual(api.mutations(), []);
+  });
+
+  // The names of the groups no address is in
+  const OTHERS = BEEHIIV_SEGMENTS.map(({ name }) => name).filter((name) => !name.startsWith('test_admin'));
+
+  /** The names a run finds missing on a publication that holds `held`, for a brand with `address`. */
+  async function missingFrom(held, address) {
+    const api = fakeBeehiiv({ ...convergedResponses(), getSegments: held.map((name, i) => ({ id: `bs${i}`, name })) });
+    const { status, reason, failed, output } = await runService(brandConfig({ publicationId: PUB_ID, address }), { beehiiv: api });
+
+    // A warned run names them, and only one that ended as a success has none
+    assert.ok(['success', 'warned'].includes(status), `the run ended well, got ${JSON.stringify({ status, reason, failed })}`);
+
+    return status === 'success' ? [] : output.segments.missing;
+  }
+
+  test('segments: an old test_admin is not the brand\'s test group, which is named as missing with the condition to build', async (t) => {
+    const lines = captureConsole(t);
+
+    assert.deepStrictEqual(await missingFrom([...OTHERS, 'test_admin']), [`test_admin support@${DOMAIN}`]);
+    assert.ok(lines.map(stripVTControlCharacters).some((line) => line.includes(`email is support@${DOMAIN}`)), lines.join('\n'));
+  });
+
+  test('segments: a test group with the brand\'s address in its name is there, and is missing once the config names another', async () => {
+    const held = [...OTHERS, `test_admin support@${DOMAIN}`];
+
+    assert.deepStrictEqual(await missingFrom(held), []);
+    assert.deepStrictEqual(await missingFrom(held, `office@${DOMAIN}`), [`test_admin office@${DOMAIN}`]);
+  });
+
+  test('segments: a brand with no contact address is asked for every group but the test one', async () => {
+    assert.ok(OTHERS.includes('subscription_free'), OTHERS.join(', '));
+    assert.deepStrictEqual(await missingFrom([], null), OTHERS);
   });
 
   test('newsletter: interactive Skip choice leaves the segments warned', async () => {

@@ -10,6 +10,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const jetpack = require('fs-jetpack');
 const { describe, test, applyEnv, ownEnv, captureConsole } = require('@omega.js/devkit/test');
 const { envFileValues } = require('@omega.js/config');
 
@@ -63,20 +64,21 @@ const written = ({ description, expression, action, action_parameters, enabled }
 /**
  * The step for one brand with a backend on a live project.
  * @param {import('node:test').TestContext} t - The case the live backend answers for
- * @param {object} [options] - `domain`, the brand's own; `projectType`, its backend's, unset for Cloud Functions;
- *   `zone`, its request rules (`requestRules`); `records`, its
+ * @param {object} [options] - `domain`, the brand's own; `entry`, more of its backend's entry in its config; `ownFile`,
+ *   the text of that backend's own config file, unset for no folder; `zone`, its request rules (`requestRules`); `records`, its
  *   DNS records, by default its API's behind Cloudflare; `key`, the edge key its `.env` holds; `live`, what its live
  *   backend answers, as `liveSite` takes it, and `direct`, at the function's own address, where nobody answers by
  *   default; `refuse`, as `fakeApi` takes it; and `dryRun`
  * @returns {Promise<object>} `run`, which starts it once with the `.env` as it stands then; `api`, the calls to
  *   Cloudflare; `asked`, the requests to the backend; `key`, what the `.env` holds; `envFile`, its text; and `root`
  */
-async function stepWorld(t, { domain = DOMAIN, projectType, zone = requestRules(null), records = [apiRecord(domain, true)], key, live = KNOWS, direct, refuse, dryRun = false } = {}) {
+async function stepWorld(t, { domain = DOMAIN, entry, ownFile, zone = requestRules(null), records = [apiRecord(domain, true)], key, live = KNOWS, direct, refuse, dryRun = false } = {}) {
   const config = brandConfig(`https://${domain}`);
-  config.targets.backend = { type: 'backend', ...(projectType && { projectType }) };
+  config.targets.backend = { type: 'backend', ...entry };
   config.cloud = { provider: 'firebase', config: { projectId: 'fixture-live' } };
 
-  const root = makeBrandRoot(`{ brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://${domain}' } }\n`);
+  const root = makeBrandRoot(`{ brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://${domain}' }, targets: { backend: ${JSON.stringify(config.targets.backend)} } }\n`);
+  if (ownFile) jetpack.write(path.join(root, 'targets', 'backend', 'config', 'omega.json5'), ownFile);
   const file = path.join(root, '.env');
   fs.writeFileSync(file, `OMEGA_ADMIN_KEY="${ADMIN_KEY}"\n${key ? `OMEGA_EDGE_KEY="${key}"\n` : ''}`);
   const envFile = () => fs.readFileSync(file, 'utf8');
@@ -308,13 +310,16 @@ describe('edge-request-headers', () => {
   }
 
   // It turns nobody away, so no deploy of it closes the API
-  for (const [which, world, warned, words] of [
-    ['a record that is DNS alone', { records: [apiRecord(DOMAIN, false)] }, undefined, `No edge key: the DNS record of ${API} is not behind Cloudflare`],
-    ['a live backend older than the rule', { live: OLDER }, [{ operation: STEP, reason: WAITS }], WAITS],
+  const BY_OWN_FILE = { ownFile: "{ projectType: 'custom' }" };
+  const DNS_ALONE = `No edge key: the DNS record of ${API} is not behind Cloudflare`;
+  for (const [who, which, world, warned, words] of [
+    ['a server by its own config file', 'a record that is DNS alone', { ...BY_OWN_FILE, records: [apiRecord(DOMAIN, false)] }, undefined, DNS_ALONE],
+    ['a server by its own config file', 'a live backend older than the rule', { ...BY_OWN_FILE, live: OLDER }, [{ operation: STEP, reason: WAITS }], WAITS],
+    ['a server the brand declares, whose folder is not made yet', 'a record that is DNS alone', { entry: { projectType: 'custom' }, records: [apiRecord(DOMAIN, false)] }, undefined, DNS_ALONE],
   ]) {
-    test(`a server of the brand's own, with a key in .env and ${which}, hears of no API that closes, and nothing is written`, async (t) => {
+    test(`${who}, with a key in .env and ${which}, hears of no API that closes, and nothing is written`, async (t) => {
       const lines = captureConsole(t);
-      const { api, envFile, run } = await stepWorld(t, { ...world, projectType: 'custom', key: 'the-key' });
+      const { api, envFile, run } = await stepWorld(t, { ...world, key: 'the-key' });
       const before = envFile();
 
       const result = await run();

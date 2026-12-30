@@ -42,7 +42,7 @@ JSON5: comments, trailing commas, unquoted keys, single quotes all allowed.
   monitoring:     { enabled, providers: { sentry: { org, dsn, environment, sampleRate, tracesSampleRate, replaysSessionSampleRate, replaysOnErrorSampleRate, scrubEmail, attachScreenshot, bundlePatterns: [] } } },   // #425: the monitor is a KEY under `providers`. dsn presence IS the runtime enable signal; environment unset = the host's gate names it; scrubEmail defaults true (email OFF), attachScreenshot is desktop-only, bundlePatterns + the two replay rates browser-only (0.01 each on purpose, one visit in a hundred; 0 turns one off). docs/shared/monitoring.md
   auth:           { providers: { google | facebook | twitter | github: { enabled, id, name, logo } } },   // the ways to sign in beside an email and a password. Google is on, the other three are off. See "Sign-in providers" below
   connections:    { <provider>: { enabled, max, scope: [], name, logo, description } },   // #771/#788: per-provider USER-CONNECTION settings, keyed by provider name; public values only (the credentials are the CONNECTIONS_<PROVIDER>_CLIENT_ID/_SECRET env pair). The provider set is OPEN — a brand ships its own as `targets/backend/src/connections/<name>.js` — so the section stays free-form. See below
-  theme:          { id, appearance },            // id: the theme every target is built with, default 'classy' (themes are per framework, so a target that ships another set names its own in `targets.<name>.theme.id`). appearance: the look a page starts in, 'system' (default, follows the OS) | 'light' | 'dark'. A new brand's file names neither
+  theme:          { id, appearance },            // id: the theme every target is built with, default 'classy' (themes are per framework, so a target that ships another set names its own in `targets.<name>.theme.id`). appearance: the look of every page, 'system' (default, follows the OS, on an open page too) | 'light' | 'dark'. A new brand's file names neither
   translation:    { enabled, default, languages: [], providers: { claude: {} } | { chatgpt: {} }, model, include: [] }, // presence picks the engine; absent = claude, and `claude: false` with no other engine = off. `include` is the web route answer (#858): `true` (every route), `false` (none) or globs with `!` negation, read in .gitignore order, default ['**', '!blog/**'], a brand value REPLACES it, and a page overrides it for itself with `translation.include` in frontmatter: the same key, the same shape, one level down. docs/shared/translation.md
   socials:        { twitter: 'somiibo', spotify: { handle, redirect } },   // platform → handle. The handle derives the profile URL every surface reads (JSON-LD sameAs, the footer row, omega_social) and @omega.js/web emits a shortlink redirect page at /<platform> per entry (#429); the object form adds a redirect target that WINS for the shortlink when it is not the profile URL. Blank handle = no entry, no page. Not a disperse-owned SHARED_SECTION — brand-level content, read by the web target
 
@@ -61,6 +61,7 @@ JSON5: comments, trailing commas, unquoted keys, single quotes all allowed.
   directory:      { enabled },                   // opt in to the manager's directory PUSH: this brand's entry into the COMPANY's brands collection (#246/#677); default off, public facts only. docs/manager/directory.md
   sponsorships:   { acceptable: [], unacceptable: [], prices: { 'guest-post': 70, 'link-insertion': 50 } },   // sponsorship terms — the first directory BLOCK; `prices` is an open placement→USD map, not an enum
   node:           { toolchain: 24 },   // the Node major every machine and every target runs on (see "The Node versions" below)
+  git:            { maxFileMb: 1 },    // how many MB one file of a commit may weigh (see "The size of a file in git" below)
 
   // TARGET-scoped config. EVERY KEY IS A TARGET NAME and key presence =
   // "this brand enables a target by that name" (#886); the name is the folder
@@ -316,9 +317,10 @@ targets: {
 - **Validator rules**: a key must be a dir-safe slug (`/^[a-z][a-z0-9-]*$/`, because it is a
   folder name), an entry must be a plain object, and its `type` must be one of the six. An ARRAY
   is the retired multi-instance form and names its replacement, a sibling key
-  ([breaking-changes.md](breaking-changes.md)). **More than one `backend` target is a WARNING**
-  (`warnings` on the result): backend stays single in practice, one Cloud Functions surface per
-  brand.
+  ([breaking-changes.md](breaking-changes.md)).
+- **More than one Firebase backend is a WARNING** (`warnings` on the result), since both would deploy their functions into one Google project.
+  - A Firebase backend beside a server of the brand's own warns of nothing, and neither do two servers ([both kinds](#a-brand-with-both-kinds)).
+  - The check reads the brand's merged file. A kind written in a target's own file alone is not seen there, so that brand keeps the warning. It changes nothing in how a target runs.
 - **Dev ports offset by the target's position among its OWN type**
   (`targetPortOffset(config, name)`): the first web target takes the classic base, the second
   takes base + 1, and a backend declared between them shifts nothing
@@ -453,7 +455,7 @@ targets: {
 
 ## Backend project type (#584)
 
-`targets.backend.projectType` says how the backend RUNS, and it is the only switch:
+`projectType` in a backend's own entry says how that backend RUNS, and it is the only switch:
 
 ```json5
 targets: {
@@ -476,6 +478,23 @@ targets: {
   are sibling keys (§ Targets).
 - The brand-root behavior — deploy through the target's own `deploy` script, `omega dev` booting
   the server instead of the emulator: [docs/manager/index.md](../manager/index.md).
+
+### A brand with both kinds
+
+- **A brand may have a Firebase backend and a server of its own, in any order.** Each runs by its own `projectType`:
+
+```json5
+targets: {
+  web:     { type: 'web' },
+  backend: { type: 'backend' },                          // Cloud Functions: accounts and payments
+  api:     { type: 'backend', projectType: 'custom' },   // an ordinary server on another host
+}
+```
+
+- `omega dev` with no pick boots `backend` alone of these two, since the default set goes by name. Start the other with `--target=api` or `--all`.
+- **The key may stand in any file the loader reads for the target**: the brand's `targets.<name>`, the target's own `config/omega.json5`, the company's `targets.<name>`, or an environment's file. The strongest one counts, by the one [merge order](#resolution).
+  - At the top of the brand's file, beside `targets`, the config check refuses it, though the backend runs by it.
+- The backend's commands and the manager both ask `resolveProjectType(targetRoot)`. A config that does not load reads as `firebase`, and the step that checks the config names the fault.
 
 ## The Node versions (`node`)
 
@@ -502,6 +521,12 @@ targets: { backend: { type: 'backend', node: { runtime: 24 } } },
 - **Two copies stand outside the config**, each held to the framework default by a test:
   - The [brand template](https://github.com/omegajs-dev/brand-template) names it in `engines.node` and one README line. The journey clones the template and fails naming what to change ([testing.md](testing.md#the-wizard-journey-lane-cp195)). A new default goes to the template first.
   - Omega's own `README.md` says the same line, held by `scripts/engines-floor.test.js`.
+
+## The size of a file in git (`git`)
+
+- **`git.maxFileMb`** is how many MB one file of a commit may weigh, 1 MB being 1,000,000 bytes. It is a whole number, 1 or more, and 1 unless a config says another.
+- A commit with a larger file is stopped, and text does not count ([what the message says](pictures.md#the-limit)).
+- A brand that keeps larger files in its repo writes the number it needs. A company writes one for all its brands.
 
 ## Hard rules
 
@@ -808,6 +833,9 @@ own list derives from it, so a new key is **one entry**, never four edits.
   deliverAs:   'GOOGLE_ANALYTICS_SECRET', // the name it lands under in the target
   delivery:    { backend: 'env' },     // per target, HOW the value gets there
   requiredWhen: holds('captcha.providers.recaptcha.siteKey'), // the config now depends on it
+  requiredBeside: ['ANTHROPIC_API_KEY'], // required while one of these keys has a value
+  deployReads: true,                   // omega's own deploy reads it, and no line of the config says so
+  openedWith:  'CSC_KEY_PASSWORD',     // the key of the password that opens its file
   askedWhen:   asks({ captcha: SERVICE_SWITCHES.captcha }), // per asking service
   answerLevel: 'company',              // a paste is saved for every brand of the company; without it, the brand's
   publicAtRest: true,                  // sanctions a 'bake' (readable in the artifact)
@@ -946,7 +974,9 @@ own list derives from it, so a new key is **one entry**, never four edits.
   monitor, because the manager creates the Sentry project with it, and REQUIRED only once
   the config holds that project's DSN. Presence only, never a value-shape check, and
   one-directional.
-- **Both are written with the named rules of `src/env-when.js`**, so the key list reads as
+- **`requiredBeside` says the same of another key**: this one is `required` while a key named there has a value and the target asked about reads it. `OPENAI_API_KEY` is, beside `ANTHROPIC_API_KEY` ([the check](../backend/ai-library.md#the-check-of-a-text)).
+- **`deployReads` and `openedWith` keep a key at GitHub** that this computer does not send ([the rule](deploys.md#what-github-keeps-of-your-keys)): `GH_TOKEN` and `OMEGA_LICENSE_KEY`, and the password of a certificate that is sent or stays.
+- **`requiredWhen` and `askedWhen` use the named rules of `src/env-when.js`**, so the key list reads as
   plain statements and no caller writes a test of its own:
 
   | Rule | Holds when |
@@ -986,14 +1016,16 @@ own list derives from it, so a new key is **one entry**, never four edits.
 - **`missingEnvKeys(config, env, { target, verb })` (`src/env-needs.js`) is the ONE answer to
   "which keys is this brand missing".** It returns `[{ key, need, service, path, text }]`,
   where `need` is `required`, `asked` or `ship`, `path` is what requires the key (the
-  config statement, or the declared format for a ship key; null for a key every brand
+  config statement, a key beside it, or the declared format for a ship key; null for a key every brand
   owes), `text` is the one line a refusal names it by (`KEY (required by <path>)`, then the
   rule's `note` when it has one: a default format's says it is on until set to `false`), and a
   ship row also carries its format's `label`. Every caller decides only what a miss costs.
-  Three helpers beside it: `baseMissingKeys(env, { target, verb })` (what EVERY brand owes:
-  the rows an empty config returns, the backend boot guard's and fixture env's answer),
-  `missingConfigKeys` (what THIS config adds beyond that) and
-  `serviceAskedKeys(config, service)` (the keys `manage` asks of one service, as a set):
+  Four helpers beside it: `baseMissingKeys(env, { target, verb })` (what EVERY brand owes:
+  the rows an empty config returns but a `requiredBeside` one, the backend boot guard's and fixture env's answer),
+  `missingConfigKeys` (what THIS brand's config and keys add beyond that),
+  `serviceAskedKeys(config, service)` (the keys `manage` asks of one service, as a set) and
+  `namedServiceKeys(config)` (the keys of the services a config has on, present or not, a
+  provider's only where the config holds a value at it: what still needs a key at GitHub):
 
   | Verb (`ENV_VERBS`) | Answers | Who calls it |
   |---|---|---|
@@ -1126,7 +1158,7 @@ nothing migrates).
 
 | Key | Owner | Read by | Asked at |
 |---|---|---|---|
-| `OPENAI_API_KEY` | `backend` | Contact inference, content + newsletter generation, the `chatgpt` translation provider | `manage` — the `ai` service's setup gate |
+| `OPENAI_API_KEY` | `backend` | [The check of every text](../backend/ai-library.md#the-check-of-a-text) a person wrote, contact inference, content + newsletter generation, the `chatgpt` translation provider | `manage`: the `ai` service's setup gate |
 | `ANTHROPIC_API_KEY` | `backend` | The backend's Anthropic provider, on any call that names it (no newsletter step does by default) | `manage` — the `ai` service's setup gate |
 
 - **The company-wide fallback is the COMPANY LAYER, never a second key** (Ian
@@ -1136,10 +1168,10 @@ nothing migrates).
   brand under it resolves it, with a brand `.env` overriding. The prefixed names are
   gone from the schema and every reader; migration row in
   [breaking-changes.md](breaking-changes.md).
-- **Both are optional and neither gates a run.** The `ai` service declares them
-  `gates: false`, so preflight never blocks on them and a brand that calls one
-  provider is never nagged about the other. `ai.enabled: false` (what the gate's
-  Disable lands) stops the ask for good.
+- **A brand may have none, OpenAI's alone, or both.** `ANTHROPIC_API_KEY` by itself is a missing key, since OpenAI checks what a person wrote before Claude gets it.
+- **Neither gates a run of `omega manage`.** The `ai` service declares them `gates: false`, so
+  preflight never blocks on them. `ai.enabled: false` (what the gate's Disable lands) stops the
+  ask for good.
 
 Who derives from it:
 
@@ -1152,7 +1184,7 @@ Who derives from it:
 | `@omega.js/backend` `libraries/env.js` (the one reader) | `envSchemaEntry()` for every read, `baseMissingKeys(…, { verb: 'start' })` for the boot guard, and `getEnvironment()` re-exported under its own name ([docs/backend/index.md](../backend/index.md)) |
 | `@omega.js/manager` `lib/scaffold.js` (the onboard stub) + `lib/gitignore.js` (the brand `.gitignore` template and its heal) | `ENV_ENVIRONMENTS`: one empty `.env.<environment>` per name, and the `.env.*` ignore |
 | `@omega.js/config` `env-delivery.js` (the one delivery renderer) | `delivery` + `deliverAs` + `machineLocal` + `publicAtRest`, plus the target's COMPOSED production values for the keys the schema cannot name (`match` families and custom keys, #835/#876): each target's workflow secrets block, bake list, and publish-step secret set; web and extension render their workflow token from it, desktop's ensure-target template pass does the same, backend's composed `deploy.yml` renders both its secrets block and the KEY LIST its node `.env` writer reads out of the runner env ([#872](https://github.com/omegajs-dev/omega/issues/872)), and all secret publishers send exactly its set |
-| `@omega.js/config` `env-needs.js` (`missingEnvKeys`, the one answer) | `targets` + `delivery` + `deliverAs` + `required` + `requiredWhen` + `askedWhen`, and the format table for the ship keys: what every verb's caller acts on, each at its own severity |
+| `@omega.js/config` `env-needs.js` (`missingEnvKeys`, the one answer) | `targets` + `delivery` + `deliverAs` + `required` + `requiredWhen` + `requiredBeside` + `askedWhen`, and the format table for the ship keys: what every verb's caller acts on, each at its own severity |
 
 ## The environment (`src/environment.js`), #817
 
@@ -2689,6 +2721,10 @@ const {
   levelFile,           // (relPath | relPath[] | { <level>: path }, { targetRoot?, brandRoot?, companyRoot?, frameworkRoot?, env }) → { path, level } | null: the strongest level holding a FILE at the path, never a folder (docs/shared/rulings.md); `companyRoot` null = no company, left out = resolved from brandRoot; an empty path, an absolute one and one that climbs out throw
   levelDir,            // (relPath | relPath[], { ...the same, isDir? }) → { path, level } | null: the strongest level holding a FOLDER, won whole; `isDir` is the check asked of each level (the web passes its recorded read)
   heldFile,            // (name, { targetRoot?, brandRoot?, companyRoot?, env, parts? }) → { path, level, home, places }: the file an env schema row names (`heldAt`). `path` and `level` are levelFile's answer, or null; `home` is where the file is written; `places` every full path asked, strongest first; `parts` fills the blanks
+  isMadeByOmega,       // (name) → whether omega writes that key by itself and never a person: one it mints, or one of the `machine` group. A `.env` with no other key is as good as empty
+  namedServiceKeys,    // (config) → the keys of the services a target's resolved config has on (`missingEnvKeys`, above)
+  connectionEnvKeys,   // ('my-app') → { clientId: 'CONNECTIONS_MY_APP_CLIENT_ID', clientSecret: 'CONNECTIONS_MY_APP_CLIENT_SECRET' }: the `.env` names of a connection's key pair
+  isConnectionOn,      // (config, 'google') → whether the config leaves that connection on: `false` and `null` take it out, a missing entry leaves a brand's own provider on
   heldFolder,          // (name) → that row's folder in a brand or a company, up to its first blank (`.omega/auth`)
   heldParts,           // (name, file) → the blanks of that row read back from a file's name, `{ keyId }` of an `AuthKey_<id>.p8` | null for a name of another shape
   typedFileKeys,       // (target) → the keys of that target whose `.env` line holds the path of a file (`heldAt.typed`), in schema order
@@ -2737,6 +2773,7 @@ const {
   chosenProvider,      // (role.providers, fallback?) → the picked provider name | null: the last one named that is not `false` or `null`, else `fallback`, the job's own default, unless the map turns it off (One provider per role, above)
   backendProjectType,  // (targets.backend | resolved backend config) → 'firebase' | 'custom' — how the backend runs (#584)
   BACKEND_PROJECT_TYPES,
+  resolveProjectType,  // (targetRoot, { env, environment }?) → the kind of the backend target at a folder, by the loader's answer; 'firebase' for a config that does not load, and no line in the brands file
   applyConfigEdits,    // (source, edits) → edited source, comments kept (see Writeback)
   writeConfigValues,   // (projectDir, edits, { dryRun }?) → { path, changed, applied }
   writeConfigFileValues, // (configPath, edits, options?) → the same, on one named omega file (an overlay, a target's own)
@@ -2753,7 +2790,8 @@ const {
   // `@omega.js/config/map-strings`: mapStrings(value, change) → a copy of a nested value with every text in it changed, at any depth; a list or a plain object is copied, a key is never changed, and anything else comes back as it is
   // `@omega.js/config/apex-domain`: getApexDomain(domain) → the registrable domain by the public suffix list (`www.example.co.uk` → `example.co.uk`), the name as given when it has none (`localhost`): the ONE apex reader, for the web purge and the manager. Its own subpath, so only a package that loads it lists `psl`
   // `@omega.js/config/edge-key`: the key a brand's Cloudflare zone and its backend share (docs/manager/edge.md): canHaveEdgeKey(config) and wantsEdgeKey(config) → which brand gets one; edgeKeys(line) → the values of its `.env` line. Its own subpath, so only a package that calls `wantsEdgeKey` lists `psl`
-  // also there: enforcesEdgeKey(config) → whether its backend turns away a request without the key, which a server of the brand's own never does. WRONG_ADDRESS: the first words of that 403
+  // also there: enforcesEdgeKey(config, backends) → whether one of those backends turns away a request without the key, which a server of the brand's own never does; each is an entry with its `projectType`, and with none named one that does is assumed. WRONG_ADDRESS: the first words of that 403
+  EDGE_KEY,            // 'OMEGA_EDGE_KEY', the key's `.env` name alone, for a reader that needs nothing else of the subpath above
   // `@omega.js/config/ipv6`: shortIPv6(address) → the one short spelling of an IPv6 address, so two of them compare as texts
   // `@omega.js/config/records`: FIELDS, COLLECTIONS and PERSON_FIELDS → omega's names of a document's fields, its own exceptions, and the fields that hold a person's id (docs/backend/firestore.md)
   // `@omega.js/config/runtime-logger`: runtimeLogger(package) → that package's `createLogger(module)`, the ONE browser-side logger (docs/shared/logging.md § The two surfaces)

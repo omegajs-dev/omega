@@ -27,6 +27,10 @@ const READ_BY_PROGRAM = {
   CSC_INSTALLER_KEY_PASSWORD: 'electron-builder, at the .pkg installer a brand adds',
 };
 
+// A family whose names one function of config makes, so no script types them: the target whose own code
+// calls it reads the keys. Devkit's call does not count, which looks for the names at GitHub alone
+const NAMED_BY = { CONNECTIONS_: 'connectionEnvKeys' };
+
 /** The files git lists under <pathspecs> that are on disk, each with its text. */
 function readFiles(pathspecs) {
   return trackedFiles(ROOT, pathspecs)
@@ -55,10 +59,13 @@ function unread(schema) {
 
   return targets.flatMap((target) => {
     const scripts = readFiles([`packages/${target}`, 'packages/devkit']).filter(({ file }) => SCRIPT.test(file) && !SUITE.test(file));
+    const own = scripts.filter(({ file }) => file.startsWith(`packages/${target}/`));
     const shipped = formatKeys(target);
+    const says = (among, word, code) => among.some((script) => script.text.includes(word) && code.test(codeOf(script)));
     const named = (name) => name in READ_BY_PROGRAM
       || shipped.includes(name)
-      || scripts.some((script) => script.text.includes(name) && new RegExp(`\\b${name}\\b`).test(codeOf(script)));
+      || says(scripts, name, new RegExp(`\\b${name}\\b`))
+      || (name in NAMED_BY && says(own, NAMED_BY[name], new RegExp(`\\b${NAMED_BY[name]}\\(`)));
 
     return schema
       .filter((entry) => entry.delivery?.[target] && !named(nameOf(entry)))
@@ -192,8 +199,8 @@ describe('env-readers', () => {
       { name: 'GOOGLE_ANALYTICS_SECRET_DESKTOP', deliverAs: 'GOOGLE_ANALYTICS_SECRET', delivery: { desktop: 'bake' } },
       { name: 'SNAPCRAFT_STORE_CREDENTIALS', delivery: { desktop: 'ci' } },
       { name: 'OMEGA_LICENSE_KEY', delivery: { extension: 'ci' } },
-      { match: /^CONNECTIONS_[A-Z0-9_]+_CLIENT_(ID|SECRET)$/, delivery: { backend: 'env' } },
-    ]), ['GOOGLE_ANALYTICS_SECRET_WEB: web', 'CLOUDFLARE_TOKEN: backend', 'HCAPTCHA_SECRET: backend']);
+      { match: /^CONNECTIONS_[A-Z0-9_]+_CLIENT_(ID|SECRET)$/, delivery: { backend: 'env', desktop: 'ci' } },
+    ]), ['GOOGLE_ANALYTICS_SECRET_WEB: web', 'CLOUDFLARE_TOKEN: backend', 'HCAPTCHA_SECRET: backend', '/^CONNECTIONS_[A-Z0-9_]+_CLIENT_(ID|SECRET)$/: desktop']);
   });
 
   test('every key the schema sends to a target is read there', () => {

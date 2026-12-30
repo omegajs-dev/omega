@@ -25,7 +25,9 @@ const EMAIL_PROVIDERS = deepFreeze({
     operations: [
       ...CONTACT_OPERATIONS,
       'getListId',
+      'upsertContacts',
       'createBrandScopedSegment',
+      'createAddressSegment',
       'getSegmentContacts',
       'bulkDeleteContacts',
       'createSingleSend',

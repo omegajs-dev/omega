@@ -2,35 +2,50 @@ import path from 'path';
 import { stamp } from '@omega.js/client/modules/stamp.js';
 import account from '../../../helpers/account.js';
 import { redactTextForLog } from '../../../helpers/log-redaction.js';
-import { mergeExisting } from '../../../libraries/existing-doc.js';
+import { mergeAllExisting } from '../../../libraries/existing-doc.js';
 import loadProvider from '../../../libraries/load-provider.js';
-import isAlreadyGone from '../../../libraries/payment/provider-errors.js';
-import isTrialing from './_is-trialing.js';
+import { liveStanding } from '../../../libraries/payment/live-subscription.js';
+import endsNow from './_ends-now.js';
 
 /**
  * POST /payments/cancel
- * Cancels the authenticated user's subscription at the end of the current billing period.
- * Delegates to the provider (e.g., Stripe) to set cancel_at_period_end=true.
+ * Cancels a subscription at its provider: the caller's own, or for an admin the one of the `uid`
+ * they name. A paid one runs to the end of the current billing period, a trial and one whose
+ * payment failed end at once (./_ends-now.js), and the provider says which it is.
  * The resulting webhook triggers the Firestore pipeline which updates subscription state
- * and fires the cancellation-requested transition handler.
+ * and fires the transition handler, whose mail goes to the person whoever cancelled.
  * Stores the cancellation reason/feedback on payments-orders/{orderId}.requests.cancellation.
- * Requires authentication.
+ * Answers `ended`: true when the plan is over now, false when it runs to its last day.
  */
-export default async ({ ctx, user, data }) => {
+export default async ({ ctx, omega, user, data }) => {
   // Require authentication
   if (!user.authenticated) {
     return ctx.respond('Authentication required', { code: 401 });
   }
 
-  const uid = user.auth.uid;
+  const uid = data.uid || user.auth.uid;
+  const isOwn = uid === user.auth.uid;
   const confirmed = data.confirmed;
+
+  // Require admin to cancel for other users
+  if (!isOwn && !user.roles.admin) {
+    return ctx.respond('Admin required', { code: 403 });
+  }
+
+  // The admin key is no account, so it has no plan of its own
+  if (!uid) {
+    return ctx.respond('Missing uid: name the account whose plan is cancelled', { code: 400 });
+  }
 
   // Require explicit confirmation
   if (!confirmed) {
     return ctx.respond('Cancellation must be confirmed', { code: 400 });
   }
 
-  const subscription = user.subscription;
+  // The lines from here on name the account acted on, not an admin who acts on it
+  ctx = ctx.forUser(uid);
+
+  const { subscription } = isOwn ? user : (await omega.utilities.getExisting('users', uid, 'User')).data();
 
   // Require an active or suspended paid subscription
   if (!subscription || (subscription.status !== 'active' && subscription.status !== 'suspended') || subscription.product?.id === 'basic') {
@@ -50,11 +65,10 @@ export default async ({ ctx, user, data }) => {
   }
 
   // Guard: subscription younger than 24 hours (privileged callers may bypass via skipGuards).
-  // It stops a cancellation racing a PAID checkout that is still settling. A TRIAL is
-  // exempt: it has no payment to settle, and people often cancel one the day it starts.
-  const trialing = isTrialing(subscription);
+  // It stops a cancellation racing a PAID checkout that is still settling. One that ends now is
+  // exempt: a TRIAL has no payment to settle, and people often cancel one the day it starts.
   const startDateUNIX = subscription.payment?.startDate?.timestampUNIX;
-  if (!skipGuards && !trialing && startDateUNIX) {
+  if (!skipGuards && !endsNow(subscription) && startDateUNIX) {
     const ageMs = Date.now() - (startDateUNIX * 1000);
     const twentyFourHoursMs = 24 * 60 * 60 * 1000;
     if (ageMs < twentyFourHoursMs) {
@@ -63,8 +77,9 @@ export default async ({ ctx, user, data }) => {
     }
   }
 
-  // Guard: already pending cancellation
-  if (subscription.cancellation?.pending === true) {
+  // Guard: already pending cancellation. Where a payment has failed since, its service goes on
+  // trying it until the last day, so that one can be cancelled again and ends now
+  if (subscription.cancellation?.pending === true && subscription.status !== 'suspended') {
     ctx.log(`Cancel rejected: uid=${uid}, cancellation already pending`);
     return ctx.respond('Subscription is already pending cancellation', { code: 400 });
   }
@@ -85,31 +100,28 @@ export default async ({ ctx, user, data }) => {
     return ctx.respond(`Unknown provider: ${provider}`, { code: 400 });
   }
 
-  // Cancel at period end via the provider
+  // The provider's own word decides how the plan ends, for the record can be an event behind
+  let live;
   try {
-    await providerModule.cancelAtPeriodEnd({ resourceId, uid, subscription, ctx });
-  } catch (e) {
-    // A suspended subscription the provider says is GONE is a dead record on our side
-    // alone: reset it directly so the user can re-subscribe. Any other failure must
-    // write NOTHING, or a network blip would fabricate a cancellation.
-    if (subscription.status === 'suspended' && isAlreadyGone(e)) {
-      ctx.log(`Provider reports the suspended subscription is already gone (${redactTextForLog(e.message)}), resetting directly`);
-      const admin = ctx.omega.firebase.admin;
+    const standing = await liveStanding(provider, resourceId, { admin: omega.firebase.admin, ctx, config: omega.config }, { withTerm: true });
 
-      await mergeExisting(admin.firestore().doc(`users/${uid}`), {
-        subscription: {
-          status: 'cancelled',
-          product: account.FREE_PLAN,
-          cancellation: { pending: false, date: stamp() },
-        },
-      });
+    // Over there, so the record is a dead one on our side alone. A number the provider does not
+    // know says so of a suspended plan only: of a running one it can be the wrong key
+    if (standing ? standing.status === 'cancelled' : subscription.status === 'suspended') {
+      ctx.log(`Provider ${provider} says that sub=${resourceId} is ${standing ? 'over' : 'not there'}, resetting directly`);
+      await writeEnded({ omega, uid, subscription });
+      ctx.log(`Directly cancelled the ${subscription.status} subscription for uid=${uid}`);
 
-      ctx.log(`Directly cancelled suspended subscription for uid=${uid}`);
-      return ctx.respond({ success: true });
+      return ctx.respond({ success: true, ended: true });
     }
 
-    // The provider's own words stay in the logs — a client gets one neutral
-    // sentence, never an SDK message naming our internals.
+    // Cancel via the provider. A running plan it does not know is refused here, by the provider
+    live = { ...subscription, ...standing };
+    await providerModule.cancelAtPeriodEnd({ resourceId, uid, subscription: live, ctx });
+  } catch (e) {
+    // Nothing is written, or a network blip would fabricate a cancellation. The provider's own
+    // words stay in the logs: a client gets one neutral sentence, never an SDK message naming
+    // our internals.
     ctx.error(`Failed to cancel subscription via ${provider}: uid=${uid}, sub=${resourceId}, error=${redactTextForLog(e.message)}`);
     return ctx.respond('We could not cancel your subscription right now. Please try again shortly.', { code: 500 });
   }
@@ -134,7 +146,28 @@ export default async ({ ctx, user, data }) => {
     ctx.log(`Stored cancellation request on payments-orders/${orderId}: reason=${data.reason}`);
   }
 
-  ctx.log(`Cancel ${trialing ? 'immediate (trialing)' : 'scheduled'}: uid=${uid}, provider=${provider}, sub=${resourceId}, reason=${data.reason}`);
+  const ended = endsNow(live);
 
-  return ctx.respond({ success: true });
+  ctx.log(`Cancel ${ended ? `immediate (${endsNow.why(live)})` : 'scheduled'}: uid=${uid}, provider=${provider}, sub=${resourceId}, reason=${data.reason}`);
+
+  return ctx.respond({ success: true, ended });
 };
+
+/**
+ * Write a plan that is over at its provider as over here: the user doc, back on basic, and its
+ * order in one batch, so that neither goes on calling it a plan that runs.
+ */
+async function writeEnded({ omega, uid, subscription }) {
+  const firestore = omega.firebase.admin.firestore();
+  const now = stamp();
+  const over = { status: 'cancelled', cancellation: { pending: false, date: now } };
+  const orderId = subscription.payment.orderId;
+
+  await mergeAllExisting([
+    { ref: firestore.doc(`users/${uid}`), data: { subscription: { ...over, product: account.FREE_PLAN } } },
+    ...(orderId ? [{
+      ref: firestore.doc(`payments-orders/${orderId}`),
+      data: { unified: over, metadata: { updated: now, updatedBy: { event: { name: 'payments/cancel', id: null } } } },
+    }] : []),
+  ]);
+}

@@ -5,7 +5,9 @@
  * forwarding, filtering, and the stop-on-failure bail are asserted from what
  * actually got spawned.
  */
-const { describe, test, mkTmp, ownEnv, applyEnv, captureConsole, stubModule } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, writeTree, ownEnv, applyEnv, captureConsole, stubModule, withOrigin } = require('@omega.js/devkit/test');
+const { CI_FLAGS } = require('@omega.js/devkit/ci');
+const { NO_REGISTRY } = require('@omega.js/devkit/test/loopback-registry');
 const { recordTools, NO_RECORDED_TOOLS } = require('@omega.js/devkit/test/recorded-tools');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -325,6 +327,46 @@ function addCustomTarget(brand, name, scripts = {}) {
   const configPath = path.join(brand, 'config', 'omega.json5');
   fs.writeFileSync(configPath, fs.readFileSync(configPath, 'utf8').replace('targets: {', `targets: { ${name}: { type: 'custom' },`));
   jetpack.write(path.join(brand, 'targets', name, 'package.json'), JSON.stringify({ name, private: true, scripts }));
+}
+
+// ─── A website deploy that writes at GitHub ──────────────────────────────────
+
+/** The fake website framework's `omega` with the real check of a deploy: devkit's own, the real sender its one step. */
+const CHECKING_BIN = `#!/usr/bin/env node
+const { runDeployPrecheck } = require(${JSON.stringify(require.resolve('@omega.js/devkit/deploy-precheck'))});
+const { publishTargetSecrets } = require(${JSON.stringify(require.resolve('@omega.js/devkit/target-secrets'))});
+const logger = { log: console.log, warn: console.log, error: console.log };
+runDeployPrecheck({
+  projectDir: process.cwd(), framework: '@omega.js/web', options: {}, logger,
+  steps: [{ name: 'push-secrets', fatal: true, run: ({ projectDir, env }) => publishTargetSecrets({ targetDir: projectDir, target: 'web', logger, env }) }],
+});
+`;
+
+// What `gh secret list` and `gh secret delete` do at a repo that keeps its secrets in the file beside it
+const KEEPING_GH = `#!/usr/bin/env node
+const fs = require('node:fs');
+const file = require('node:path').join(__dirname, 'held.json');
+const held = JSON.parse(fs.readFileSync(file, 'utf8'));
+const [, verb, name] = process.argv.slice(2);
+if (verb === 'delete') fs.writeFileSync(file, JSON.stringify(held.filter((one) => one !== name)));
+else process.stdout.write(JSON.stringify(held.map((one) => ({ name: one }))));
+`;
+
+/**
+ * GitHub for more than one deploy: its repo holds these secrets, and one that is deleted is gone from the next list.
+ * @param {string[]} names
+ * @returns {{ gh: object, held: function(): string[] }} `gh` as `deployEnv` takes it, and the names it holds now
+ */
+function keepingGh(names) {
+  const root = writeTree({ 'gh.js': KEEPING_GH, 'held.json': JSON.stringify(names) }, 'mgr-deploy-gh-');
+  const program = path.join(root, 'gh.js');
+  fs.chmodSync(program, 0o755);
+
+  return {
+    // `set` reads the value it is sent, or a sender still writing would fail
+    gh: { 'secret list': { runs: program }, 'secret delete': { runs: program }, 'secret set': { stdin: true } },
+    held: () => JSON.parse(fs.readFileSync(path.join(root, 'held.json'), 'utf8')),
+  };
 }
 
 // A stepped-aside summary row: its name, a colon, then a reason.
@@ -1010,15 +1052,37 @@ describe('deploy-command', () => {
   // What GitHub lists of the repo's secrets, which its runner deploys with
   const HELD = { 'secret list': { stdout: JSON.stringify([{ name: 'OMEGA_ADMIN_KEY' }, { name: 'OMEGA_EDGE_KEY' }]) } };
 
-  test('a computer whose .env lacks the edge key that GitHub holds deploys nothing: it names the manage that brings the key, and how a brand with no key drops it', { skip: NO_RECORDED_TOOLS }, async (t) => {
+  // No command of omega takes that key away while the backend asks for it, so by hand is the one way
+  const BY_HAND = 'gh secret delete OMEGA_EDGE_KEY --repo Fixture-Org/fixture-brand-omega';
+
+  test('a computer whose .env lacks the edge key that GitHub holds deploys nothing: one line names the manage that brings the key, and how a brand that is to have none drops it by hand', { skip: NO_RECORDED_TOOLS }, async (t) => {
     const { brand, env } = stageKeyedBrand(t, { keys: '', sent: KEYS[0], gh: HELD });
 
-    const { code, printed } = await runCapturingLog(t, brand, { env });
+    const { code, lines, printed } = await runCapturingLog(t, brand, { env });
 
     assert.strictEqual(code, 1, printed);
-    assert.ok(printed.includes('npx omega manage'), printed);
-    assert.ok(printed.includes('gh secret delete OMEGA_EDGE_KEY --repo Fixture-Org/fixture-brand-omega'), printed);
+    assert.strictEqual(lines.filter((line) => line.includes('npx omega manage') && line.includes(BY_HAND)).length, 1, printed);
     assert.deepStrictEqual(readSequence(brand), []);
+  });
+
+  // The website's real check deletes old keys at GitHub, and that list is all the backend's deploy can stop on
+  test('a website deploy from that computer takes the other old key away and leaves the edge key, so the backend deploy after it still stops', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const { gh, held } = keepingGh(['OLD_KEY', 'OMEGA_EDGE_KEY']);
+    const { brand, env: own } = stageKeyedBrand(t, { keys: '', sent: KEYS[0], gh });
+    const env = { ...own, ...NO_REGISTRY };
+    for (const flag of CI_FLAGS) delete env[flag];
+    // A folder with no git of its own keeps every key
+    withOrigin(brand, 'https://github.com/Fixture-Org/fixture-brand-omega.git');
+    fs.writeFileSync(path.join(brand, 'node_modules', '@omega.js/web', 'bin.js'), CHECKING_BIN);
+
+    assert.strictEqual(await runDeployCommand(brand, { env, target: 'web' }), undefined);
+    assert.deepStrictEqual(held(), ['OMEGA_EDGE_KEY']);
+
+    const { code, lines, printed } = await runCapturingLog(t, brand, { env, target: 'backend' });
+
+    assert.strictEqual(code, 1, printed);
+    assert.strictEqual(lines.filter((line) => line.includes('OMEGA_EDGE_KEY') && line.includes('Fixture-Org/fixture-brand-omega')).length, 1, printed);
+    assert.deepStrictEqual(readCalls(brand), [], 'no backend was deployed');
   });
 
   for (const [which, { gh = HELD, options, config = ['', ''] }] of Object.entries({
@@ -1077,6 +1141,39 @@ describe('deploy-command', () => {
     assert.strictEqual(code, undefined, printed);
     assert.strictEqual(asked(), 0);
     assert.deepStrictEqual(readCalls(brand).map((call) => call.name), ['web']);
+  });
+
+  describe('a brand with a Firebase backend and a server of its own, whose zone sends no key', () => {
+    /** That brand, its second backend `server`, whose own deploy leaves `shipped.txt` in its folder. */
+    function stageWithServer(t) {
+      const staged = stageKeyedBrand(t);
+      const configPath = path.join(staged.brand, 'config', 'omega.json5');
+      fs.writeFileSync(configPath, fs.readFileSync(configPath, 'utf8').replace('backend: { type: \'backend\' }', 'backend: { type: \'backend\', projectType: \'firebase\' }, server: { type: \'backend\', projectType: \'custom\' }'));
+      jetpack.write(path.join(staged.brand, 'targets', 'server', 'package.json'), JSON.stringify({
+        name: 'server', private: true, dependencies: { '@omega.js/backend': '*' }, scripts: { deploy: 'node -e "require(\'fs\').writeFileSync(\'shipped.txt\', \'\')"' },
+      }));
+      return staged;
+    }
+
+    test('a deploy of the server alone closes no API: Cloudflare is asked nothing, and the server ships', async (t) => {
+      const { brand, env, asked } = stageWithServer(t);
+
+      const { code, printed } = await runCapturingLog(t, brand, { env, target: 'server' });
+
+      assert.strictEqual(code, undefined, printed);
+      assert.strictEqual(asked(), 0);
+      assert.ok(fs.existsSync(path.join(brand, 'targets', 'server', 'shipped.txt')), printed);
+    });
+
+    test('a deploy of the Firebase one would close it, so it ends first', async (t) => {
+      const { brand, env } = stageWithServer(t);
+
+      const { code, lines, printed } = await runCapturingLog(t, brand, { env, target: 'backend' });
+
+      assert.strictEqual(code, 1, printed);
+      assert.strictEqual(lines.filter((line) => line.includes(CLOSES)).length, 1, printed);
+      assert.deepStrictEqual(readSequence(brand), []);
+    });
   });
 
   // ─── Units ───────────────────────────────────────────────────────────────────

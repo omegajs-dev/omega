@@ -8,7 +8,7 @@
 const { stripVTControlCharacters } = require('node:util');
 const { ownEnv, captureConsole } = require('@omega.js/devkit/test');
 const { DEFAULTS, OPERATIONS, templateObject } = require('../../src/config.js');
-const { loadBrand } = require('../../src/lib/brand.js');
+const { loadBrand, discoverTargets } = require('../../src/lib/brand.js');
 const { RunSummary } = require('../../src/lib/run-summary.js');
 const service = require('../../src/services/edge/index.js');
 const { CloudflareAPI } = require('../../src/services/edge/lib/cloudflare-api.js');
@@ -351,14 +351,16 @@ function handlerContext(config, api, extra = {}) {
   };
 }
 
-/** The whole edge service, setup included, over every operation in order. */
+/** The whole edge service, setup included, over every operation in order, with the targets the brand root has folders of. */
 function runService(config, api, options = {}, brandRoot = tmpRoot(), operations = OPERATIONS.edge) {
+  const targets = discoverTargets(brandRoot, { env: options.env });
+
   return service.run({
     brandId: config.brand?.id || 'fixture-brand',
     brandRoot,
     brandConfig: config,
-    brand: { id: config.brand?.id, config, enabledTargets: Object.keys(config.targets || {}), targets: [] },
-    targets: [],
+    brand: { id: config.brand?.id, config, enabledTargets: Object.keys(config.targets || {}), targets },
+    targets,
     operations,
     options,
     serviceData: {},

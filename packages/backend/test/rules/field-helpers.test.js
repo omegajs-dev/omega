@@ -14,7 +14,7 @@ const { compiledWith, environment } = require('../lib/_environment.js');
 const { describe, test } = require('@omega.js/backend/test');
 
 const UID = 'field-helpers-user';
-const EMAIL = `${UID}@test.com`;
+const EMAIL = `${UID}@example.com`;
 
 const PROBE_RULES = [
   '    match /probe-creating/{id} {',
@@ -185,7 +185,7 @@ describe('Firestore rules: the framework field helpers on create and on update',
 
     try {
       // The signup nobody proved: same address, no verification.
-      const claimed = 'claimed@test.com';
+      const claimed = 'claimed@example.com';
       const unverified = env.authenticatedContext('is-user-unverified', { email: claimed }).firestore();
       await assertFails(unverified.doc(`probe-is-user/${claimed}`).set({ a: 1 }));
 
@@ -222,7 +222,7 @@ describe('Firestore rules: the framework field helpers on create and on update',
       // A token carrying the claim passes, with no user document at all,
       // and on the caller's very first request (no billed read either).
       const verifiedUid = 'field-helpers-verified';
-      const verified = env.authenticatedContext(verifiedUid, { email: 'verified@test.com', email_verified: true }).firestore();
+      const verified = env.authenticatedContext(verifiedUid, { email: 'verified@example.com', email_verified: true }).firestore();
       await assertSucceeds(verified.doc('probe-email-verified/token').set({ a: 1 }));
 
       // …and a signed-out caller carries no token to read.

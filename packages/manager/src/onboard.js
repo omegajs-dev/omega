@@ -20,7 +20,7 @@ const { missingMachineTools, machineToolLine } = require('@omega.js/devkit/machi
 const { TARGETS, TARGET_TYPE_ROWS, targetEntries, resolveCompany, deriveBundleIdPrefix, sourceRepo, repoDrift, getAtPath, deepMerge, defaultAddressReason } = require('@omega.js/config');
 
 const { DEFAULTS } = require('./config.js');
-const { resolveBrandRoot, loadBrand } = require('./lib/brand.js');
+const { resolveBrandRoot, loadBrand, toolTargets } = require('./lib/brand.js');
 const { askCompanyId, validateCompanyId } = require('./lib/company-question.js');
 const { buildScaffoldPlan, applyScaffoldPlan, printPlanResults, targetSeeds, BUNDLE_ID_PREFIX } = require('./lib/scaffold.js');
 const { isTemplateCopy } = require('./lib/template-marker.js');
@@ -203,7 +203,7 @@ function inheritedAdmins(inherited, companyConfig) {
 }
 
 /**
- * The --admins flag ('a@x.com,b@x.com', or an array) as the brand's own
+ * The --admins flag ('a@example.com,b@example.com', or an array) as the brand's own
  * account list, each managed as the wizard's defaults manage one.
  *
  * @param {string|string[]} value - The flag value
@@ -213,7 +213,7 @@ function parseAdminsFlag(value) {
   const emails = (Array.isArray(value) ? value : String(value).split(',')).map((email) => String(email).trim()).filter(Boolean);
   const invalid = emails.filter((email) => !isAdminEmail(email));
   if (emails.length === 0 || invalid.length > 0) {
-    throw new Error(`Invalid --admins${invalid.length > 0 ? ` (${invalid.join(', ')})` : ''}: pass account emails, comma-separated (--admins=a@acme.com,b@acme.com)`);
+    throw new Error(`Invalid --admins${invalid.length > 0 ? ` (${invalid.join(', ')})` : ''}: pass account emails, comma-separated (--admins=a@example.com,b@example.com)`);
   }
 
   return emails.map((email) => ({ email, account: true, marketing: true }));
@@ -576,7 +576,7 @@ async function addTargets(brandRoot, answers, options, interactive) {
       ...targetSeeds({ ...answers, targets: added, bundleIdPrefix: bundleIdPrefixFor(company, answers.url) }, config),
     });
   }
-  warnMissingTools([...answers.targets, ...added], options);
+  warnMissingTools(toolTargets(brandRoot, [...answers.targets, ...added], { env: options.env }), options);
 
   return added;
 }

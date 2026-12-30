@@ -1,6 +1,6 @@
 /**
- * A real campaign, sent through SendGrid to omega's own test address, and the clear that leaves
- * nothing of it there.
+ * A real campaign, sent through SendGrid to the made-up address of a testing run, which is
+ * nobody's, and the clear that leaves nothing of it there.
  *
  * The clear runs here on the harness's fake of the clouds. The live cases run it on the real
  * account, on the extended lane alone: the run's brand sends under the live brand's id, so its
@@ -53,7 +53,7 @@ describe('The clear of what a live campaign leaves', () => {
   });
 });
 
-describe('A live campaign', { skip: process.env.TEST_EXTENDED_MODE ? false : 'TEST_EXTENDED_MODE not set (sends one real email through SendGrid)' }, () => {
+describe('A live campaign', { skip: process.env.TEST_EXTENDED_MODE ? false : 'TEST_EXTENDED_MODE not set (sends one real campaign through SendGrid, to nobody)' }, () => {
   const sendgrid = providerModule('sendgrid');
 
   test('one a cut-off run never sent is gone after the clear', async (t) => {
@@ -70,7 +70,7 @@ describe('A live campaign', { skip: process.env.TEST_EXTENDED_MODE ? false : 'TE
     assert.strictEqual(await sendgrid.getSingleSend(left.id), null);
   });
 
-  test('one sent now goes out, and nothing of it stays', { timeout: SUITE_TIMEOUT }, async (t) => {
+  test('one sent now is triggered with nobody in its group, and nothing of it stays', { timeout: SUITE_TIMEOUT }, async (t) => {
     const { config } = await emulator();
     const { ctx } = ownContext(stagedOmegaWith(config, (staged) => { staged.brand.id = LIVE_BRAND_ID; }));
 
@@ -98,7 +98,7 @@ describe('A live campaign', { skip: process.env.TEST_EXTENDED_MODE ? false : 'TE
         },
       },
       providers: ['campaigns'],
-      // The library holds a testing run to the test address by itself: this is the second lock
+      // The library holds a testing run to the made-up address by itself: this is the second lock
       test: true,
       sendAt: 'now',
     });

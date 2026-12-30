@@ -11,11 +11,12 @@
 const { randomBytes } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 const chalk = require('chalk').default;
-const { accessTitle } = require('@omega.js/config');
+const { accessTitle, targetsOfType } = require('@omega.js/config');
 const { EDGE_KEY, EDGE_KEY_HEADER, VISITOR_HEADER, edgeKeys, canHaveEdgeKey, enforcesEdgeKey } = require('@omega.js/config/edge-key');
+const { hideKey } = require('@omega.js/devkit/hide-key');
+const { toolTargets } = require('../../../lib/brand.js');
 const { writeEnvValue, envHome } = require('../../../lib/env-secret.js');
 const { dryRunPlan } = require('../../../lib/run-gates.js');
-const { hideKey } = require('../../../lib/webhook-key.js');
 const { zoneTlsCoverage } = require('../../cloud/ensure/hosting.js');
 const { REQUEST_PHASE, RULE_NAME, ruleFor, zoneFault, outOfTheBrand, isBehindCloudflare, readKeyRule, sendsOneOf } = require('../lib/edge-rule.js');
 const { readLiveKey, askAboutKey } = require('../lib/live-key.js');
@@ -73,6 +74,11 @@ function hidingValues(context, secrets) {
   return { ...context, cloudflareApi: { makeRequest } };
 }
 
+/** Whether a backend of this brand, its folder here or not, turns away who brings no key once it holds one. */
+function canClose({ brandConfig, brandRoot, options = {} }) {
+  return enforcesEdgeKey(brandConfig, toolTargets(brandRoot, targetsOfType(brandConfig, 'backend'), { env: options.env }));
+}
+
 /** What a brand is told whose `.env` holds a key while its API is not behind Cloudflare. */
 async function closingDeploy(context, host) {
   const { brandConfig, cloudflareApi, zoneDomain } = context;
@@ -101,8 +107,8 @@ async function closingDeploy(context, host) {
  * @param {object} own - What the live backend answered about that key
  * @returns {string|undefined} Undefined when it may
  */
-function keptKey({ brandConfig }, held, own) {
-  if (!enforcesEdgeKey(brandConfig)) return undefined;
+function keptKey(context, held, own) {
+  if (!canClose(context)) return undefined;
 
   if (!held) {
     return `The live backend holds a key that is neither in the .env nor in omega's rule at Cloudflare, so nothing is written: copy the ${EDGE_KEY} line from the computer that has it`;
@@ -136,7 +142,7 @@ async function makePair(context) {
   // A backend that holds a key turns away whoever does not come through Cloudflare, so a brand
   // gets none before its visitors do
   if (!await isBehindCloudflare(context, host)) {
-    return held && enforcesEdgeKey(brandConfig)
+    return held && canClose(context)
       ? { warning: await closingDeploy(context, host) }
       : { note: `No edge key: the DNS record of ${host} is not behind Cloudflare` };
   }
@@ -154,7 +160,7 @@ async function makePair(context) {
 
   if (live.answered && live.edgeKey === undefined) {
     // `omega deploy` refuses a key that the zone does not send, so it has to go first
-    return { warning: held && enforcesEdgeKey(brandConfig) && !sendsOneOf(current, host, keys)
+    return { warning: held && canClose(context) && !sendsOneOf(current, host, keys)
       ? `The live backend is older than this rule, and a deploy with ${EDGE_KEY} would close the API to everybody: take ${EDGE_KEY} ${outOfTheBrand(brandConfig)}, then run npx omega deploy --target=backend, then npx omega manage`
       : OLDER_BACKEND };
   }

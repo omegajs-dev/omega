@@ -271,6 +271,23 @@ describe('firebase-api', () => {
     assert.strictEqual(await waited(() => nextRun.getFirestoreDatabase('fixture-proj')), GOOGLE_LIMIT_MS);
   });
 
+  // ─── The sign-in settings ────────────────────────────────────────────────────
+  for (const [what, config, fields, mask] of [
+    ['with no field named the top keys of what is sent', { signIn: { email: { enabled: true } }, autodeleteAnonymousUsers: true }, undefined, 'signIn,autodeleteAnonymousUsers'],
+    ['the one field that is named, however deep it stands', { client: { permissions: { disabledUserDeletion: true } } }, ['client.permissions.disabledUserDeletion'], 'client.permissions.disabledUserDeletion'],
+  ]) {
+    test(`updateIdentityConfig: Google writes what the mask names, ${what}`, async () => {
+      const api = stubbedApi(() => ({}));
+
+      await api.updateIdentityConfig('fixture-proj', config, fields);
+
+      const [{ method, url, body }, ...more] = api.calls;
+      const { pathname, searchParams } = new URL(url);
+      assert.deepStrictEqual([method, pathname, searchParams.get('updateMask'), body], ['PATCH', '/v2/projects/fixture-proj/config', mask, config]);
+      assert.deepStrictEqual(more, []);
+    });
+  }
+
   // ─── A read of what may not be there ─────────────────────────────────────────
   for (const [read, { absent, asked = [] }] of Object.entries(READS)) {
     test(`${read}: a read Google refuses says the thing is not there, and one it does not answer throws`, async () => {

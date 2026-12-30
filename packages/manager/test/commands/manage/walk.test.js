@@ -9,13 +9,14 @@ const { describe, test, mkTmp, writeTree, ownEnv, applyEnv, changedEnvNames, cap
 const opener = require('@omega.js/devkit/open');
 const { recordTools, NO_RECORDED_TOOLS } = require('@omega.js/devkit/test/recorded-tools');
 const { replaceEnv } = require('@omega.js/devkit/test/replace-env');
+const { generateKeyPairSync } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { parseEnv, stripVTControlCharacters } = require('node:util');
 
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const { CI_FLAGS } = require('@omega.js/devkit/ci');
-const { generatedEnvKeys, googleScopes, recordBrand } = require('@omega.js/config');
+const { generatedEnvKeys, googleScopes, recordBrand, serializeEnv } = require('@omega.js/config');
 
 // The machine registry is per-machine state: this file's fixtures write into a
 // temp home, never the developer's ~/.omega.
@@ -24,7 +25,7 @@ require('../../lib/machine-floor.js');
 const { resolveBrandRoot, loadBrand, discoverTargets } = require('../../../src/lib/brand.js');
 const { runManage } = require('../../../src/manage.js');
 const { CONSENT_REQUIRED } = require('../../../src/lib/google-auth.js');
-const { SERVICE_ORDER, BOOT_SERVICES } = require('../../../src/config.js');
+const { SERVICE_ORDER, BOOT_SERVICES, DEFAULTS } = require('../../../src/config.js');
 const manageCommand = require('../../../src/commands/manage.js');
 const attachLogFile = require('@omega.js/devkit/attach-log-file');
 const { throughWaits } = require('../../lib/cloud-fixture.js');
@@ -213,9 +214,10 @@ function stageRepoBrand(target, config = '') {
 
 /**
  * A signed-in `gh` that shows the source repo of stageRepoBrand() as it should be, and takes each secret.
- * Its env is a developer's machine on every computer: a CI runner has the keys already, so no walk sends them there.
+ * Its env is a developer's machine on every computer, with no key of omega's own: a CI runner has the keys already, so
+ * no walk sends them there. `held` names the secrets the repo has.
  */
-function signedInGh() {
+function signedInGh(held = []) {
   const signedIn = { stdout: 'HTTP/2.0 200 OK\r\nContent-Type: application/json; charset=utf-8\r\n\r\n{"login":"fixture-user"}\n' };
   const repo = { full_name: SOURCE, private: true, homepage: '', description: 'A fixture brand' };
 
@@ -225,12 +227,53 @@ function signedInGh() {
       'api -i': signedIn,
       'api --include': signedIn,
       [`api repos/${SOURCE}`]: { stdout: `${JSON.stringify(repo)}\n` },
+      'secret list': { stdout: JSON.stringify(held.map((name) => ({ name }))) },
       // It reads the value it is sent, or a sender still writing would fail
       'secret set': { stdin: true },
     },
   });
 
-  return { env: { ...ownEnv(CI_FLAGS), PATH }, ran };
+  return { env: { ...ownEnv([...CI_FLAGS, ...Object.keys(generatedEnvKeys()), 'OMEGA_EDGE_KEY']), PATH }, ran };
+}
+
+const PROJECT = 'fixture-live';
+const ANALYTICS = 'https://analyticsadmin.googleapis.com';
+const STREAM = 'properties/1/dataStreams/1';
+
+/**
+ * Google and the brand's API, as the real `analytics` and `account` steps of a brand with one backend ask them: its
+ * stream is all the step wants of it, nobody has an account, and no backend is live to make one.
+ */
+const GOOGLE = Object.fromEntries(Object.entries({
+  [`${ANALYTICS}/v1beta/properties/1`]: { name: 'properties/1' },
+  [`${ANALYTICS}/v1beta/properties/1/dataStreams`]: { dataStreams: [{ name: STREAM, type: 'WEB_DATA_STREAM', displayName: 'Fixture Brand - Backend', webStreamData: { defaultUri: 'https://api.fixture-brand.test', measurementId: 'G-MADEUP' } }] },
+  [`${ANALYTICS}/v1alpha/${STREAM}/enhancedMeasurementSettings`]: DEFAULTS.analytics.providers.google.enhancedMeasurement,
+  [`${ANALYTICS}/v1beta/${STREAM}/measurementProtocolSecrets`]: { measurementProtocolSecrets: [{ name: `${STREAM}/measurementProtocolSecrets/1`, displayName: 'Secret', secretValue: 'madeupstreamsecret' }] },
+  [`${ANALYTICS}/v1beta/properties/1/firebaseLinks`]: { firebaseLinks: [{ name: 'properties/1/firebaseLinks/1', project: `projects/${PROJECT}` }] },
+  'https://oauth2.googleapis.com/token': { access_token: 'made-up-token', expires_in: 3600 },
+  [`https://identitytoolkit.googleapis.com/v1/projects/${PROJECT}/accounts:lookup`]: {},
+  [`https://firestore.googleapis.com/v1/projects/${PROJECT}/databases/(default)/documents:runQuery`]: [],
+}).map(([url, body]) => [url, { status: 200, body }]).concat([['https://api.fixture-brand.test/omega/admin/users', 404]]));
+
+// The `company/` folder of a company that is signed in at Google and shares one key, for companyMachine()
+const COMPANY_SIGNED_IN = {
+  'company/.env': 'GOOGLE_CLIENT_ID="made-up-id"\nGOOGLE_CLIENT_SECRET="made-up-secret"\nSHARED_KEY="made-up-shared"\n',
+  'company/.omega/auth/google-tokens.json': JSON.stringify({ access_token: 'made-up-token', refresh_token: 'made-up', expiry: Date.now() + 3_600_000, scopes: googleScopes() }),
+};
+
+/** Put a service account of the brand's project at its place, its key a real one, since the steps sign with it. */
+function writeServiceAccount(root) {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+  const file = path.join(root, '.omega', 'secrets', 'service-account.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ project_id: PROJECT, client_email: `suite@${PROJECT}.iam.gserviceaccount.com`, private_key: privateKey }));
+}
+
+/** Stub every service but these for the case <t>: each of the others would ask for keys of its own. */
+function walkOnly(t, services) {
+  for (const name of SERVICE_ORDER.filter((service) => !services.includes(service))) {
+    t.after(stubModule(require.resolve(`../../../src/services/${name}/index.js`), { run: async () => ({ status: 'success' }) }));
+  }
 }
 
 /** The services of the brand's one run file. */
@@ -770,10 +813,8 @@ require('node:fs').writeFileSync('held.json', JSON.stringify([process.env.${GA} 
     const root = stageRepoBrand('backend', "captcha: { providers: { recaptcha: { siteKey: 'made-up-site-key', domainsConfirmed: ['fixture-brand.test'] } } },");
     // What a backend's keys are not sent without
     fs.writeFileSync(path.join(root, '.env'), ['OMEGA_ADMIN_KEY', 'OMEGA_WEBHOOK_KEY', 'OMEGA_NAMESPACE', 'UNSUBSCRIBE_HMAC_KEY'].map((key) => `${key}="made-up"\n`).join(''));
-    // The other services would each ask for keys of their own: the order of the walk is what this is about
-    for (const name of SERVICE_ORDER.filter((service) => !['repo', 'captcha', 'disperse'].includes(service))) {
-      t.after(stubModule(require.resolve(`../../../src/services/${name}/index.js`), { run: async () => ({ status: 'success' }) }));
-    }
+    // The order of the walk is what this is about
+    walkOnly(t, ['repo', 'captcha', 'disperse']);
     // Google's answer to a check of a good secret with a token that is none
     t.mock.method(global, 'fetch', async () => Response.json({ success: false, 'error-codes': ['invalid-input-response'] }));
     t.mock.method(opener, 'openExternal', async () => true);
@@ -790,6 +831,75 @@ require('node:fs').writeFileSync('held.json', JSON.stringify([process.env.${GA} 
     assert.strictEqual(report.hasErrors, false);
     assert.strictEqual(report.results.disperse.status, 'success');
     assert.ok(ran().some((command) => command.startsWith(`gh secret set RECAPTCHA_SECRET_KEY --repo ${SOURCE}`)), ran().map((command) => command.split(' ').slice(0, 4).join(' ')).join('\n'));
+  });
+
+  // Its `.env` stays on the computer that made it, so the keys at GitHub are the only other copy
+  test('omega manage: a fresh copy of a brand, whose .env this very run makes, deletes no key GitHub holds, says why, and ends well', { skip: NO_RECORDED_TOOLS }, async (t) => {
+    const lines = captureConsole(t, ['log', 'warn', 'error']);
+    const root = stageRepoBrand('backend');
+    walkOnly(t, ['workspace', 'repo', 'disperse']);
+    const { env, ran } = signedInGh(['OPENAI_API_KEY', 'STRIPE_SECRET_KEY']);
+
+    const report = await runManage(root, { env: { ...env, OMEGA_NON_INTERACTIVE: '1' }, execFn: toolProbe() });
+
+    const made = Object.entries(parseEnv(fs.readFileSync(path.join(root, '.env'), 'utf8'))).filter(([, value]) => value).map(([name]) => name);
+    assert.deepStrictEqual(made.sort(), Object.keys(generatedEnvKeys()).sort(), 'the run made omega\'s own keys, and no other');
+    assert.deepStrictEqual(ran().filter((command) => command.startsWith('gh secret delete')), []);
+    assert.ok(lines.some((line) => ['.env', 'OPENAI_API_KEY', 'STRIPE_SECRET_KEY'].every((word) => line.includes(word))), lines.join('\n'));
+    assert.strictEqual(report.hasErrors, false);
+  });
+
+  // The first writes its key ahead of the send and the second behind it, for the next walk to find
+  for (const [service, key] of [['analytics', 'GOOGLE_ANALYTICS_SECRET_BACKEND'], ['account', 'ACCOUNT_PASSWORD_SEED']]) {
+    test(`omega manage, twice over a fresh copy of a brand of a company: the real ${service} step writes ${key} into the .env, and neither walk deletes a key GitHub holds`, { skip: NO_RECORDED_TOOLS }, async (t) => {
+      const lines = captureConsole(t, ['log', 'warn', 'error']);
+      const root = stageRepoBrand('backend', `company: { id: 'fixture-co' }, cloud: { provider: 'firebase', config: { projectId: '${PROJECT}' } }, analytics: { providers: { google: { propertyId: '1' } } },`);
+      const { env: own, ran } = signedInGh(['MY_OWN_KEY', 'SHARED_KEY']);
+      const { env } = companyMachine('{}', { base: own, files: COMPANY_SIGNED_IN });
+      // The cloud step brings it on the way
+      writeServiceAccount(root);
+      walkOnly(t, ['workspace', 'repo', service, 'disperse']);
+      t.mock.method(global, 'fetch', await liveSite(t, GOOGLE));
+
+      for (const walk of ['first', 'second']) {
+        const from = lines.length;
+        await runManage(root, { env: { ...env, OMEGA_NON_INTERACTIVE: '1' }, execFn: toolProbe(), continueOnError: true });
+
+        const said = lines.slice(from);
+        assert.deepStrictEqual(ran().filter((command) => command.startsWith('gh secret delete')), [], `the ${walk} walk`);
+        assert.ok(said.some((line) => line.includes('MY_OWN_KEY')), `the ${walk} walk names the key at stake:\n${said.join('\n')}`);
+      }
+
+      assert.ok(parseEnv(fs.readFileSync(path.join(root, '.env'), 'utf8'))[key], `the step wrote its key:\n${lines.join('\n')}`);
+    });
+  }
+
+  describe('a computer whose .env lacks the edge key and one other key that GitHub holds, with no Cloudflare token and no terminal', { skip: NO_RECORDED_TOOLS }, () => {
+    const VALUES = Object.fromEntries([...Object.keys(generatedEnvKeys()), 'MY_KEY'].map((name) => [name, `made-up-${name.toLowerCase()}`]));
+
+    /** `omega manage` there, whole or as `options` ask, over the services that have to do with the key: its report, what it deleted and each line. */
+    async function manageThere(t, options) {
+      const lines = captureConsole(t, ['log', 'warn', 'error']);
+      const root = stageRepoBrand('backend', "cloud: { provider: 'firebase', config: { projectId: 'fixture-live' } },");
+      fs.writeFileSync(path.join(root, '.env'), serializeEnv(VALUES));
+      walkOnly(t, ['repo', 'edge', 'disperse']);
+      const { env, ran } = signedInGh([...Object.keys(VALUES), 'OLD_KEY', 'OMEGA_EDGE_KEY']);
+
+      const report = await runManage(root, { ...options, env: { ...env, OMEGA_NON_INTERACTIVE: '1' }, execFn: toolProbe() });
+      return { report, lines, deleted: ran().filter((command) => command.startsWith('gh secret delete ')) };
+    }
+
+    for (const [which, options] of [['a whole omega manage', {}], ['omega manage --service=disperse', { service: 'disperse' }]]) {
+      test(`${which} leaves the edge key at GitHub, says how to drop it by hand, deletes the other one, and shows no value`, async (t) => {
+        const { report, lines, deleted } = await manageThere(t, options);
+
+        assert.ok(['skipped', undefined].includes(report.results.edge?.status), 'the edge step brought no key');
+        assert.deepStrictEqual(deleted, [`gh secret delete OLD_KEY --repo ${SOURCE}`]);
+        assert.ok(lines.some((line) => line.includes(`gh secret delete OMEGA_EDGE_KEY --repo ${SOURCE}`)), lines.join('\n'));
+        assert.deepStrictEqual(Object.values(VALUES).filter((value) => lines.some((line) => line.includes(value))), []);
+        assert.strictEqual(report.hasErrors, false);
+      });
+    }
   });
 
   test('runManage: an unknown lane throws instead of silently walking everything', async () => {
@@ -882,6 +992,25 @@ require('node:fs').writeFileSync('held.json', JSON.stringify([process.env.${GA} 
     assert.strictEqual(output.split(line).length - 1, 1, `the line prints once: ${output}`);
     assert.strictEqual(Object.keys(report.results).pop(), SERVICE_ORDER.at(-1), 'the walk ran on to the last service');
   });
+
+  for (const [which, targets, files, named] of [
+    ['one backend of each kind, no folder of either made yet,', "api: { type: 'backend' }, server: { type: 'backend', projectType: 'custom' }", {}, ['api: java', 'api: firebase']],
+    ['a backend that its own file makes a server', "api: { type: 'backend' }", { 'targets/api/config/omega.json5': "{ projectType: 'custom' }" }, []],
+  ]) {
+    test(`omega manage: with no machine tool here, a brand with ${which} is told of ${named.length > 0 ? 'Java and the Firebase CLI for the Firebase one alone' : 'none'}`, async (t) => {
+      const root = writeTree({
+        'config/omega.json5': `{ brand: { id: 'fixture-brand', name: 'Fixture' }, targets: { ${targets} } }`,
+        ...files,
+      }, 'omega-manager-tools-');
+      const lines = captureConsole(t, ['log', 'warn', 'error']);
+
+      // The service that steps aside at once: the tools are named ahead of every one
+      await runManage(root, { service: 'migrations', execFn: toolProbe('java', 'firebase') });
+
+      const told = lines.map((line) => /(\S+) is not installed \(the (\S+) target needs it/.exec(line)).filter(Boolean);
+      assert.deepStrictEqual(told.map(([, tool, target]) => `${target}: ${tool}`), named, lines.join('\n'));
+    });
+  }
 
   // membership is a fact of the brand, so the header states it on EVERY
   // run: the id and where the company is, or that there is none.

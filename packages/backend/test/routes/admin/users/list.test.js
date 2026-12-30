@@ -159,6 +159,22 @@ describe('GET /admin/users: one account', () => {
     assert.deepStrictEqual(await changed(), []);
   });
 
+  test('each row of the list says whether a payment service charges for the plan, and one given by hand is not charged', async (t) => {
+    const created = { created: { timestamp: '2026-01-14T12:00:00.000Z', timestampUNIX: 1768392000 } };
+    const premium = { product: { id: 'premium', name: 'Premium' }, status: 'active' };
+    const { ask } = await ownBackend(t, {
+      docs: {
+        ...ADMIN.docs,
+        'users/ada': { auth: { uid: 'ada', email: EMAIL }, subscription: { ...premium, payment: { provider: 'test', resourceId: 'sub_1' } }, metadata: created },
+        'users/grace': { auth: { uid: 'grace', email: 'grace@omegajs-test.dev' }, subscription: premium, metadata: created },
+      },
+    });
+
+    const { users } = answered(await ask({ path: '/omega/admin/users', key: ADMIN.key }));
+
+    assert.deepStrictEqual(Object.fromEntries(users.map(({ uid, charged }) => [uid, charged])), { ada: true, grace: false });
+  });
+
   test('its API key and the tokens of its connected accounts are in no answer, the list\'s and a search\'s included', async (t) => {
     const { users } = await backendOf(t);
 

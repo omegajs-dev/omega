@@ -26,6 +26,8 @@
 | The slow work of a sign-up, part by part | `src/omega/libraries/signup/`, run by `src/omega/events/firestore/users-signups/on-write.js` |
 | Background jobs: their start (`ctx.jobs`), their run and their end | `src/omega/services/jobs.js`, `src/omega/libraries/background-job.js`, run by `src/omega/events/firestore/background-jobs/on-write.js` |
 | The search for a person's documents | `src/omega/libraries/person/records.js` |
+| Whether an account may end, the one list of checks | `src/omega/libraries/person/may-end.js` |
+| How a plan stands at its payment service now | `src/omega/libraries/payment/live-subscription.js` |
 | The deletion of what a gone account left | `src/omega/libraries/person/erase.js`, run by `src/omega/events/firestore/users-deletions/on-write.js`. Its job and the goodbye: `deletion-job.js` and `goodbye.js` beside it |
 | The copy of a person's data | `src/omega/libraries/person/copy.js`, run by `src/omega/jobs/data-copy.js`. Its nightly start and its end: `src/omega/events/cron/daily/data-requests.js` |
 | A person's files, and the link to one | `src/omega/libraries/person/files.js` |
@@ -46,6 +48,7 @@
 | Intent creation | `src/omega/routes/payments/intent/post.js` |
 | Webhook ingestion | `src/omega/routes/payments/webhook/post.js` |
 | Webhook processing (on-write) | `src/omega/events/firestore/payments-webhooks/on-write.js` |
+| The report of a payment for an account that is turned off | `src/omega/events/firestore/payments-webhooks/report-turned-off.js` |
 | Payment analytics | `src/omega/events/firestore/payments-webhooks/analytics.js` |
 | Transition detection | `src/omega/events/firestore/payments-webhooks/transitions/index.js` |
 | Payment provider libraries | `src/omega/libraries/payment/providers/` |

@@ -3,9 +3,9 @@
  * staleness guard and the outcome's conversion. They live outside the schedule's
  * folder, whose every file the cron runner runs as a job.
  */
-// The payment webhook's analytics module owns what "still inside the trial" means;
-// this sweep reports the outcomes that webhook never sees, so both read one predicate
-const { isInsideTrial } = require('../../firestore/payments-webhooks/analytics.js');
+// This sweep reports the outcomes the payment webhook never sees, so both read one
+// predicate for "still inside the trial"
+const isTrialing = require('../../../routes/payments/cancel/_is-trialing.js');
 const { currencyOf, decimalOf } = require('../../../libraries/payment/money.js');
 
 /**
@@ -35,7 +35,7 @@ function isNewerThanSweep(freshStampUNIX, sweepReadUNIX) {
  * @returns {{ event: string, eventId: string, params: object }|null}
  */
 function resolveTrialOutcomeConversion(sub, outcome) {
-  if (!isInsideTrial(sub)) {
+  if (!isTrialing(sub)) {
     return null;
   }
 

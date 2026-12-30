@@ -27,8 +27,8 @@ const WRITING_NAME = /^(add|archive|authenticate|create|deactivate|delete|enable
 // Picks the address its client asks from then on, and asks nothing itself
 const NO_REQUEST = new Set(['setRegionUrl']);
 
-// Writes no client carries: a target's secrets to GitHub, a segment made in the browser, a message to the extension
-const OTHER_WRITES = new Set(['publishTargetSecrets', 'automateCreateSegment', 'send']);
+// Writes no client carries: a target's secrets to GitHub, old ones deleted there, a segment made in the browser, a message to the extension
+const OTHER_WRITES = new Set(['publishTargetSecrets', 'deleteActionsSecrets', 'automateCreateSegment', 'send']);
 
 // The word that makes a program write: `snapcraft register <name>`, `gcloud projects add-iam-policy-binding <project>`
 const WRITING_WORDS = new Set(['register', 'add-iam-policy-binding']);

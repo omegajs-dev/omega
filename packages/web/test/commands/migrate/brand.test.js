@@ -7,7 +7,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, mkTmp, writeTree } = require('@omega.js/web/test');
 const JSON5 = require('json5');
 const { loadConfig } = require('../../../dist/vendor/config/index.js');
 const { migrateTarget } = require('../../../dist/migrate/index.js');
@@ -115,6 +115,26 @@ describe('migrate-brand', () => {
     assert.strictEqual(backend.socials.twitter, 'sample', 'the backend never sees the site override');
     assert.strictEqual(backend.brand.url, 'https://realbrand.test');
     assert.strictEqual(web.brand.id, 'realbrand', 'and both still resolve one brand id');
+  });
+
+  test('migrateTarget in a brand: a converted website with a slot on a page has nothing due', () => {
+    const brand = writeTree({
+      'config/omega.json5': ROOT_CONFIG,
+      'targets/site/src/pages/index.md': [
+        '---',
+        'layout: blueprint/index',
+        'permalink: /',
+        '---',
+        '{% section "marketing/hero" %}',
+        'headline: "Hi"',
+        '{% slot demo_html %}<div>x</div>{% endslot %}',
+        '{% endsection %}',
+      ].join('\n'),
+    }, 'omega-migrate-slot-');
+
+    const { due, errors } = migrateTarget(path.join(brand, 'targets', 'site'), { brandRoot: brand, name: 'site' });
+
+    assert.deepStrictEqual({ due, errors }, { due: [], errors: [] });
   });
 
   test('migrateTarget outside a brand (no brandRoot) still writes its own config/omega.json5', () => {

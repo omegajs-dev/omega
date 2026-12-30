@@ -225,7 +225,7 @@ describe('Email validation', () => {
   });
 
   test('valid-custom-domain-passes', async () => {
-    const result = await validate('ian@somiibo.com');
+    const result = await validate('rachel.greene@acme.test');
 
     assert.strictEqual(result.valid, true, 'Custom domain should be valid');
     assert.strictEqual(result.checks.disposable.valid, true, 'Should pass disposable check');
@@ -233,7 +233,7 @@ describe('Email validation', () => {
 
   // --- Corporate / social-media domain checks ---
   test('corporate-meta-blocked', async () => {
-    const result = await validate('ian@meta.com');
+    const result = await validate('rachel.greene@meta.com');
 
     assert.strictEqual(result.valid, false, 'meta.com should be blocked');
     assert.strictEqual(result.checks.corporate.blocked, true, 'Should be flagged as blocked');
@@ -275,7 +275,7 @@ describe('Email validation', () => {
 
   test('corporate-can-be-skipped-via-checks-option', async () => {
     // Allow a caller to bypass the corporate check (e.g., during signup, where Meta employees are real users)
-    const result = await validate('ian@meta.com', { checks: ['format', 'disposable', 'localPart'] });
+    const result = await validate('rachel.greene@meta.com', { checks: ['format', 'disposable', 'localPart'] });
 
     assert.strictEqual(result.valid, true, 'Without corporate check, meta.com should pass');
     assert.strictEqual(result.checks.corporate, undefined, 'corporate should not run');

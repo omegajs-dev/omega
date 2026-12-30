@@ -106,7 +106,7 @@ await omega.auth.settled;
 
 // The account, always a `User`: signed out before that, and again the moment the session ends.
 omega.auth.user;
-//   → User: .authenticated .uid .email .plan .active .trialing .cancelling .everPaid .agreed,
+//   → User: .authenticated .uid .email .plan .active .trialing .cancelling .everPaid .charged .agreed,
 //     .roles, .subscription, ..., .profile { displayName, photoURL, emailVerified }
 
 // The same `User` for one question, once no sign-in is on its way to land. It never rejects.

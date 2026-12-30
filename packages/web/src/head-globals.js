@@ -7,6 +7,8 @@ const { composeBrandTokens, rampDeclarations } = require('@omega.js/devkit/brand
 const { ogLocale } = require('@omega.js/devkit/translate');
 const { applyStagger } = require('@omega.js/client/modules/reveal-stagger.js');
 const { paintIdentity } = require('@omega.js/client/modules/identity-paint.js');
+const { APPEARANCES, pickAppearance, followAppearance } = require('@omega.js/client/modules/appearance.js');
+const { scriptJson } = require('@omega.js/client/modules/script-json.js');
 const { installEarlyErrorBuffer } = require('@omega.js/monitoring/browser');
 
 /**
@@ -25,6 +27,13 @@ function registerHeadGlobals(eleventyConfig, { language }) {
   // The early script that draws the signed-in person, printed from its source for
   // the same reason.
   eleventyConfig.addGlobalData('identityPaint', String(paintIdentity));
+  // The rule for the look of a page, printed whole: the list of modes, then the two
+  // functions that read it.
+  eleventyConfig.addGlobalData('appearanceRule', [
+    `const APPEARANCES = ${scriptJson(APPEARANCES)};`,
+    String(pickAppearance),
+    String(followAppearance),
+  ].join('\n'));
   // The early-error buffer the head inlines when Sentry is on, printed from its
   // one home in the monitoring package, so it catches errors from before the
   // main script runs.

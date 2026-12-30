@@ -5,13 +5,12 @@
 // Libraries
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import { moneyText } from '@omega.js/client/modules/price-text.js';
-import { shuffle } from '@omega.js/client/modules/shuffle.js';
 import omega from '@omega.js/web/runtime';
 import { event } from '__main_assets__/js/libs/analytics.js';
 import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
 import { fetchOrders, refundableOrders, takeRefundRequest } from '../modules/orders.js';
+import { drawReasons } from '../modules/reasons.js';
 
-// Refund reasons (will be shuffled on each render)
 const REFUND_REASONS = [
   'Charged by mistake',
   'Not satisfied with the service',
@@ -32,7 +31,7 @@ let refundable = [];
 
 // Initialize refund section
 export async function init() {
-  populateRefundReasons();
+  drawReasons(document.getElementById('refund-reasons-container'), REFUND_REASONS, { name: 'refund_reason', isRequired: true });
   setupRefundForm();
 }
 
@@ -240,25 +239,6 @@ function setupRefundForm() {
       await offerRefundable(uid, fetchOrders(uid, { refresh: true }).catch(() => []));
     }
   });
-}
-
-// ─── Reasons ────────────────────────────────────────────────
-
-function populateRefundReasons() {
-  const $container = document.getElementById('refund-reasons-container');
-  if (!$container) {
-    return;
-  }
-
-  // 'Other' stays the last
-  const shuffled = [...shuffle(REFUND_REASONS.slice(0, -1)), REFUND_REASONS[REFUND_REASONS.length - 1]];
-
-  $container.innerHTML = shuffled.map((reason, i) => `
-    <div class="form-check mb-2">
-      <input class="form-check-input" type="radio" name="refund_reason" id="refund-reason-${i}" value="${omega.utilities.escapeHTML(reason)}" required>
-      <label class="form-check-label" for="refund-reason-${i}">${omega.utilities.escapeHTML(reason)}</label>
-    </div>
-  `).join('');
 }
 
 // ─── Tracking ───────────────────────────────────────────────

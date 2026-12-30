@@ -10,6 +10,9 @@
  * surfaces only `data.message`, so that 422 reads like any other validation failure.
  */
 
+// Stripe has the object, in the mode the key is not of: the key is wrong, and nothing is gone
+const OTHER_MODE = /a similar object exists in (live|test) mode/i;
+
 // `PayPal API <status>: <message>`, the one shape the PayPal client throws with.
 const PAYPAL_STATUS = /^PayPal API (\d{3})\b/;
 
@@ -20,7 +23,7 @@ const PAYPAL_STATUS = /^PayPal API (\d{3})\b/;
  * @returns {boolean}
  */
 module.exports = function isAlreadyGone(e) {
-  if (!e) {
+  if (!e || OTHER_MODE.test(e.message)) {
     return false;
   }
 

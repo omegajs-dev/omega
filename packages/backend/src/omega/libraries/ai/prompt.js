@@ -4,6 +4,7 @@
  * `normalizePrompt` reads the two `options.prompt` forms, for the normalize point and
  * every provider. `loadContent` reads a prompt file and fills its placeholders, for the
  * normalize point alone: filled twice, a user's own text would be read as a template.
+ * `stringifyContent` reads the text of a turn, for all of them and the check of a text.
  */
 const jetpack = require('fs-jetpack');
 const _ = require('lodash');
@@ -70,8 +71,22 @@ function loadContent(input) {
   return (_.isEmpty(input.settings) ? content : powertools.template(content, input.settings)).trim();
 }
 
+// The text of a turn, whose content is a text or a list of blocks. The one reader, so the
+// check of a text never sees another one than the AI
+function stringifyContent(content) {
+  if (Array.isArray(content)) {
+    return content
+      .filter((c) => c?.type === 'input_text' || c?.type === 'text')
+      .map((c) => c.text || '')
+      .join('\n');
+  }
+
+  return String(content || '');
+}
+
 module.exports = {
   VALID_PROMPT_ROLES,
   normalizePrompt,
   loadContent,
+  stringifyContent,
 };

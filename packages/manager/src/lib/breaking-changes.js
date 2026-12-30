@@ -1,16 +1,18 @@
 /**
- * The breaking-changes register (docs/shared/breaking-changes.md), as the
- * brand-root verbs read it: where the installed copy lives (`omega migrate`
- * ends on it), and which dated entries a brand-root `omega update` names
- * after it moved the manager pin.
+ * The breaking-changes register (docs/shared/breaking-changes.md): the one parse
+ * of its dated notes, where the installed copy lives (`omega migrate` ends on it),
+ * and which entries a brand-root `omega update` names after it moved the manager
+ * pin. omega's own `scripts/brand-check.js` reads the notes here too.
  */
 const fs = require('node:fs');
 const path = require('node:path');
 
 const { resolveFrameworkPackage } = require('./framework-bin.js');
 
+// Where each section starts
+const SECTION_START = /^(?=## )/m;
 // A dated section heading; the legacy sections carry no date and never match
-const DATED_HEADING = /^## (\d{4}-\d{2}-\d{2}): (.+)$/gm;
+const DATED_HEADING = /^## (\d{4}-\d{2}-\d{2}): (.+)$/;
 // The heading's trailing issue link(s): ` ([#N](url))` or ` ([#N](url), [#M](url))`
 const ISSUE_LINKS = /\s+\(\[#\d+\].*\)$/;
 
@@ -29,7 +31,24 @@ function registerPath(brandRoot) {
 }
 
 /**
- * The dated entries on or after a day, in file order (the register is newest first).
+ * The dated sections, in file order (the register is newest first).
+ *
+ * @param {string} registerText - The register's markdown.
+ * @returns {Array<{ date: string, title: string, heading: string, body: string }>} `title` has no
+ *   issue link, `heading` is the whole line, `body` the text below it up to the next section.
+ */
+function registerNotes(registerText) {
+  return registerText.split(SECTION_START).flatMap((section) => {
+    const [heading] = section.split('\n', 1);
+    const dated = DATED_HEADING.exec(heading);
+    if (!dated) return [];
+
+    return [{ date: dated[1], title: dated[2].replace(ISSUE_LINKS, ''), heading, body: section.slice(heading.length + 1) }];
+  });
+}
+
+/**
+ * The dated entries on or after a day, in file order.
  *
  * @param {string} registerText - The register's markdown.
  * @param {string} sinceIso - An ISO timestamp; only its UTC day counts.
@@ -37,9 +56,9 @@ function registerPath(brandRoot) {
  */
 function dueEntries(registerText, sinceIso) {
   const since = sinceIso.slice(0, 10);
-  return [...registerText.matchAll(DATED_HEADING)]
-    .filter((match) => match[1] >= since)
-    .map((match) => ({ date: match[1], title: match[2].replace(ISSUE_LINKS, '') }));
+  return registerNotes(registerText)
+    .filter((note) => note.date >= since)
+    .map(({ date, title }) => ({ date, title }));
 }
 
 /**
@@ -63,4 +82,4 @@ function formatDueSteps({ from, entries, file }) {
   ];
 }
 
-module.exports = { registerPath, dueEntries, formatDueSteps };
+module.exports = { registerPath, registerNotes, dueEntries, formatDueSteps };

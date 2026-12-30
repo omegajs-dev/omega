@@ -11,10 +11,10 @@ const { EDGE_KEY_HEADER } = require('@omega.js/config/edge-key');
 const { isPlainObject } = require('@omega.js/config/merge');
 const redactSecret = require('./redact-secret.js');
 
-// The header channels a credential arrives on: the lanes context/authenticate.js reads
-// (the bearer/API-key header, the admin key and the __session cookie) and the brand's edge
-// key. Anything here is rendered presence + last-4 before it reaches a log line, and no
-// error report holds it.
+// The header channels a credential arrives on: the two context/authenticate.js reads (the
+// bearer/API-key header and the admin key), the brand's edge key, and `cookie`, which can
+// hold a sign-in of another program. Anything here is rendered presence + last-4 before it
+// reaches a log line, and no error report holds it.
 const CREDENTIAL_HEADERS = ['authorization', 'omega-admin-key', 'cookie', EDGE_KEY_HEADER];
 
 // The credential FAMILIES a RESPONSE carries, at any depth, matched as the END of

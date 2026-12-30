@@ -54,6 +54,7 @@ npx omega test --extended               # extended suites against REAL external 
 - **One of the framework's own `test/build/` suites may run its real contexts too**, through `omegaExtension()` in [`test/lib/_omega-extension.js`](../../packages/extension/test/lib/_omega-extension.js), for a case about the framework and not about one built extension.
   - It bundles a scratch extension with a one-line entry per context through the real `bundle` task, loads it in Chrome, and answers `inWorker(fn, ...args)`, `openPage(t, context)` and `close()`. No host but this machine answers it.
   - It takes the brand's `url` and `cloud`, the `ports` its background talks to, and `top`, what the background file runs in place of `omega.initialize()`. For links it answers `visit(...)` (a page of the site in a tab), `stopWorker()`, `attachWorker()` and `workerLines()`.
+  - `bundledTarget({ files })` also builds the pages when `files` holds a `src/views/<name>/index.html`. `openPage(t, 'views/<name>/index', { media })` opens one, and its `page` is puppeteer's own.
   - `built`, a folder of `bundledTarget()`, gives a case a Chrome of its own on a build its suite shares. `workerConsole()` answers the worker's lines with every object written out, so a case can look for a token in them.
   - [`test/lib/_identity-server.js`](../../packages/extension/test/lib/_identity-server.js) stands in for the auth emulator and the brand's API, for a case that signs its background in.
   - `test/build/runtime/omega.test.js` also boots the real Auth and Firestore emulators, for a page that follows its account. So the file needs `firebase` and `java`.
@@ -98,7 +99,7 @@ npx omega test --extended               # extended suites against REAL external 
 
 - **The framework's**: `packages/extension/test/<layer>/<subject>/`, shipped in the published package, run by the package's `npm test` and by a target's `--scope=framework`.
   - `npm test -- test/build/commands/*` runs one subject ([the rule](../shared/testing.md#mirrored-suite-shape)). The subjects of each layer:
-    - `build/`: `auth/`, `bundle/`, `commands/`, `config/`, `package/`, `runner/`, `runtime/`, `scaffold/`, `styles/`;
+    - `build/`: `auth/`, `bundle/`, `commands/`, `config/`, `package/`, `pages/`, `runner/`, `runtime/`, `scaffold/`, `styles/`;
     - `background/`, `view/` and `boot/` hold their suites straight.
   - Support, not suites: `test/lib/` (helpers) and `test/_in-app/` (the suites the in-app runner's own tests start). A fixture goes in `test/fixtures/`.
 - **A target's**: `<target>/test/**/*.test.js`.

@@ -109,7 +109,7 @@ The rule lives in `@omega.js/devkit/brand-version`, shared so the writer and the
   - `ensureDoc` (`src/lib/ensure-doc.js`) keeps one Firestore document of another product, and writes only the fields omega owns. An absent field and a null one are the same to it.
   - `ensureFields` and `segmentsToWrite` (`src/lib/ensure-fields.js`) keep a mailing list's custom fields, and hold back a segment that asks for a refused one.
   - `ensureOwnRepo` (`src/services/repo/lib/own-repo.js`) makes or corrects one GitHub repo.
-  - `hidingKey` and `redactWebhookUrl` (`src/lib/webhook-key.js`) keep the key in a webhook's address out of every line and out of the run file.
+  - `hidingKey` and `redactWebhookUrl` (`src/lib/webhook-key.js`) keep the key in a webhook's address out of every line and out of the run file. The key itself is hidden by devkit's `hideKey()`, and so is the edge key.
   - A write a service refuses only for a while goes through `writeWhenReady` (`src/lib/write-when-ready.js`): it is tried again until the service takes it, a person skips or its limit is over. With no limit the wait is for a person, in a terminal alone.
 - **A guard holds it**: `packages/devkit/test/brand/service-changes.test.js` reads the code, and a call that writes must sit inside a `change`.
   - The guard knows a client's write by its method's name, so a client method that reads with POST is named `get`, `list` or `validate`.
@@ -180,8 +180,11 @@ Discovery leaves `entry.target` NULL and sets `custom: true` (`src/lib/brand.js`
 
 ## A backend in custom-server mode
 
-A brand's backend can run as its own server instead of Cloud Functions — `targets.backend.projectType: 'custom'` ([#584](https://github.com/omegajs-dev/omega/issues/584)), the same `@omega.js/backend` app listening on `PORT` for a container host (Render & co). It is still a FRAMEWORK target, not a custom target: discovery maps it to `backend` as always and hangs the mode on the entry as `projectType`. What changes is only which verbs its framework can serve, and there are exactly two.
-
+- A backend can run as a server of its own instead of Cloud Functions, `projectType: 'custom'` in its entry ([#584](https://github.com/omegajs-dev/omega/issues/584)): the same `@omega.js/backend` app listening on `PORT` for a container host (Render & co).
+- **Each backend runs by its own `projectType`, so a brand may have both kinds**, in any order ([an example, and where the key may stand](../shared/config.md#a-brand-with-both-kinds)).
+- It is still a FRAMEWORK target, not a custom target: discovery maps it to `backend` as always and hangs its mode on its own entry as `projectType`, the config loader's answer for that folder.
+- What changes is only which verbs its framework can serve, and there are exactly two.
+- Java and the Firebase command are asked for by a Firebase backend alone, in `omega manage` and `omega status` too.
 - **`omega deploy` runs the brand's own script** through the one lane every target takes: `npm run deploy` in the target dir, run bare since it is not the framework's `omega deploy`, a loud skip when the script is absent, and `--dry-run` stopping at the plan. A Functions deploy REFUSES in custom mode, so the brand owns the script that would run it. `omega test` runs the framework's own `omega test`, which in this mode skips the emulator boot, the health check and the account setup and runs the chosen scopes' suites, the target's own `test/` unless `--scope` says otherwise. `resolveTargetRun` (`src/lib/framework-bin.js`) is the one lane.
 - **`omega dev` boots the server, not the emulator**: every target's leg is its own `npm run start`, and a custom-server backend's `start` is the brand's server command (the backend's own `omega dev` refuses in this mode). The backend keeps its place at the front of the default set: its API is what the website leg points at either way.
 - **The workspace `scripts` op turns PER KEY instead of skipping the target** ([#689](https://github.com/omegajs-dev/omega/issues/689)): it still syncs the standard scripts whose verbs work in this mode (`test`, and every derived verb script but `deploy` and `start`) and leaves the brand its own `start` and `deploy`: never written, never scaffolded. The backend names them in ONE place, `CUSTOM_OWNED_SCRIPTS` (derived from its `FIREBASE_ONLY_VERBS`), which the walk reads through `@omega.js/backend/ensure-target` (`resolveTargetCustomOwned`).

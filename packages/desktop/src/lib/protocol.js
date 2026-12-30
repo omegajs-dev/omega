@@ -155,7 +155,7 @@ const protocol = {
   },
 
   // Returns true if the given URL is of one of the app's link types. No `//` is asked
-  // for: an extra type can be one without, such as `mailto:ada@brand.com`.
+  // for: an extra type can be one without, such as `mailto:ada@example.com`.
   isOurScheme(url) {
     if (typeof url !== 'string') return false;
     const link = url.toLowerCase();

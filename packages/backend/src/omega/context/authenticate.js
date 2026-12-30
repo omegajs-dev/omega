@@ -2,10 +2,10 @@
  * Context authentication: resolves the calling user from the request into
  * `ctx.user`, a `User` from @omega.js/account.
  *
- * Lanes, in order: Bearer ID token (JWT), __session cookie, explicit
- * authenticationToken/apiKey (options or payload). The omega-admin-key header
- * is a SEPARATE lane, so one request can be admin-authenticated AND target a
- * user. Credentials are logged presence + last-4 only. The default call settles
+ * Lanes, in order: the Authorization header's Bearer value (an ID token or an API
+ * key), then authenticationToken/apiKey (options or payload). The omega-admin-key
+ * header is a SEPARATE lane, so one request can be admin-authenticated AND target
+ * a user. Credentials are logged presence + last-4 only. The default call settles
  * ONCE per request, and a later `ctx.usage` resolve reads that same answer.
  * A credential that is not good is a visitor; one that could not be looked up is a 503;
  * one of an account that is turned off is a 401, unless the admin key is beside it.
@@ -126,10 +126,6 @@ async function resolveCaller(self, options) {
     // Read the ID Token from the Authorization header.
     idToken = authHeader.split('Bearer ')[1];
     foundIn = '"Authorization" header';
-  } else if (req?.cookies?.__session) {
-    // Read the ID Token from cookie.
-    idToken = req.cookies.__session;
-    foundIn = '"__session" cookie';
   } else {
     // Read token OR API Key from options or data
     idToken = options.authenticationToken || data.authenticationToken

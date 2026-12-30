@@ -75,7 +75,7 @@ function getAuthenticatedFirestore(uid, claims) {
 
   // Build token options - v5 automatically sets sub/user_id from first param
   const tokenOptions = {
-    email: claims.email || `${uid}@test.com`,
+    email: claims.email || `${uid}@example.com`,
     ...claims,
   };
 

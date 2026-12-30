@@ -23,9 +23,10 @@ Under `--dry-run` every operation below prints its plan line and writes nothing:
 | `claude-settings` | The brand's two Claude settings files turn the omega plugin on and declare no marketplace, then the machine's install is checked (below). |
 | `workflows` | Deletes the brand root's composed `.github/workflows/<target>-*.yml` for targets the config no longer enables ([#636](https://github.com/omegajs-dev/omega/issues/636)). Only files carrying the GENERATED header AND the composed name — the brand's own workflows share that dir and are never candidates. The target's DIR is left alone. |
 | `push-checks` | Lets the checks GitHub runs on a push install omega, in a linked brand that uses workkit: the pre-push hook that sends the packed omega, and the settings line that lays it over the runner's checkout ([below](#the-push-checks-op)). |
+| `commit-hook` | Writes the pre-commit hook that makes the photos of a commit light and stops one with a file too large for git ([pictures.md](../shared/pictures.md)), in every brand with a repo of its own ([below](#the-two-git-hooks)). |
 | `env-keys` | Mints the env schema's `generated` keys into the brand `.env` when the cascade has none ([#569](https://github.com/omegajs-dev/omega/issues/569)). |
 | `env-order` | Converges the brand (and company) `.env` onto the marker sections: a `Default Values` section the framework rewrites on every run (the canonical groups and their `# KEY=""` placeholders, every set value kept on its key's line), then a `Custom Values` section kept verbatim, where a key the framework does not know lives. The `.env.<environment>` overlays beside it are a human's hand-picked few, not a canonical inventory, so nothing converges them. |
-| `env-rules` | Names the keys the brand's own config made mandatory and nobody filled in ([#626](https://github.com/omegajs-dev/omega/issues/626)), and a desktop signing file that cannot be used: a typed path that names no file or climbs out with `../`, or a certificate its password does not open. |
+| `env-rules` | Names the keys the brand's own config, or another key of its, made mandatory and nobody filled in ([#626](https://github.com/omegajs-dev/omega/issues/626)), and a desktop signing file that cannot be used: a typed path that names no file or climbs out with `../`, or a certificate its password does not open. |
 | `translation-sdk` | A translating web target declares + installs `@anthropic-ai/claude-agent-sdk` ([#168](https://github.com/omegajs-dev/omega/issues/168)). |
 
 ## Config and credentials
@@ -64,17 +65,32 @@ The `claude-settings` op writes the OTHER half of a brand's agent setup: the ome
 
 Verdicts: the committed file is `created`, `healed`, `present` or `invalid`; the private file is `removed`, `absent` or `invalid`. Only the omega keys are written, every other key in either file is kept, a correct file is not rewritten, and a file that does not parse is reported, never overwritten (`src/lib/claude-settings.js`, pinned by `test/services/workspace/claude-settings.test.js`). `omega i local` and `omega i live` run the same writer right after the flip.
 
+## The two git hooks
+
+| The op | Its hook | Which brand has it | What it starts |
+|---|---|---|---|
+| `commit-hook` | `pre-commit` | Every one with a repo of its own, linked or not, with workkit or without | `omega shrink`, for a commit that has a file over 200 kB, and one that is no text ([pictures.md](../shared/pictures.md#where-the-hook-is)) |
+| `push-checks` | `pre-push` | A linked one that uses workkit ([below](#the-push-checks-op)) | `omega snapshot` |
+
+- **One writer keeps both**, `src/lib/git-hook.js`, so the same rules hold:
+  - a hook stands in the repo's own hooks folder. omega knows its own by the second line, heals an older text, and does not write a right one again;
+  - a hook of the brand's own stays byte for byte as it is. A link to a missing file counts as one;
+  - a brand that keeps its git hooks in a folder of its own gets none there (`core.hooksPath`, or the folder workkit saved in `workkit.hooksPath`). workkit's own folder is no such folder: its hooks run the repo's;
+  - a brand inside another repo gets none, since that repo's hooks are not the brand's.
+- **Where omega adds none**, one line says what to call in its place, until the brand's own hook names it:
+  - `npx omega shrink` in the pre-commit hook, which stops the commit on exit code 2 ([the line to write](../shared/pictures.md#a-hook-of-your-own));
+  - `npx omega snapshot` for each push.
+- Verdicts: a hook is `created`, `healed`, `present`, `removed`, `absent` or `foreign`, the last where the brand has its own. Only `push-checks` takes one away.
+
 ## The `push-checks` op
 
-- What a push of a linked brand sends, and what its check does with it: [deploys.md](../shared/deploys.md#the-push-checks-of-a-linked-brand). This op writes the two things that takes, `src/lib/push-checks.js` the one writer of both:
-  - the hook, `pre-push` in the repo's own hooks folder;
+- What a push of a linked brand sends, and what its check does with it: [deploys.md](../shared/deploys.md#the-push-checks-of-a-linked-brand). This op writes the two things that takes, through `src/lib/push-checks.js`:
+  - the `pre-push` hook, by [the rules of both hooks](#the-two-git-hooks);
   - one entry under `hooks.beforeInstall` of `.workkit/settings.json`, known by what its command does: on the branch `omega-checks` it finds a commit's snapshot by its message and unpacks it.
     - Every other entry and key stays, a line of the brand's own that only names the branch included. Commit the file.
 - Both are written in a brand that is linked, has a repo of its own and says `"enabled": true` in that settings file. In every other brand the op takes its own two away.
-- **Where omega adds no hook**, one line says to run `npx omega snapshot` for each push. The entry is written all the same, so a snapshot sent by hand is what the check takes:
-  - the brand has a pre-push hook of its own, which stays byte for byte as it is. A link to a missing file counts as one;
-  - the brand keeps its git hooks in a folder of its own (`core.hooksPath`, or the folder workkit saved in `workkit.hooksPath`). workkit's own folder is no such folder: its pre-push runs the repo's.
-- Verdicts: the hook is `created`, `healed`, `present`, `removed`, `absent` or `foreign`, the last where the brand has its own. The entry is the same but for `foreign`, or `invalid`.
+- Where omega adds no hook, the entry is written all the same, so a snapshot sent by hand is what the check takes.
+- Verdicts: the entry's are the hook's but for `foreign`, or `invalid`.
 - `invalid` is a settings file that does not read: no JSON, or `hooks.beforeInstall` no list. The op changes nothing then, the hook included, and warns until the file is mended.
 - `omega i local` and `omega i live` run the same writer right after the flip, so a link brings both and registry versions take them away.
 

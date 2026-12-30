@@ -26,6 +26,7 @@ share the account.
 
 Fields and segments `@omega.js/backend` does not own are never touched.
 
+- **The test group is not among the segments here.** The brands of a company share one account, so each test campaign makes a segment of its own ([test mode](../backend/marketing-campaigns.md#test-mode)). A `test_admin` that an older omega made is neither changed nor deleted.
 - A campaign send makes a temporary segment named `__temp_<brand.id>_<digits>` and deletes it after; one a crashed send leaked is an orphan.
 - The `segments` sweep deletes only this brand's orphans: in the backend's email constants, `tempSegmentPrefix(brandId)` builds the name's start for the send, and `isTempSegmentOf(name, brandId)` (that start, then only digits) is the sweep's test.
 - Another brand's temporary segment, maybe mid-send on a shared account, stays.

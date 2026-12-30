@@ -39,17 +39,16 @@ class LogsCommand extends BaseCommand {
 
     // Check gcloud is installed
     if (!this.isGcloudInstalled()) {
-      this.logError('gcloud CLI is not installed or not in PATH.');
-      this.log(chalk.gray('  Install it: https://cloud.google.com/sdk/docs/install'));
-      return;
+      return this.fail('gcloud CLI is not installed or not in PATH.', 'Install it: https://cloud.google.com/sdk/docs/install');
     }
 
     // A demo-* project, `demo-project` when nothing names one, is unknown to Google
     const projectId = resolveProjectId(this.firebaseProjectPath, { env: this.env });
     if (isDemoProject(projectId)) {
-      this.logError(`${projectId} lives on this computer alone, so it has no logs at Google.`);
-      this.log(chalk.gray(`  Set the live project: cloud.config.projectId in config/omega.json5, else the Firebase key (${shownPath(SERVICE_ACCOUNT_FILE, { env: this.env })}), else ${shownPath('.firebaserc', { env: this.env })}, else GCLOUD_PROJECT.`));
-      return;
+      return this.fail(
+        `${projectId} lives on this computer alone, so it has no logs at Google.`,
+        `Set the live project: cloud.config.projectId in config/omega.json5, else the Firebase key (${shownPath(SERVICE_ACCOUNT_FILE, { env: this.env })}), else ${shownPath('.firebaserc', { env: this.env })}, else GCLOUD_PROJECT.`,
+      );
     }
 
     this.log(chalk.gray(`  Project: ${projectId}\n`));
@@ -61,8 +60,7 @@ class LogsCommand extends BaseCommand {
       case 'stream':
         return await this.tail(projectId, argv);
       default:
-        this.logError(`Unknown logs subcommand: ${action}`);
-        this.log(chalk.gray('  Available: logs:read, logs:tail, logs:stream'));
+        return this.fail(`Unknown logs subcommand: ${action}`, 'Available: logs:read, logs:tail, logs:stream');
     }
   }
 
@@ -119,12 +117,9 @@ class LogsCommand extends BaseCommand {
         this.formatEntry(entry);
       }
     } catch (error) {
-      if (error.status) {
-        this.logError(`gcloud command failed (exit code ${error.status}):`);
-        this.log(chalk.gray(error.stderr || error.message));
-      } else {
-        this.logError(`Failed to read logs: ${error.message}`);
-      }
+      return error.status
+        ? this.fail(`gcloud command failed (exit code ${error.status}):`, error.stderr || error.message)
+        : this.fail(`Failed to read logs: ${error.message}`);
     }
   }
 

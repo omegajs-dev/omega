@@ -42,12 +42,12 @@ Over HTTP the connection's role is its caller's, resolved ONCE per request throu
 | `get_subscription` | user | `GET /omega/user/subscription` | Get subscription info for a user |
 | `sync_users` | admin | `POST /omega/admin/users/sync` | Sync user data across systems |
 | `list_users` | admin | `GET /omega/admin/users` | List users newest-first with the Auth join (providers, verified, disabled, last sign-in), page by page, or read one by `uid` or `email`, its record without its secrets |
-| `update_user` | admin | `PUT /omega/admin/users` | [Change a user's](common-operations.md#change-an-account) plan, the day it ends or their roles, or turn their account off and on |
+| `update_user` | admin | `PUT /omega/admin/users` | [Change a user's](common-operations.md#change-an-account) plan, the day it ends or their roles, or turn their account off and on. Off and `basic` are refused while a payment service still charges them |
 | `list_campaigns` | admin | `GET /omega/marketing/campaigns` | List marketing campaigns |
 | `create_campaign` | admin | `POST /omega/marketing/campaigns` | Create a marketing campaign |
 | `get_stats` | admin | `GET /omega/admin/stats` | Get system statistics |
 | `list_orders` | admin | `GET /omega/payments/orders` | List every order newest-first, page by page, or read one by `id` |
-| `cancel_subscription` | admin | `POST /omega/payments/cancel` | Cancel subscription at period end |
+| `cancel_subscription` | admin | `POST /omega/payments/cancel` | [Cancel the plan](payment-system.md#post-paymentscancel) of the user whose `uid` it gets. A paid one runs to its last day, a trial and one whose payment failed end at once |
 | `refund_payment` | admin | `POST /omega/payments/refund` | Process a refund |
 | `get_payment_portal` | admin | `POST /omega/payments/portal` | Generate Stripe billing portal link |
 | `update_campaign` | admin | `PUT /omega/marketing/campaigns` | Update a pending campaign |

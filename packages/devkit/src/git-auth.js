@@ -9,6 +9,7 @@
  *     endpoints ignore a bearer header and fall back to a username prompt.
  *   - A failure is rethrown SCRUBBED, of the raw token and of its base64.
  */
+const { hideKey } = require('./hide-key.js');
 
 // The one config entry either lane sets: git applies `http.<url>.extraheader`
 // to every request under that url prefix.
@@ -54,9 +55,7 @@ function scrubToken(message, token) {
   const text = String(message === undefined || message === null ? '' : message);
   if (!token) return text;
 
-  return text
-    .split(token).join('***')
-    .split(gitAuthValue(token)).join('***');
+  return hideKey(hideKey(text, token), gitAuthValue(token));
 }
 
 /**

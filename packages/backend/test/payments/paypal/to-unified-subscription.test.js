@@ -54,6 +54,9 @@ function toUnifiedSubscription(rawSubscription, options) {
   return PayPal.toUnifiedSubscription(sold, { config: MOCK_CONFIG, ...options });
 }
 
+/** The moment this many days ago, as PayPal writes it. */
+const daysAgo = (days) => new Date(Date.now() - (days * 24 * 60 * 60 * 1000)).toISOString();
+
 describe('PayPal toUnifiedSubscription() transformation', () => {
   // ─── Status mapping ───
   test('status-active', async () => {
@@ -665,6 +668,29 @@ describe('PayPal toUnifiedSubscription() transformation', () => {
     assert.strictEqual(result.cancellation.pending, true, 'so the cancellation is pending, not done');
     assert.ok(result.expires.timestampUNIX > Math.floor(Date.now() / 1000), 'with the period end as the expiry');
   });
+
+  // PayPal's docs do not say that its count of failed payments goes back to 0, so it is read beside the times:
+  // a payment that worked after the last failed one has bought its month, and no paid time is taken from it
+  const OVER = { status: 'cancelled', pending: false, isAhead: false };
+  const SERVED_OUT = { status: 'active', pending: true, isAhead: true };
+  for (const [what, failures, stands] of [
+    ['after-a-failed-payment-is-over-at-once', { failed_payments_count: 1, last_failed_payment: { time: daysAgo(2) } }, OVER],
+    ['after-a-payment-that-worked-again-serves-out-the-period', { failed_payments_count: 1, last_failed_payment: { time: daysAgo(8) } }, SERVED_OUT],
+    ['with-every-payment-made-serves-out-the-period', { failed_payments_count: 0 }, SERVED_OUT],
+  ]) {
+    test(`combo-cancelled-${what}`, async () => {
+      const { status, cancellation, expires } = toUnifiedSubscription({
+        id: 'I-FAILED-CANCEL',
+        status: 'CANCELLED',
+        status_update_time: daysAgo(0),
+        start_time: daysAgo(60),
+        billing_info: { last_payment: { amount: { currency_code: 'USD', value: '9.99' }, time: daysAgo(5) }, ...failures },
+        _plan: { product_id: 'PROD-plus', billing_cycles: FIXTURE_PLAN.billing_cycles },
+      });
+
+      assert.deepStrictEqual({ status, pending: cancellation.pending, isAhead: expires.timestampUNIX > Math.floor(Date.now() / 1000) }, stands);
+    });
+  }
 
   test('combo-cancelled-period-end-is-the-same-instant-in-any-zone', async (t) => {
     // The zone belongs to the whole process, so the case sets it and puts it back;

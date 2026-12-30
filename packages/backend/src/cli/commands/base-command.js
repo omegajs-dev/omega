@@ -246,6 +246,20 @@ class BaseCommand {
   }
 
   /**
+   * End a verb with an error: `return this.fail(...)`, since the number execute() answers is the
+   * exit code.
+   * @param {string} message - What went wrong.
+   * @param {string} [hint] - What to run instead, on a line below.
+   * @returns {number} 1
+   */
+  fail(message, hint) {
+    this.logError(message);
+    if (hint) this.log(chalk.gray(`  ${hint}`));
+
+    return 1;
+  }
+
+  /**
    * Check if a port is in use.
    *
    * A connection, never a bind: the port may be one another run has picked and is

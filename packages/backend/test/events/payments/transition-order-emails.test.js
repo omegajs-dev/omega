@@ -13,13 +13,20 @@ const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js')
 const newSubscription = loadHandler(require.resolve('../../../dist/omega/events/firestore/payments-webhooks/transitions/subscription/new-subscription.js'));
 const purchaseCompleted = loadHandler(require.resolve('../../../dist/omega/events/firestore/payments-webhooks/transitions/one-time/purchase-completed.js'));
 const checkoutDeclined = loadHandler(require.resolve('../../../dist/omega/events/firestore/payments-webhooks/transitions/subscription/checkout-declined.js'));
+const paymentFailed = loadHandler(require.resolve('../../../dist/omega/events/firestore/payments-webhooks/transitions/subscription/payment-failed.js'));
 const paymentRefunded = loadHandler(require.resolve('../../../dist/omega/events/firestore/payments-webhooks/transitions/subscription/payment-refunded.js'));
 const planChanged = loadHandler(require.resolve('../../../dist/omega/events/firestore/payments-webhooks/transitions/subscription/plan-changed.js'));
+const cancellationRequested = loadHandler(require.resolve('../../../dist/omega/events/firestore/payments-webhooks/transitions/subscription/cancellation-requested.js'));
+const subscriptionCancelled = loadHandler(require.resolve('../../../dist/omega/events/firestore/payments-webhooks/transitions/subscription/subscription-cancelled.js'));
 const capture = require('../../../dist/test/utils/email-capture.js');
 const assert = require('node:assert/strict');
 const { describe, test, emulator } = require('@omega.js/backend/test');
 const { ownMailer } = require('../../lib/_own-omega.js');
 const { textOf } = require('../../lib/_mail-links.js');
+const { CONFIG, stamp, subscriptionPayload } = require('../../lib/_webhook-harness.js');
+const Stripe = require('../../../dist/omega/libraries/payment/providers/stripe.js');
+const Chargebee = require('../../../dist/omega/libraries/payment/providers/chargebee.js');
+const CHARGEBEE_CANCELLED = require('../../fixtures/chargebee/subscription-cancelled.json');
 
 const UID = '_test-transition-order-emails';
 const USER_DOC = {
@@ -183,6 +190,84 @@ describe('Payment transitions send the order email their customer is owed', () =
     assert.ok(text.includes('Your refund has been processed'), `in: ${text}`);
     assert.doesNotMatch(text, /\$|0\.00|Refund amount|null|undefined|NaN/);
   });
+
+  // Each is about a plan whose term, by its dates, runs on for years
+  const TERM_END = stamp('2099-03-15T00:00:00Z');
+
+  /** The plan as Stripe has it once it was ended in the middle of its paid term, a refund say. */
+  function endedAtStripe() {
+    const held = { ...subscriptionPayload({ uid: UID, orderId: null, resourceId: 'sub_1' }), status: 'canceled', canceled_at: stamp().timestampUNIX };
+    held.items.data[0].current_period_end = TERM_END.timestampUNIX;
+
+    return Stripe.toUnifiedSubscription(held, { config: CONFIG });
+  }
+
+  /** The same at Chargebee. */
+  function endedAtChargebee() {
+    const [item] = CHARGEBEE_CANCELLED.subscription_items;
+    const held = { ...CHARGEBEE_CANCELLED, cancelled_at: stamp().timestampUNIX, current_term_end: TERM_END.timestampUNIX, subscription_items: [{ ...item, item_price_id: 'premium-monthly' }] };
+
+    return Chargebee.toUnifiedSubscription(held, { config: CONFIG });
+  }
+
+  for (const [what, transition, before, after, isPromised] of [
+    ['a plan cancelled after a failed payment', subscriptionCancelled, { status: 'suspended' }, { status: 'cancelled', cancellation: { pending: false, date: stamp() } }, false],
+    ['a plan cancelled at the end of its term', cancellationRequested, { status: 'active' }, { status: 'active', cancellation: { pending: true, date: TERM_END } }, true],
+    ['a paid plan that Stripe ended with time left', subscriptionCancelled, { status: 'active' }, endedAtStripe(), false],
+    ['a paid plan that Chargebee ended with time left', subscriptionCancelled, { status: 'active' }, endedAtChargebee(), false],
+  ]) {
+    test(`the mail of ${what} promises ${isPromised ? 'access until that end' : 'no access until any date'}`, async () => {
+      const { ctx, mails } = ownMailer();
+      const planIn = (state) => ({ ...planAt({ unitAmount: 499, currency: 'USD' }), trial: { claimed: false }, expires: TERM_END, ...state });
+      const unified = planIn(after);
+
+      await transition({ before: planIn(before), after: unified, order: { id: '_test-order-ended', type: 'subscription', unified, discount: null }, uid: UID, userDoc: USER_DOC, ctx });
+
+      const [{ content: [{ value: html }] }] = await mails();
+      const text = textOf(html);
+      assert.deepStrictEqual([/access until/i.test(text), text.includes('Mar 15, 2099')], [isPromised, isPromised], text);
+    });
+  }
+
+  // `claimed` stays true for good. While a trial runs, the plan's last day is the trial's, and
+  // PayPal names no last day for a plan it has suspended
+  const TRIAL = { trial: { claimed: true, expires: stamp('2099-02-15T00:00:00Z') }, expires: stamp('2099-02-15T00:00:00Z') };
+  const NO_DAY = { expires: stamp(0) };
+  const PAID = { ...TRIAL, expires: TERM_END };
+  const CONVERTED = { trial: { ...TRIAL.trial, outcome: 'converted' } };
+
+  for (const [what, before, after, ended] of [
+    ['cancelled in the middle of its trial', TRIAL, TRIAL, 'trial'],
+    ['whose first payment after the trial failed', { ...TRIAL, ...NO_DAY, status: 'suspended' }, { ...TRIAL, ...NO_DAY }, 'trial'],
+    ['that was paid for after its trial', PAID, PAID, 'subscription'],
+    ['that was paid for, by the outcome alone', { ...TRIAL, ...CONVERTED }, { ...TRIAL, ...NO_DAY }, 'subscription'],
+  ]) {
+    test(`the mail of a plan ${what} says twice that the ${ended} is cancelled`, async () => {
+      const { ctx, mails } = ownMailer();
+      const plan = planAt({ unitAmount: 499, currency: 'USD' });
+      const unified = { ...plan, ...after, status: 'cancelled' };
+
+      await subscriptionCancelled({ before: { ...plan, ...before }, after: unified, order: { id: '_test-order-trial', type: 'subscription', unified, discount: null }, uid: UID, userDoc: USER_DOC, ctx });
+
+      const [{ content: [{ value: html }] }] = await mails();
+      const text = textOf(html);
+      // The line under the title, and the paragraph
+      const saidOf = (one) => text.split(`Your ${one} has been cancelled`).length - 1;
+      assert.deepStrictEqual([saidOf('free trial'), saidOf('subscription')], ended === 'trial' ? [2, 0] : [0, 2], text);
+    });
+  }
+
+  for (const [which, transition, isNamed] of [['the receipt', newSubscription, true], ['the mail of a failed payment', paymentFailed, false]]) {
+    test(`${which} of a plan that began with a trial ${isNamed ? 'takes' : 'does not take'} the trial off its price`, async () => {
+      const { ctx, mails } = ownMailer();
+      const unified = { ...planAt({ unitAmount: 499, currency: 'USD' }), ...PAID };
+
+      await transition({ before: null, after: unified, order: { id: '_test-order-trial', type: 'subscription', unified, discount: null }, uid: UID, userDoc: USER_DOC, ctx });
+
+      const [{ content: [{ value: html }] }] = await mails();
+      assert.strictEqual(textOf(html).includes('Free trial discount'), isNamed);
+    });
+  }
 
   test('a-transition-that-owes-no-email-sends-none', async (t) => {
     const { omega, ctx } = await emulator();

@@ -17,7 +17,7 @@ marketing lanes (`campaigns`, `newsletter`).
   - The file is the brand's own, else its company's, never the two mixed ([company.md](company.md)).
 - **`user`** — the agent owner's subscription set to
   `inbound.email.providers.replyify.plan` (Replyify's Max top tier by default) through the
-  shared owner-plan reconciliation.
+  shared owner-plan reconciliation. A cancellation of the plan before it is taken back, so the given one never reads as ending.
 
 ## Config
 

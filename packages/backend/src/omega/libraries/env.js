@@ -101,15 +101,15 @@ function assertRequired(target = 'backend', { env = process.env } = {}) {
 }
 
 /**
- * Validate every key this brand's OWN config made mandatory (the schema's
- * `requiredWhen`): a reCAPTCHA site key with no secret half 403s every protected
- * POST. The caller in index.js decides the cost: production refuses, everything
+ * Validate every key this brand's OWN config or another key made mandatory (the schema's
+ * `requiredWhen` and `requiredBeside`): a reCAPTCHA site key with no secret half 403s every
+ * protected POST. The caller in index.js decides the cost: production refuses, everything
  * else warns. Misses name the BRAND-LEVEL key, the name a human puts in the .env.
  * @param {object} config - The resolved omega.json5 config.
  * @param {string} [target] - The target whose rules to check.
  * @param {object} [options] - See get().
  * @throws {Error} MissingConditionalEnvKeysError (code 500) naming every key
- *   and the config path that made it mandatory.
+ *   and the config path or the key that made it mandatory.
  */
 function assertRules(config, target = 'backend', { env = process.env } = {}) {
   // What every brand owes is assertRequired's above, and reporting a key twice

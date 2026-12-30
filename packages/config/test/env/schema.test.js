@@ -18,7 +18,7 @@ const configIndex = require('../../src/index.js');
 
 const {
   ENV_SCHEMA, ENV_GROUPS, TARGETS, DELIVERY_MODES,
-  envSchemaEntry, envKeysForTarget, envKeysByGroup, envFileGroups, generatedEnvKeys, baseMissingKeys, missingEnvKeys, ENV_VERBS,
+  envSchemaEntry, envKeysForTarget, envKeysByGroup, envFileGroups, generatedEnvKeys, baseMissingKeys, missingEnvKeys, ENV_VERBS, connectionEnvKeys,
 } = configIndex;
 
 // What the manager's lanes read: a floor, not a ceiling. The schema may grow,
@@ -225,6 +225,18 @@ describe('env-schema', () => {
           assert.strictEqual(typeof entry[field], 'function', `${where}: ${field} is a rule from env-when.js`);
         }
       }
+      // A misspelled name would never ask for the key
+      if ('requiredBeside' in entry) {
+        assert.ok(Array.isArray(entry.requiredBeside) && entry.requiredBeside.length > 0, `${where}: requiredBeside is a list of keys`);
+        assert.deepStrictEqual(entry.requiredBeside.filter((name) => !envSchemaEntry(name)), [], `${where}: requiredBeside names keys of the schema`);
+      }
+      // A misspelled name would let the password go in silence
+      if ('openedWith' in entry) {
+        assert.ok(envSchemaEntry(entry.openedWith), `${where}: openedWith names a key of the schema`);
+      }
+      if ('deployReads' in entry) {
+        assert.strictEqual(entry.deployReads, true, `${where}: deployReads`);
+      }
       // A key with no `answerLevel` is the brand's own, so the field says one thing alone
       if ('answerLevel' in entry) {
         assert.strictEqual(entry.answerLevel, 'company', `${where}: answerLevel`);
@@ -377,6 +389,13 @@ describe('env-schema', () => {
     const connections = envSchemaEntry('CONNECTIONS_GOOGLE_CLIENT_SECRET');
     assert.ok(connections, 'the connection client family resolves through its pattern');
     assert.strictEqual(connections.secret, true);
+  });
+
+  test('connectionEnvKeys(): a provider\'s name in capitals, its dashes as underscores, and both keys are of the family the schema has', () => {
+    const pair = connectionEnvKeys('my-tool');
+
+    assert.deepStrictEqual(pair, { clientId: 'CONNECTIONS_MY_TOOL_CLIENT_ID', clientSecret: 'CONNECTIONS_MY_TOOL_CLIENT_SECRET' });
+    assert.deepStrictEqual(Object.values(pair).map((key) => envSchemaEntry(key)), Array(2).fill(envSchemaEntry('CONNECTIONS_GOOGLE_CLIENT_SECRET')));
   });
 
   test('the payment secrets carry no dev twin and no live shape: the environment overlay varies a value', () => {

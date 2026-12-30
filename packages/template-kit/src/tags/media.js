@@ -15,7 +15,7 @@
 const fs = require('fs');
 const path = require('path');
 const { escapeRegex } = require('@omega.js/devkit/escape-regex');
-const { hasSizes } = require('@omega.js/devkit/post-picture');
+const { WIDTHS, hasSizes } = require('@omega.js/devkit/post-picture');
 const { resolveInput, parseArguments, parseOptions, stripQuotes } = require('../variable-resolver.js');
 
 // Constants (verbatim from the Ruby port)
@@ -198,42 +198,35 @@ function buildImageHtml(src, options = {}, sized = hasSizes) {
   return html;
 }
 
+/**
+ * The sizes a page offers of a picture, each with the screens it is for.
+ * @param {string|false} maxWidth - the widest size wanted; one no build makes is no limit
+ * @returns {{ sizes: Array<{ width: number, media: string }>, hasFull: boolean }} `hasFull`,
+ *   whether the picture's own size is offered behind them
+ */
+function sizesUpTo(maxWidth) {
+  const last = WIDTHS.findIndex((width) => String(width) === maxWidth);
+  const hasFull = last === -1;
+  const sizes = (hasFull ? WIDTHS : WIDTHS.slice(0, last + 1)).map((width, index) => ({
+    width,
+    // The last one offered is for every wider screen too, so it names none
+    media: index === last ? '' : ` media="(max-width: ${width}px)"`,
+  }));
+  return { sizes, hasFull };
+}
+
 function buildWebpSources(srcPath, maxWidth) {
-  switch (maxWidth) {
-    case '320':
-      return `<source data-lazy="@srcset ${srcPath}-320px.webp" type="image/webp">\n`;
-    case '640':
-      return `<source data-lazy="@srcset ${srcPath}-320px.webp" media="(max-width: 320px)" type="image/webp">\n`
-        + `<source data-lazy="@srcset ${srcPath}-640px.webp" type="image/webp">\n`;
-    case '1024':
-      return `<source data-lazy="@srcset ${srcPath}-320px.webp" media="(max-width: 320px)" type="image/webp">\n`
-        + `<source data-lazy="@srcset ${srcPath}-640px.webp" media="(max-width: 640px)" type="image/webp">\n`
-        + `<source data-lazy="@srcset ${srcPath}-1024px.webp" type="image/webp">\n`;
-    default:
-      return `<source data-lazy="@srcset ${srcPath}-320px.webp" media="(max-width: 320px)" type="image/webp">\n`
-        + `<source data-lazy="@srcset ${srcPath}-640px.webp" media="(max-width: 640px)" type="image/webp">\n`
-        + `<source data-lazy="@srcset ${srcPath}-1024px.webp" media="(max-width: 1024px)" type="image/webp">\n`
-        + `<source data-lazy="@srcset ${srcPath}.webp" type="image/webp">\n`;
-  }
+  const { sizes, hasFull } = sizesUpTo(maxWidth);
+  const sources = sizes.map(({ width, media }) => `<source data-lazy="@srcset ${srcPath}-${width}px.webp"${media} type="image/webp">\n`);
+  if (hasFull) sources.push(`<source data-lazy="@srcset ${srcPath}.webp" type="image/webp">\n`);
+  return sources.join('');
 }
 
 function buildOriginalSources(srcPath, extension, maxWidth, src) {
-  switch (maxWidth) {
-    case '320':
-      return `<source data-lazy="@srcset ${srcPath}-320px${extension}">\n`;
-    case '640':
-      return `<source data-lazy="@srcset ${srcPath}-320px${extension}" media="(max-width: 320px)">\n`
-        + `<source data-lazy="@srcset ${srcPath}-640px${extension}">\n`;
-    case '1024':
-      return `<source data-lazy="@srcset ${srcPath}-320px${extension}" media="(max-width: 320px)">\n`
-        + `<source data-lazy="@srcset ${srcPath}-640px${extension}" media="(max-width: 640px)">\n`
-        + `<source data-lazy="@srcset ${srcPath}-1024px${extension}">\n`;
-    default:
-      return `<source data-lazy="@srcset ${srcPath}-320px${extension}" media="(max-width: 320px)">\n`
-        + `<source data-lazy="@srcset ${srcPath}-640px${extension}" media="(max-width: 640px)">\n`
-        + `<source data-lazy="@srcset ${srcPath}-1024px${extension}" media="(max-width: 1024px)">\n`
-        + `<source data-lazy="@srcset ${src}" media="(min-width: 1025px)">\n`;
-  }
+  const { sizes, hasFull } = sizesUpTo(maxWidth);
+  const sources = sizes.map(({ width, media }) => `<source data-lazy="@srcset ${srcPath}-${width}px${extension}"${media}>\n`);
+  if (hasFull) sources.push(`<source data-lazy="@srcset ${src}" media="(min-width: ${WIDTHS.at(-1) + 1}px)">\n`);
+  return sources.join('');
 }
 
 // The late picture with one address: one on another site, or one the build makes no sizes of

@@ -4,7 +4,7 @@
 // the native controls, and hides it where a native frame draws a title bar.
 
 const assert = require('node:assert/strict');
-const { describe, inApp } = require('@omega.js/desktop/test');
+const { describe, inApp, fixtureOnly } = require('@omega.js/desktop/test');
 
 describe('titlebar: the inset strip on the live main view (real bundle)', () => {
   inApp('boot', { view: 'main' }, ({ test, page }) => {
@@ -29,6 +29,19 @@ describe('titlebar: the inset strip on the live main view (real bundle)', () => 
         assert.strictEqual(display, 'none');
       }
     });
+  });
+});
+
+// The fixture's view hands its window the renderer's omega
+describe('titlebar: omega\'s own notice over the strip', { skip: fixtureOnly() }, () => {
+  inApp('boot', { view: 'main' }, ({ test, page, waitFor }) => {
+    test('a click on its close button does not drag the window', async () => {
+      const omega = await waitFor(() => page.__omegaInstance);
+      const $notice = omega.utilities.showNotification('Over the strip', { timeout: 0 });
+      const region = page.getComputedStyle($notice).getPropertyValue('-webkit-app-region');
+      $notice.remove();
+      return region;
+    }, (region) => assert.strictEqual(region, 'no-drag'));
   });
 });
 

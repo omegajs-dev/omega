@@ -396,6 +396,8 @@ function convergedResponses() {
         passwordPolicyVersions: [{ customStrengthOptions: { minPasswordLength: 8, maxPasswordLength: 128 } }],
       },
       authorizedDomains: [DOMAIN, `${PROJECT}.firebaseapp.com`, `${PROJECT}.web.app`, 'localhost'],
+      // Nobody deletes their own sign-in at Google, and anybody may sign up
+      client: { permissions: { disabledUserDeletion: true } },
     },
     getIdpConfig: { enabled: true, clientId: `${PROJECT_NUMBER}-abc.apps.googleusercontent.com`, clientSecret: 'fixture-secret' },
     getStorageBucket: { name: `${PROJECT}.firebasestorage.app` },

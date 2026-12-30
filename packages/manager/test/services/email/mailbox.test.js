@@ -74,6 +74,7 @@ function subscription(planId = 'max', planName = 'Max') {
   return {
     product: { id: planId, name: planName },
     status: 'active',
+    cancellation: { pending: false },
     payment: { provider: 'internal', frequency: 'annually', unitAmount: 0, resourceId: null, orderId: null },
   };
 }
@@ -412,6 +413,20 @@ describe('email', () => {
       assert.deepStrictEqual(await project.read(USER_PATH), { email: 'owner@fixture-brand.test', subscription: { ...subscription(), trial: { days: 14 } } });
       assert.deepStrictEqual(project.writes(), [USER_PATH]);
       assert.deepStrictEqual(ended(result, 'user'), ['made']);
+    });
+
+    // The old plan's last day stays, and with its cancellation pending the given one would read as ending then
+    test('email: an owner whose plan was cancelled with time left has the given one with nothing pending, and a second run writes nothing', async () => {
+      const config = brandConfig();
+      const cancellation = { pending: true, date: { timestampUNIX: 1893456000 } };
+      const project = await projectFor(config, { user: { subscription: { ...subscription(), cancellation } } });
+
+      const result = await runService(config, { project });
+      await runService(config, { project });
+
+      assert.strictEqual(result.status, 'success');
+      assert.deepStrictEqual(await project.read(USER_PATH), { subscription: { ...subscription(), cancellation: { ...cancellation, pending: false } } });
+      assert.deepStrictEqual(project.writes(), [USER_PATH]);
     });
 
     test('email: replyify.plan overrides the default tier', async () => {

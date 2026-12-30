@@ -6,7 +6,9 @@ Quick commands for reading/writing Firestore and managing Auth users directly fr
 
 **Run every command of this page inside the backend target.** At a brand root it takes `--target=<name>`: `npx omega firestore:get users/abc123 --target=backend`.
 
-For log commands, see [docs/backend/cli-logs.md](cli-logs.md).
+- **The stack names the `.env` files too**: the emulator reads `.env.development` and `--production` reads `.env.production`, each over the `.env`, whatever your terminal is set to.
+- **Every command ends with exit code 1 after an error**, a user or a document that is not there included. A "no" at a question prints `Aborted.` and ends with 0.
+- For log commands, see [docs/backend/cli-logs.md](cli-logs.md).
 
 ## Firestore Commands
 
@@ -31,10 +33,18 @@ npx omega firestore:delete <path>                       # Delete a document (emu
 ```bash
 npx omega auth:get <uid-or-email>                       # Get user by UID or email (emulator; --production for live)
 npx omega auth:list [--limit N] [--page-token T]        # List users (emulator; --production for live)
-npx omega auth:delete <uid-or-email>                    # Delete user (emulator; --production prompts for confirmation)
+npx omega auth:delete <uid-or-email>                    # Delete user through the backend (emulator; --production prompts for confirmation)
 npx omega auth:set-claims <uid-or-email> '<json>'       # Set custom claims (emulator; --production for live)
 npx omega auth:token <uid-or-email>                     # Mint a custom token + one-click sign-in URL (QA)
 ```
+
+### `auth:delete`: an account ends through the backend
+
+- It sends `DELETE /omega/user`, as the account page does. So the account goes with everything stored for the person, and the person gets the mail ([personal-data.md](personal-data.md#the-deletion)).
+- **An account that somebody can still be charged for is refused** in the backend's own words, with exit code 1 ([the checks](personal-data.md#when-an-account-may-end)).
+- **The backend has to answer**: the local one, or under `--production` the deployed one at the brand's API address, which takes `brand.url` in the config. `--url <address>` names another.
+  - With no answer it prints `The backend at <address> does not answer. Start it with "npx omega dev", or name another with --url.` The line below says why, such as an address with no `http://`. The admin key is never on that line.
+- The `.env` has to hold `OMEGA_ADMIN_KEY`, which `omega manage` puts there. Without it the command names the file.
 
 ### `auth:token` — log in as anyone (QA)
 
@@ -82,8 +92,8 @@ npx omega auth:get user@example.com
 # Set admin claims
 npx omega auth:set-claims user@example.com '{"admin":true}'
 
-# One-click sign-in URL for a seeded persona (emulator)
-npx omega auth:token _test.admin@playground.omegajs.dev --return /account
+# One-click sign-in URL for a seeded persona, at your brand's own domain (emulator)
+npx omega auth:token _test.admin@example.com --return /account
 
 # Delete from the emulator (the default — no confirmation needed)
 npx omega firestore:delete users/test123

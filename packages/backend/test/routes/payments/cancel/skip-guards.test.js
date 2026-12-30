@@ -47,7 +47,7 @@ function cancel(omega, user) {
     handler,
     functionName: 'payments-cancel',
     user,
-    data: { confirmed: true, skipGuards: true, reason: null, feedback: null },
+    data: { uid: user.auth.uid, confirmed: true, skipGuards: true, reason: null, feedback: null },
   });
 }
 
@@ -94,7 +94,7 @@ describe('Payment cancel endpoint: skipGuards is privileged', () => {
       handler,
       functionName: 'payments-cancel',
       user,
-      data: { confirmed: true, skipGuards: false, reason: null, feedback: null },
+      data: { uid: user.auth.uid, confirmed: true, skipGuards: false, reason: null, feedback: null },
     });
 
     assert.strictEqual(sent.code, 400, `The age guard should reject, got ${sent.code}: ${sent.body}`);

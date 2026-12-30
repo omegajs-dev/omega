@@ -8,7 +8,7 @@ OMEGA Client is the browser runtime of the OMEGA stack, with Firebase integratio
 
 - Authentication, reactive DOM data binding, Firestore, storage, push notifications, error tracking (Sentry), service-worker helpers, DOM/utility functions, and `omega.request()`, the harmonized API-fetch layer (fresh Bearer token, automatic `omega-properties` processing with server usage synced into bindings), each a plain property of the instance
 - `omega.auth.user`, always a `User` from `@omega.js/account`, the same class @omega.js/backend builds as `ctx.user`, never null. Signed out, `authenticated` is false and `plan` is basic
-  - It holds the stored account as own fields, and `authenticated`, `uid`, `email`, `plan`, `active`, `trialing`, `cancelling`, `everPaid` and `agreed` as getters
+  - It holds the stored account as own fields, and `authenticated`, `uid`, `email`, `plan`, `active`, `trialing`, `cancelling`, `everPaid`, `charged` and `agreed` as getters
   - `user.profile` (`displayName`, `photoURL`, `emailVerified`) comes from the sign-in, with one default for a person who has no name or picture ([modules.md § auth.user](modules.md#authuser))
 - Lazy Firebase imports to keep consumer bundles small
 - Reactive `data-omega-bind` DOM directives on one auth root, `auth.user`, beside the `usage`, `config` and `device` roots
@@ -77,6 +77,7 @@ The rest of `src/modules/` follows one rule:
   - `amounts`: `toUnitAmount`, `toDecimal`, `currencyDigits` and `afterDiscount`, a sum of money as a whole number, in and out ([modules.md § Amounts of money](modules.md#amounts-of-money-amountsjs)).
   - `price-text`: `priceText`, `moneyText`, `discountText` and `currencySign`, the ONE place a price becomes text ([modules.md § Prices as text](modules.md#prices-as-text-price-textjs)).
   - `script-json`: `scriptJson`, the ONE way a value is written into a page's script ([modules.md § JSON in a script](modules.md#json-in-a-script-script-jsonjs)).
+  - `appearance`: `APPEARANCES`, `pickAppearance` and `followAppearance`, the ONE rule for a light or a dark page on every surface ([modules.md § The look of a page](modules.md#the-look-of-a-page-appearancejs)).
   - `tracking-consent`: `allowsTracking` and `onTrackingAnswer`, the one rule for what needs the visitor's yes ([modules.md § The visitor's answer](modules.md#the-visitors-answer-tracking-consentjs)).
   - `site-path`: `isSitePath`, the ONE home of the return-path rule, for @omega.js/backend's connections route and @omega.js/web's connections callback.
   - `abandoned-cart`: `REMINDER_DELAYS`, `COLLECTION` and `STATUS`, the ONE home of the abandoned-cart contract. Every @omega.js/backend and @omega.js/web file that reads or writes a cart imports it ([docs/backend/payment-system.md](../backend/payment-system.md#abandoned-cart-reminders)).

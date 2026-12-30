@@ -1,4 +1,5 @@
 const { stamp } = require('@omega.js/client/modules/stamp.js');
+const endsNow = require('../_ends-now.js');
 const isTrialing = require('../_is-trialing.js');
 const TestLib = require('../../../../libraries/payment/providers/test.js');
 
@@ -8,7 +9,7 @@ const TestLib = require('../../../../libraries/payment/providers/test.js');
  * by writing directly to payments-webhooks/{eventId} with status=pending.
  * The on-write trigger picks it up and runs the full pipeline.
  *
- * If the user is trialing, simulates immediate cancellation (customer.subscription.deleted).
+ * If the subscription ends now (../_ends-now.js), simulates immediate cancellation (customer.subscription.deleted).
  * Otherwise, simulates cancel at period end (customer.subscription.updated with cancel_at_period_end=true).
  *
  * Only available in non-production environments.
@@ -48,12 +49,13 @@ module.exports = {
       ? (product.stripe?.productId || `_test_${product.id}`)
       : null;
 
-    // Detect if user is on a trial
+    // Detect if user is on a trial, and if the cancel is immediate
     const trialing = isTrialing(subscription);
+    const immediate = endsNow(subscription);
 
-    // Trialing: immediate cancel (customer.subscription.deleted)
-    // Non-trialing: cancel at period end (customer.subscription.updated)
-    const eventType = trialing
+    // Immediate: customer.subscription.deleted
+    // At period end: customer.subscription.updated
+    const eventType = immediate
       ? 'customer.subscription.deleted'
       : 'customer.subscription.updated';
     const eventId = `_test-evt-cancel-${timestamp}`;
@@ -61,12 +63,12 @@ module.exports = {
     const subscriptionObj = {
       id: resourceId,
       object: 'subscription',
-      status: trialing ? 'canceled' : 'active',
+      status: immediate ? 'canceled' : 'active',
       // A seeded persona may have no order; Firestore rejects undefined outright.
       metadata: { uid, orderId: orderId || null },
-      cancel_at_period_end: !trialing,
-      cancel_at: trialing ? now : periodEnd,
-      canceled_at: trialing ? now : null,
+      cancel_at_period_end: !immediate,
+      cancel_at: immediate ? now : periodEnd,
+      canceled_at: immediate ? now : null,
       start_date: now - (30 * 86400),
       trial_start: trialing ? (now - 86400) : null,
       trial_end: trialing ? now : null,
@@ -74,7 +76,7 @@ module.exports = {
         product: stripeProductId,
         interval: TestLib.intervalOf(subscription?.payment?.frequency),
         periodStart: now - (30 * 86400),
-        periodEnd: trialing ? now : periodEnd,
+        periodEnd: immediate ? now : periodEnd,
         unitAmount: subscription?.payment?.unitAmount,
         currency: subscription?.payment?.currency,
       }),
@@ -110,6 +112,6 @@ module.exports = {
       },
     });
 
-    ctx.log(`Test cancel provider: wrote payments-webhooks/${eventId} (${eventType}) for sub=${resourceId}, uid=${uid}, trialing=${trialing}`);
+    ctx.log(`Test cancel provider: wrote payments-webhooks/${eventId} (${eventType}) for sub=${resourceId}, uid=${uid}, immediate=${immediate}`);
   },
 };

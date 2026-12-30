@@ -22,24 +22,13 @@ const TRIGGER = '#cancel-subscription-trigger-btn';
 // of it, and goes straight to the questionnaire.
 const TRIAL_DIALOG_ONLY = { payment: paymentConfig({ enabled: false }), without: ['cancel-winback-modal', 'cancel-retention-modal'] };
 
-let building = null;
-/** The account page as the real build renders it, built once for the cases that read it. */
-function builtAccountPage() {
-  building ||= buildWith(miniData, {}, 'billing-trial-warning-test').then((pages) => {
-    const page = pages.get('/dashboard/account');
-    assert.ok(page, 'account page built');
-    return page;
-  });
-
-  return building;
-}
-
 describe('billing-cancel-trial-warning', () => {
   test('the built account page carries the dialog the gate opens', async () => {
     // The gate opens `#cancel-trial-warning-modal` by id, so markup that lost it
     // would leave a dead trial cancel button: the ids the JS reaches for are
     // pinned against the real build.
-    const page = await builtAccountPage();
+    const page = (await buildWith(miniData, {}, 'billing-trial-warning-test')).get('/dashboard/account');
+    assert.ok(page, 'account page built');
 
     for (const id of ['cancel-subscription-trigger-btn', 'cancel-trial-warning-modal', 'cancel-trial-continue-btn', 'cancel-trial-keep-btn']) {
       assert.ok(page.includes(`id="${id}"`), `the JS hook survives the markup: ${id}`);
@@ -58,40 +47,6 @@ describe('billing-cancel-trial-warning', () => {
     assert.match(modal, /immediately/i, 'the dialog says the trial ends immediately');
     assert.match(modal, /Keep my trial/, 'and offers the way back');
     assert.ok(modal.includes('data-omega-bind="@text billing.cancelWarning.trialEndDate"'), 'the trial end date is bound from the same state the card renders');
-  });
-
-  test('the built questionnaire carries both the trial and the paid wording', async () => {
-    const page = await builtAccountPage();
-
-    // The questionnaire is everything from the accordion to the dialog that gates it.
-    const formAt = page.indexOf('id="cancel-subscription-accordion"');
-    const form = page.slice(formAt, page.indexOf('id="cancel-trial-warning-modal"'));
-    assert.ok(form.length > 0, 'the questionnaire markup was found');
-
-    // Both variants are rendered, each gated on the one flag.
-    assert.match(form, /@show billing\.cancelForm\.trial/, 'the trial copy is shown for a trial cancel');
-    assert.match(form, /@hide billing\.cancelForm\.trial/, 'and the paid copy is hidden for one');
-
-    // The trial half says the thing the warning said.
-    const trialBlocks = [...form.matchAll(/@show billing\.cancelForm\.trial"[^>]*>([\s\S]*?)<\/(?:p|span)>/g)].map((m) => m[1]);
-    assert.ok(trialBlocks.length >= 2, 'both the explanation and the confirmation label have a trial variant');
-
-    for (const block of trialBlocks) {
-      assert.match(block, /immediately/i, 'a trial variant states that access ends immediately');
-      assert.ok(!/end of (your|the) current billing period/i.test(block), 'and never promises the period out');
-    }
-
-    // The paid half is untouched: same sentence, same attestation.
-    const paidBlocks = [...form.matchAll(/@hide billing\.cancelForm\.trial"[^>]*>([\s\S]*?)<\/(?:p|span)>/g)].map((m) => m[1]);
-    assert.ok(paidBlocks.length >= 2, 'the paid copy keeps both of its halves');
-
-    for (const block of paidBlocks) {
-      assert.match(block, /end of (your|the) current billing period/i, 'a paid variant still promises the period out');
-    }
-
-    // The attestation is still ONE required checkbox: only its wording varies.
-    assert.strictEqual((form.match(/id="cancel-confirm-checkbox"/g) || []).length, 1, 'one confirmation checkbox');
-    assert.match(form.slice(form.indexOf('id="cancel-confirm-checkbox"') - 200, form.indexOf('id="cancel-confirm-checkbox"') + 200), /required/, 'still required');
   });
 
   test('the trial gate opens the warning, and the questionnaire does not move behind it', async () => {

@@ -16,6 +16,7 @@ const { describe, test, before, after, needs, PAGE_CONFIG, SPAWN_TIMEOUT } = req
 const path = require('node:path');
 const { adminMarkup } = require('../../lib/admin-markup.js');
 const { adminPage } = require('../../lib/admin-page.js');
+const { refusal } = require('../../lib/billing-page.js');
 const { brandPage } = require('../../lib/brand-page.js');
 const { RULES_SKIP, frameworkRules } = require('../../lib/framework-rules.js');
 const { CORE_DIR, THEMES_DIR } = require('../../lib/web-target.js');
@@ -52,10 +53,11 @@ describe('admin-users', () => {
 /**
  * The whole page with an admin on it, who says yes to whatever it asks. Its database is down.
  * @param {object} routes - The backend's answers.
- * @returns {Promise<{ call: Function, page: object, requests: Function }>} As brandPage() answers them.
+ * @returns {Promise<{ call: Function, page: object, requests: Function, clock: object, told: string[] }>} As
+ *   brandPage() answers them, and `told`, each question and message the page has put to the admin so far.
  */
 async function startedPage(routes) {
-  const { call, page, requests } = await brandPage({
+  const { call, page, requests, clock } = await brandPage({
     url: 'https://brand.test/admin/users',
     html: adminMarkup('users/index'),
     modules: {
@@ -74,7 +76,11 @@ async function startedPage(routes) {
     },
   });
   // The page asks before it changes or deletes somebody, and tells what failed
-  page.on('dialog', (dialog) => { dialog.accept(); });
+  const told = [];
+  page.on('dialog', (dialog) => {
+    told.push(dialog.message());
+    dialog.accept();
+  });
   await call(async ({ omega, users, visit }, config) => {
     await visit.boot(config, { account: { roles: { admin: true } } });
     await omega.firestore._ensureInitialized();
@@ -82,7 +88,7 @@ async function startedPage(routes) {
     await users.default();
   }, { ...PAGE_CONFIG, environment: 'production', cloud: CLOUD });
 
-  return { call, page, requests };
+  return { call, page, requests, clock, told };
 }
 
 describe('admin-users-failures', () => {
@@ -139,6 +145,118 @@ describe('admin-users-disable', () => {
       'Enable user',
     ), { timeout: SPAWN_TIMEOUT });
     assert.deepStrictEqual(requests(CHANGE).map(({ body }) => body), [{ uid: 'member-7', disabled: true }]);
+  });
+
+  test('"Disable user" that the backend refuses tells the admin its words, and the row stays as it was', async (t) => {
+    const words = 'Stripe still charges this account for Premium (sub_7). Cancel that plan first: "Cancel plan" on the users page, or at Stripe itself.';
+    const member = { uid: 'member-7', email: 'member@brand.test', plan: 'premium', charged: true, auth: { disabled: false, emailVerified: true, providers: [] } };
+    const { call, page, told } = await startedPage({
+      'GET /omega/admin/users': { json: { users: [member] } },
+      [CHANGE]: refusal('plan-running', words),
+    });
+    const row = () => call(() => document.querySelector('#users-tbody tr').textContent);
+    await page.waitForSelector('.btn-toggle-disabled', { timeout: SPAWN_TIMEOUT });
+    const before = await row();
+
+    await call(() => { document.querySelector('.btn-toggle-disabled').click(); });
+
+    await t.waitFor(() => assert.ok(told.some((line) => line.includes(words))), { timeout: SPAWN_TIMEOUT });
+    await t.waitFor(async () => assert.strictEqual(await row(), before), { timeout: SPAWN_TIMEOUT });
+  });
+});
+
+describe('admin-users-cancel-plan', () => {
+  const CANCEL = 'POST /omega/payments/cancel';
+  const wait = { timeout: SPAWN_TIMEOUT };
+  const rowOf = (name, charged) => ({ uid: `u-${name}`, email: `${name}@brand.test`, plan: 'premium', subscriptionStatus: 'active', charged });
+
+  /** Wait until the rows, in order, have these words for the action, null for a row without it. */
+  const offers = (t, call, words) => t.waitFor(async () => assert.deepStrictEqual(
+    await call(() => [...document.querySelectorAll('#users-tbody tr')].map(($row) => $row.querySelector('.btn-cancel-plan')?.textContent.trim() ?? null)),
+    words,
+  ), wait);
+  const press = (call) => call(() => { document.querySelector('.btn-cancel-plan').click(); });
+
+  test('"Cancel plan" is on the row of somebody a payment service charges, ends that plan with one request, and goes', async (t) => {
+    let isCharged = true;
+    const { call, requests } = await startedPage({
+      // Bob's plan was given to him by hand
+      'GET /omega/admin/users': () => ({ json: { users: [rowOf('ada', isCharged), rowOf('bob', false)] } }),
+      [CANCEL]: () => {
+        isCharged = false;
+        return { json: { success: true } };
+      },
+    });
+
+    await offers(t, call, ['Cancel plan', null]);
+    await press(call);
+
+    // The page may draw the row before its request is out
+    await t.waitFor(() => assert.deepStrictEqual(
+      requests(CANCEL).map(({ body }) => body),
+      [{ uid: 'u-ada', confirmed: true, skipGuards: true, reason: 'Cancelled by an admin' }],
+    ), wait);
+    await offers(t, call, [null, null]);
+  });
+
+  test('"Cancel plan" that the backend refuses is back on the row, and the admin reads the backend\'s words', async (t) => {
+    const words = 'We found no plan of this account that can be cancelled';
+    const { call, told } = await startedPage({
+      'GET /omega/admin/users': { json: { users: [rowOf('ada', true)] } },
+      [CANCEL]: { status: 400, body: words },
+    });
+    await offers(t, call, ['Cancel plan']);
+
+    await press(call);
+
+    await t.waitFor(async () => assert.ok([...told, await call(() => document.body.innerText)].some((text) => text.includes(words))), wait);
+    await offers(t, call, ['Cancel plan']);
+  });
+
+  for (const [what, ended, status] of [
+    ['ends at once reads as cancelled in its row', true, 'cancelled'],
+    ['runs to its last day leaves its row as it was, and the admin reads that it is cancelled', false, 'active'],
+  ]) {
+    test(`a plan that ${what}`, async (t) => {
+      const { call } = await startedPage({
+        'GET /omega/admin/users': { json: { users: [rowOf('ada', true)] } },
+        [CANCEL]: { json: { success: true, ended } },
+      });
+      await offers(t, call, ['Cancel plan']);
+
+      await press(call);
+
+      await t.waitFor(async () => assert.match(await call(() => document.body.innerText), /cancelled/i), wait);
+      assert.deepStrictEqual(
+        await call(() => [...document.querySelectorAll('#users-tbody td:nth-child(2) > *')].map(($part) => $part.textContent)),
+        ['Premium', status],
+      );
+      await offers(t, call, [null]);
+    });
+  }
+});
+
+describe('admin-users-delete', () => {
+  test('a delete whose answer takes over a minute, as a slow goodbye mail makes it, is no failure: the row goes', async (t) => {
+    const DELETE = 'DELETE /omega/user';
+    const wait = { timeout: SPAWN_TIMEOUT };
+    let answer;
+    const { call, page, requests, clock, told } = await startedPage({
+      'GET /omega/admin/users': { json: { users: ['ada', 'bob'].map((name) => ({ uid: `u-${name}`, email: `${name}@brand.test`, plan: 'basic' })) } },
+      [DELETE]: () => new Promise((resolve) => { answer = () => resolve({ json: { success: true } }); }),
+    });
+    await page.waitForSelector('.btn-delete-user', wait);
+    await call(() => { document.querySelector('.btn-delete-user').click(); });
+    await t.waitFor(() => assert.strictEqual(requests(DELETE).length, 1), wait);
+
+    await clock.pause();
+    await clock.advance(65000);
+    answer();
+
+    await t.waitFor(async () => assert.deepStrictEqual({
+      listed: await call(() => [...document.querySelectorAll('#users-tbody .font-monospace')].map(($uid) => $uid.textContent)),
+      failures: told.filter((line) => /failed/i.test(line)),
+    }, { listed: ['u-bob'], failures: [] }), wait);
   });
 });
 

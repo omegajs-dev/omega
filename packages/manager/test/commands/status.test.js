@@ -178,6 +178,30 @@ describe('status-command', () => {
     assert.ok(names.includes(firebase.name), JSON.stringify(report.missing.tools));
   });
 
+  test('a brand with one backend of each kind misses Java and the Firebase CLI for the Firebase one alone, the server\'s folder not made yet', async (t) => {
+    const root = await backendBrand(t);
+    const file = path.join(root, 'config', 'omega.json5');
+    const config = JSON5.parse(fs.readFileSync(file, 'utf8'));
+    config.targets.server = { type: 'backend', projectType: 'custom' };
+    fs.writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
+
+    const report = JSON.parse(status(root, ['--json'], { PATH: pathWithoutMachineTools() }).stdout);
+
+    assert.deepStrictEqual(report.missing.tools.map(({ target, name }) => `${target}: ${name}`), ['backend: java', 'backend: firebase']);
+  });
+
+  test('a backend that its own file makes a server misses no machine tool', async (t) => {
+    const root = await backendBrand(t);
+    const own = path.join(root, 'targets', 'backend', 'config', 'omega.json5');
+    fs.mkdirSync(path.dirname(own), { recursive: true });
+    fs.writeFileSync(own, "{ projectType: 'custom' }\n");
+
+    const report = JSON.parse(status(root, ['--json'], { PATH: pathWithoutMachineTools() }).stdout);
+
+    assert.deepStrictEqual(report.targets.map(({ type }) => type).sort(), ['backend', 'web'], 'the brand was read');
+    assert.deepStrictEqual(report.missing.tools, []);
+  });
+
   test('a Firebase CLI too old for omega is listed as too old, with its version', { skip: NO_RECORDED_TOOLS }, async (t) => {
     const root = await backendBrand(t);
     const { env } = recordTools({ java: {}, firebase: { '--version': { stdout: '15.22.4\n' } } });

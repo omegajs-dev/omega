@@ -8,6 +8,7 @@
  * speak over no fetch, the AI and the report's mail, are replaced on the ctx.
  * `_`-prefixed: a helper, never a suite.
  */
+const assert = require('node:assert/strict');
 const sharp = require('sharp');
 // The process's ONE instance: a provider reads the brand's config off it, so it is the one booted here
 const instance = require('../../dist/omega/index.js');
@@ -39,12 +40,20 @@ const SUBSCRIPTIONS = /api\.beehiiv\.com\/v2\/publications\/[^/]+\/subscriptions
 // One page of the account's campaigns whose name holds a word
 const SINGLE_SEND_SEARCH = /api\.sendgrid\.com\/v3\/marketing\/singlesends\/search(?:\?|$)/;
 
-/** The brand config every case starts from: both roles on, each provider configured, and omega's own campaigns on in both. */
-function brandConfig() {
+// The address contacts are handed to SendGrid at
+const CONTACTS = /api\.sendgrid\.com\/v3\/marketing\/contacts$/;
+
+/**
+ * The brand config every case starts from: both roles on, each provider configured, and omega's own campaigns on in both.
+ * @param {object} [own] - What another brand has of its own, each key replacing BRAND's whole
+ */
+function brandConfig(own) {
+  const brand = { ...structuredClone(BRAND), ...own };
+
   return {
-    brand: structuredClone(BRAND),
+    brand,
     // Its own parent, as a brand naming no company resolves
-    company: { id: null, name: BRAND.name, url: BRAND.url, images: {} },
+    company: { id: null, name: brand.name, url: brand.url, images: {} },
     marketing: {
       campaigns: { enabled: true, recurring: { enabled: true }, providers: { sendgrid: { listId: 'lst_acme', groups: { ...GROUPS } } } },
       newsletter: { enabled: true, recurring: { enabled: true }, providers: { beehiiv: { publicationId: PUBLICATION_ID } }, content: { template: 'clean', categories: ['platforms'], tone: 'direct' } },
@@ -54,15 +63,15 @@ function brandConfig() {
 }
 
 /**
- * The account's verified senders: one per SENDERS row, at the contact-email
+ * A brand's verified senders in the account: one per SENDERS row, at the contact-email
  * domain, built by the backend's own `senderFrom`.
  */
-function rowSenders() {
-  const domain = BRAND.contact.email.split('@')[1];
+function rowSenders({ name, contact } = BRAND) {
+  const domain = contact.email.split('@')[1];
 
   return Object.keys(SENDERS).map((key, index) => ({
     id: 9 + index,
-    from_email: senderFrom(key, { brandName: BRAND.name, domain }).email,
+    from_email: senderFrom(key, { brandName: name, domain }).email,
     verified: true,
   }));
 }
@@ -127,18 +136,19 @@ function unlistedFields(post, fields = POST_FIELDS, parent = '') {
  * segment list, `{ key: { id, query } }` (a null query is a segment with no
  * query_dsl), `singleSends` its campaigns, `{ name: id }`, and `beehiivSegments`
  * the publication's, `{ key: id }`. A null list is a listing outage, a 503, and a
- * deleted entry is listed no more. `verifiedSenders` is the account's sender list,
- * the row-built one unless given. `subscriptionPage(n)` answers the nth page of the
- * publication's subscriptions. A post with a field Beehiiv's page does not list is refused,
- * a 400, and has no `response` in `beehiivPosts()`. Each listing of the parent's sources has a new
- * url, so a newsletter run twice has one to write from both times. `github` is a githubDouble()
- * unless given: a live case hands in inPlaceOf()'s, the real one (_live-repo.js).
+ * deleted entry is listed no more. `verifiedSenders` is the account's sender list, the row-built one
+ * unless given, and `contactRefusal` its words, a 400, to a contact it is handed, taken without them.
+ * `subscriptionPage(n)` answers the nth page of the publication's subscriptions. A post with a field
+ * Beehiiv's page does not list is refused, a 400, and has no `response` in `beehiivPosts()`. Each
+ * listing of the parent's sources has a new url, so a newsletter run twice has one to write from both
+ * times. `github` is a githubDouble() unless given: a live case hands in inPlaceOf()'s (_live-repo.js).
  */
 function fakeProviderApi({
   sendgridSegments = {},
   singleSends = {},
   beehiivSegments = {},
   verifiedSenders = rowSenders(),
+  contactRefusal,
   subscriptionPage = () => { throw new Error('fake provider API: this publication lists no subscriptions'); },
   github = githubDouble(),
 } = {}) {
@@ -171,6 +181,9 @@ function fakeProviderApi({
     }],
     ['POST', /api\.sendgrid\.com\/v3\/marketing\/segments\/2\.0$/, () => ({ id: `seg_temp_${++nextId}` })],
     ['DELETE', /api\.sendgrid\.com\/v3\/marketing\/segments\/2\.0\/([^/?]+)$/, (url, match) => { segments = without(segments, match[1]); return {}; }],
+    ['PUT', CONTACTS, () => (contactRefusal
+      ? Response.json({ errors: [{ message: contactRefusal }] }, { status: 400 })
+      : { job_id: `job_${++nextId}` })],
     ['GET', /api\.sendgrid\.com\/v3\/verified_senders/, () => ({ results: structuredClone(verifiedSenders) })],
     ['POST', /api\.sendgrid\.com\/v3\/marketing\/singlesends$/, () => ({ id: `ss_${++nextId}` })],
     ['PUT', /api\.sendgrid\.com\/v3\/marketing\/singlesends\/[^/]+\/schedule$/, () => ({ send_at: 'now', status: 'scheduled' })],
@@ -241,6 +254,7 @@ function fakeProviderApi({
     ],
     singleSends: () => to('POST', /api\.sendgrid\.com\/v3\/marketing\/singlesends$/),
     tempSegments: () => to('POST', /api\.sendgrid\.com\/v3\/marketing\/segments\/2\.0$/),
+    contacts: () => to('PUT', CONTACTS),
     subscriptionListings: () => to('GET', SUBSCRIPTIONS),
     beehiivPosts: () => to('POST', /api\.beehiiv\.com\/v2\/publications\/[^/]+\/posts$/),
     githubCalls: () => github.calls,
@@ -309,15 +323,65 @@ function campaignCtx({ admin, config = brandConfig(), env = SENDING, mail } = {}
   return context;
 }
 
+/** A plain campaign that goes out now, `extra` over its settings. */
+function campaign(extra) {
+  return {
+    name: '[TEST] Audience',
+    subject: 'Audience',
+    template: 'card',
+    data: { content: { title: 'Audience', message: 'A body for the audience.' } },
+    sendAt: 'now',
+    ...extra,
+  };
+}
+
+/** Send once, on a run whose sends go out unless `env` says another; answer the throw, or the per-role result. */
+async function attempt(api, settings, { config = brandConfig(), env } = {}) {
+  return withProviderApi(api, async () => {
+    const { ctx } = campaignCtx({ config, env });
+
+    try {
+      return { result: await ctx.email.sendCampaign(settings) };
+    } catch (error) {
+      return { thrown: error };
+    }
+  });
+}
+
+/**
+ * The campaign failed: a throw, or every requested role (every answered one
+ * when `roles` is null) answered a failure. Answers the failures to read.
+ */
+function failures({ thrown, result }, roles) {
+  if (thrown) {
+    return [{ error: thrown.message, code: thrown.code }];
+  }
+
+  const answered = (roles || Object.keys(result || {})).map((role) => result?.[role]);
+
+  assert.ok(answered.length > 0 && answered.every((entry) => entry && entry.success === false), `every requested role must fail, got ${JSON.stringify(result)}`);
+
+  return answered;
+}
+
+/** That the campaign failed as failures() says, each failure a coded 400 that names `key`. */
+function expectFailureNames(outcome, roles, key) {
+  for (const failure of failures(outcome, roles)) {
+    assert.ok(String(failure.error).includes(key), `the failure names the key ${key}, got ${failure.error}`);
+    assert.strictEqual(failure.code, 400, `a permanent fault is a coded 400, got ${failure.code}`);
+  }
+}
+
 const NEWSLETTER_FIXTURE = require('../fixtures/email/clean.json');
 
 /**
  * Stand in for the paid AI on `ctx`: a fit score for the source, the newsletter's structure and a png for each image.
  * @param {object} ctx - The run's ctx
- * @param {{ structure?: object, color?: string, refusal?: Error }} [answers] - The structure, the clean fixture unless given, what each image is filled with, and what every request but an image's ends in
- * @param {string[]} [asked] - Takes the name of each call
+ * @param {{ structure?: object, color?: string, refusal?: Error, harmful?: string }} [answers] - The structure, the clean fixture unless given, what each image is filled with, what every request but an image's ends in, and the word that makes a text harmful, no text being harmful without one
+ * @param {string[]} [asked] - Takes the name of each request
  */
-function standInAi(ctx, { structure = NEWSLETTER_FIXTURE, color = '#ffffff', refusal } = {}, asked = []) {
+function standInAi(ctx, { structure = NEWSLETTER_FIXTURE, color = '#ffffff', refusal, harmful } = {}, asked = []) {
+  ctx.ai.isHarmful = async (text) => Boolean(harmful) && text.includes(harmful);
   ctx.ai.request = async (request) => {
     asked.push('ai.request');
 
@@ -431,6 +495,10 @@ module.exports = {
   withProviderApi,
   SENDING,
   campaignCtx,
+  campaign,
+  attempt,
+  failures,
+  expectFailureNames,
   NEWSLETTER_FIXTURE,
   NEWSLETTER_CAMPAIGN_ID,
   runNewsletter,

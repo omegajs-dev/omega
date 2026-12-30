@@ -32,9 +32,9 @@ stays hand-made — PayPal retired the sandbox-accounts API (see below).
   (`npx mgr manage --service=payment` at the playground root); read the current
   ids from the config write-backs (`stripe.productId`, `paypal.productId`) and
   list plans via `GET /v1/billing/plans?product_id=<paypal.productId>`.
-- **Sandbox buyer** — `qa-fixture-buyer@playground.omegajs.dev`, created by hand
-  through PayPal's guest checkout during the 2026-08-17 drive. Its wallet holds a
-  working generator-BIN Visa. It is DURABLE — the hoops are one-time, not per
+- **Sandbox buyer**: a PayPal sandbox login whose address starts with
+  `qa-fixture-buyer`, created by hand through PayPal's guest checkout during the
+  2026-08-17 drive. Its wallet holds a working generator-BIN Visa. It is DURABLE — the hoops are one-time, not per
   drive. If the login is lost, recreate it through the guest flow below, or from
   the Developer Dashboard (Sandbox → Accounts → Create Account).
   **There is no API for this** (probed 2026-08-18, #348): the app-credential token

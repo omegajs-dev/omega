@@ -154,7 +154,7 @@ module.exports = async (options = {}) => {
 
   // A custom target joins the fan-out under its own NAME; like every
   // target, it boots only when its package.json declares a `start` script.
-  const discovered = discoverTargets(brandRoot);
+  const discovered = discoverTargets(brandRoot, { env });
 
   // `--local` links the whole brand from the monorepo before anything reads what is installed,
   // so the monorepo watch below starts on the fresh link

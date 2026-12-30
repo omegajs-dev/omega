@@ -8,7 +8,7 @@
  */
 const { parseJsonReply } = require('@omega.js/devkit/parse-json-reply');
 const { wholeInTime } = require('../parts.js');
-const { normalizePrompt } = require('../prompt.js');
+const { normalizePrompt, stringifyContent } = require('../prompt.js');
 const { parseToolArguments } = require('../tool-arguments.js');
 
 const DEFAULT_MAX_TOKENS = 2048;
@@ -244,26 +244,6 @@ function mapStopReason(stopReason) {
   return 'end';
 }
 
-function stringifyContent(content) {
-  if (!content) {
-    return '';
-  }
-
-  if (typeof content === 'string') {
-    return content;
-  }
-
-  // OpenAI sometimes uses [{ type: 'input_text', text: '...' }] — flatten to string
-  if (Array.isArray(content)) {
-    return content
-      .filter((c) => c.type === 'input_text' || c.type === 'text')
-      .map((c) => c.text || '')
-      .join('\n');
-  }
-
-  return String(content);
-}
-
 /**
  * The Messages API body of a call, for either Claude provider: only what its model takes.
  *
@@ -389,5 +369,4 @@ module.exports = {
   readReply,
   extractToolCalls,
   mapStopReason,
-  stringifyContent,
 };

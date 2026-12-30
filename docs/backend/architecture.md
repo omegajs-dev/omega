@@ -62,14 +62,13 @@ config package's own function.
 
 ## Dual-Mode Support
 
-@omega.js/backend supports two deployment modes, picked by the brand's config —
-`targets.backend.projectType` in `config/omega.json5`, read by `initialize()`, so a
-consumer's `src/index.js` is the same in both. An explicit `projectType` option overrides it.
+- @omega.js/backend supports two deployment modes, picked by the target's own `projectType` in the brand's config and read by `initialize()`, so a consumer's `src/index.js` is the same in both. An explicit `projectType` option overrides it.
+- A brand may have one backend of each kind ([config.md](../shared/config.md#a-brand-with-both-kinds)).
 - **Firebase Functions** (`projectType: 'firebase'`, the default): Cloud Functions v2 with Firebase triggers. What omega sets for each: [routes.md](routes.md#what-omega-sets-for-every-function)
 - **Custom Server** (`projectType: 'custom'`): the same routes, schemas, request pipeline and
   services (the framework's routes under `/omega/`, a consumer's at their own path), served by the Express app on the env's `PORT` (`src/omega/server.js`,
   `omega.server`) for a container host. `firebase-functions` is never loaded
-  (`omega.firebase.functions` is `null`); `firebase-admin` still is. The Firebase-only CLI verbs (`deploy`, `serve`, `emulator`, `test`) refuse and
+  (`omega.firebase.functions` is `null`); `firebase-admin` still is. The Firebase-only CLI verbs (`deploy`, `dev`, `serve`, `emulator`) refuse and
   name their replacement lane — `src/cli/utils/project-type.js` is the one home of that list.
 
 ## Services

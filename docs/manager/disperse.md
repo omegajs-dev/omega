@@ -1,7 +1,7 @@
 # The disperse service: the keys go to GitHub
 
 - A deploy builds on GitHub's computer, which has no `.env`. So the keys a target needs stand in the brand's source repo, as its Actions secrets.
-- `disperse` sends them. It runs right after `ai`, the last service that asks for a key or makes one, so a key typed or made anywhere in a walk goes out in that same walk.
+- `disperse` sends them, and deletes the ones there that omega sends for no target. It runs right after `ai`, the last service that asks for a key or makes one, so a key typed or made anywhere in a walk goes out in that same walk.
 - Each deploy sends its target's keys too, before it starts the build ([deploys.md](../shared/deploys.md)). This service brings a brand up to date with no deploy.
 
 ## What it reconciles
@@ -16,6 +16,14 @@ One operation, `secrets`, once for each target of a framework:
 - A custom target is passed over: omega does not know which keys it needs.
 - A dry run names the keys it would send, and sends none.
 
+### The old keys at GitHub
+
+- Once every target has been tried, the old keys go, all in one change that names each.
+- **Every Actions secret of the repo that omega sends for no target is deleted, one you set by hand too.** What stays, and when nothing is deleted: [deploys.md](../shared/deploys.md#what-github-keeps-of-your-keys).
+- A key that this computer lacks and something still needs stays. The step warns, naming each with the `gh secret delete` line.
+- When GitHub refused a key above, nothing is deleted: the old one may be what the deploys still work by.
+- A dry run plans the change. A refused delete ends the command with 1, as any refused change does.
+
 ## When it does nothing
 
 - With no `repo.owner` in the config: there is no repo to send to.
@@ -23,7 +31,7 @@ One operation, `secrets`, once for each target of a framework:
 - When the source repo is not on GitHub, because the [`repo`](repo.md) service was refused, or when this checkout has no remote there: one line says so.
 - During `omega dev`: its walk is local work alone.
 
-To send the keys alone: `npx omega manage --service=disperse`.
+To send the keys alone: `npx omega manage --service=disperse`. With `--dry-run` it names what it would send and delete.
 
 ## What it never carries
 

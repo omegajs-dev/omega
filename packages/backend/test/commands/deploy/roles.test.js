@@ -235,11 +235,11 @@ describe('deploy roles: the precheck names the actAs grant a runner deploy needs
     const logger = recordingLogger();
 
     try {
-      // On a CI runner, whose repo holds the secrets already, so push-secrets sends nothing
+      // On a CI runner, whose repo holds the secrets already, so push-secrets sends nothing and stale-secrets asks nothing
       const env = ownEnv({ CI: 'true', ...setting, PATH: recordTools(INSTALL_TOOLS).env.PATH });
       const result = await deployPrecheck({ projectDir: targetDir, options: {}, logger, env });
 
-      assert.deepStrictEqual(result.ran, ['omega-release', 'push-secrets'], 'the step that threw did not finish, and the one after it ran');
+      assert.deepStrictEqual(result.ran, ['omega-release', 'push-secrets', 'stale-secrets'], 'the step that threw did not finish, and the ones after it ran');
       assert.ok(logger.warned.join('\n').includes('verify-deploy-roles failed during the deploy precheck (non-fatal)'), 'the runner reports it softly');
       assert.ok(logger.warned.join('\n').includes(`add-iam-policy-binding ${APPSPOT_SA}`), 'and the fix reaches the operator');
     } finally {

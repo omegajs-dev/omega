@@ -14,6 +14,10 @@ const paypalProvider = require('../../../dist/omega/routes/payments/webhook/prov
 const chargebeeProvider = require('../../../dist/omega/routes/payments/webhook/providers/chargebee.js');
 const stripeProvider = require('../../../dist/omega/routes/payments/webhook/providers/stripe.js');
 const testProvider = require('../../../dist/omega/routes/payments/webhook/providers/test.js');
+const Chargebee = require('../../../dist/omega/libraries/payment/providers/chargebee.js');
+const PayPal = require('../../../dist/omega/libraries/payment/providers/paypal.js');
+const CHARGEBEE_TRIAL = require('../../fixtures/chargebee/subscription-in-trial.json');
+const PAYPAL_SUSPENDED = require('../../fixtures/paypal/subscription-suspended.json');
 const { runTrigger, stripeAccount, withStripe, subscriptionPayload, paidSubscription, subscriberDocs } = require('../../lib/_webhook-harness.js');
 const { ownOmega, ownContext } = require('../../lib/_own-omega.js');
 const assert = require('node:assert/strict');
@@ -64,20 +68,45 @@ function subscriptionConverted() {
   return { ...subscriptionAfterTrial(), trial: { ...subscriptionInTrial().trial, outcome: 'converted' } };
 }
 
-// Chargebee's in-trial payload (test/fixtures/chargebee/subscription-in-trial.json)
-// names no `current_term_end`, so `expires` folds to the epoch while
-// `trial.expires` is real. Every trial rule has to see THIS shape as a trial, or
-// Chargebee's whole trial funnel goes dark.
-function chargebeeSubscriptionInTrial() {
-  return { ...subscriptionInTrial(), expires: { timestampUNIX: 0 } };
+// The STORED subscription whose conversion the sweep found out: it stamps the outcome and
+// leaves the term as it is, so by its dates the record still looks like a trial.
+function subscriptionStamped() {
+  return { ...subscriptionInTrial(), trial: { ...subscriptionInTrial().trial, outcome: 'converted' } };
 }
 
-// With the provider API unreachable, the stale fallback hands over the webhook's
-// own body, and a Chargebee body naming no `current_term_end` folds `expires` to
-// the epoch for a PAID subscription as for a trialing one. The two payloads are
-// identical, so only the state the subscription arrived FROM tells them apart.
-function degradedPaidSubscription() {
-  return chargebeeSubscriptionInTrial();
+// The brand that sells the plan of the fixtures
+const SOLD = {
+  payment: {
+    currency: 'USD',
+    products: [{ id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { monthly: 499 }, chargebee: { itemId: 'somiibo-pro' }, paypal: { productId: 'PROD-premium' } }],
+  },
+};
+
+// The repo's Chargebee trial as omega's own transform answers it, while it runs or in a later
+// `state`. Chargebee names no `current_term_end` in a trial, so its last day is the trial's end.
+function chargebeeSubscriptionInTrial(state = {}) {
+  return Chargebee.toUnifiedSubscription({ ...CHARGEBEE_TRIAL, ...state }, { config: SOLD });
+}
+
+// The same one in the first term that is paid for
+function chargebeeSubscriptionAfterTrial() {
+  const { trial_end: start } = CHARGEBEE_TRIAL;
+
+  return chargebeeSubscriptionInTrial({ status: 'active', activated_at: start, current_term_start: start, current_term_end: start + 30 * 24 * 60 * 60 });
+}
+
+// The plan PayPal suspended in the repo's fixture, here one with 14 days of trial, as omega's
+// own transform answers it, or in another `state`
+function paypalSubscriptionSuspended(state = {}) {
+  const _plan = {
+    product_id: 'PROD-premium',
+    billing_cycles: [
+      { tenure_type: 'TRIAL', frequency: { interval_unit: 'DAY', interval_count: 14 }, total_cycles: 1 },
+      { tenure_type: 'REGULAR', frequency: { interval_unit: 'MONTH', interval_count: 1 } },
+    ],
+  };
+
+  return PayPal.toUnifiedSubscription({ ...PAYPAL_SUSPENDED, _plan, ...state }, { config: SOLD });
 }
 
 // A completed one-time purchase, as the order carries it when the refund lands
@@ -200,7 +229,7 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
   // Chargebee ends a trial with no card on file by CANCELLING it, and that is
   // a lapse, never paid churn for a customer who never paid a cent.
   test('a-trial-cancelled-with-no-card-on-file-is-a-lapse-not-churn', async () => {
-    const cancelled = { ...chargebeeSubscriptionInTrial(), status: 'cancelled' };
+    const cancelled = chargebeeSubscriptionInTrial({ status: 'cancelled', cancelled_at: CHARGEBEE_TRIAL.trial_end });
 
     const resolved = analytics.resolvePaymentEvent(
       'subscription', 'subscription-cancelled', 'subscription_cancelled', cancelled, {}, null, chargebeeSubscriptionInTrial()
@@ -209,15 +238,28 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
     assert.ok(resolved, 'a trial cancelled at its end should resolve to a trackable event');
     assert.strictEqual(resolved.event, 'trial_lapse', 'nobody churned: a trial ended without ever paying');
     assert.notStrictEqual(resolved.event, 'subscription_cancel', 'a customer who never paid cannot be paid churn');
-    assert.strictEqual(valueSent(resolved), 9.99, 'the value is the subscription that never started paying');
+    assert.strictEqual(valueSent(resolved), 4.99, 'the value is the subscription that never started paying');
     assert.strictEqual(resolved.isRecurring, false, 'nothing was ever charged');
 
     // The sweep derives this same id for a lapse, collapsing a race on the two
     // platforms that key on an event id. GA4 dedupes ecommerce on
     // `transaction_id` and a lapse is CUSTOM, so what keeps GA4 honest is a
     // cancelled subscription leaving the sweep's `status == active` query.
-    assert.strictEqual(analytics.resolveEventId(resolved, { id: '_test-order', metadata: { updatedBy: { event: { id: 'evt_cancel' } } } }), 'trial_lapse._test-sub-analytics', 'the lapse keys on the SUBSCRIPTION however it was announced');
+    assert.strictEqual(analytics.resolveEventId(resolved, { id: '_test-order', metadata: { updatedBy: { event: { id: 'evt_cancel' } } } }), `trial_lapse.${CHARGEBEE_TRIAL.id}`, 'the lapse keys on the SUBSCRIPTION however it was announced');
   });
+
+  // Chargebee calls a trial by its own status only while it runs and goes on.
+  for (const [what, status] of [['set-to-end', 'non_renewing'], ['yet-to-begin', 'future']]) {
+    test(`a-chargebee-trial-that-was-${what}-is-a-lapse-once-it-is-cancelled`, async () => {
+      const cancelled = chargebeeSubscriptionInTrial({ status: 'cancelled', cancelled_at: CHARGEBEE_TRIAL.trial_end });
+
+      const resolved = analytics.resolvePaymentEvent(
+        'subscription', 'subscription-cancelled', 'subscription_cancelled', cancelled, {}, null, chargebeeSubscriptionInTrial({ status })
+      );
+
+      assert.strictEqual(resolved?.event, 'trial_lapse');
+    });
+  }
 
   // The rule reads the unified TERM, never a provider name: a subscriber who
   // simply quits mid-trial on Stripe or PayPal is the same story.
@@ -245,19 +287,26 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
     assert.strictEqual(valueSent(resolved), 9.99, 'the value is the subscription that ended');
   });
 
-  // The lapse rule reads the PRIOR state, and that state is a stored delivery
-  // like any other: a degraded one carries no term, which reads as a trial the
-  // subscription left long ago. So the cancelled payload's own evidence has the
-  // last word: a term that outlived the trial's end is a subscriber who paid.
-  test('a-paid-cancellation-is-churn-even-when-the-stored-record-arrived-degraded', async () => {
+  // The lapse rule reads the PRIOR state, and the record can have missed the event of the
+  // charge. So the cancelled payload's own evidence has the last word: a term that outlived
+  // the trial's end is a subscriber who paid.
+  test('a-paid-cancellation-is-churn-even-when-the-record-is-still-in-the-trial', async () => {
     const cancelled = { ...subscriptionAfterTrial(), status: 'cancelled' };
 
     const resolved = analytics.resolvePaymentEvent(
-      'subscription', 'subscription-cancelled', 'customer.subscription.deleted', cancelled, {}, null, degradedPaidSubscription()
+      'subscription', 'subscription-cancelled', 'customer.subscription.deleted', cancelled, {}, null, subscriptionInTrial()
     );
 
-    assert.strictEqual(resolved.event, 'subscription_cancel', 'a thin record on file cannot turn paid churn into a trial');
+    assert.strictEqual(resolved.event, 'subscription_cancel', 'a record that is behind cannot turn paid churn into a trial');
     assert.strictEqual(valueSent(resolved), 9.99);
+  });
+
+  test('a-trial-that-is-stamped-converted-is-churn-once-it-is-cancelled', async () => {
+    const resolved = analytics.resolvePaymentEvent(
+      'subscription', 'subscription-cancelled', 'BILLING.SUBSCRIPTION.CANCELLED', { ...subscriptionInTrial(), status: 'cancelled' }, {}, null, subscriptionStamped()
+    );
+
+    assert.strictEqual(resolved.event, 'subscription_cancel', 'its conversion was reported, so a lapse would be a second outcome');
   });
 
   // A trial that lapses tells its story ONCE, at the decline. The provider then
@@ -280,13 +329,6 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
     );
 
     assert.strictEqual(resolved, null, 'the outcome was already told at the decline');
-
-    // Chargebee suspends a mid-trial subscription with no term of its own, so the
-    // same sequence has to read alike through the epoch-expiry shape.
-    const chargebeeSuspended = { ...chargebeeSubscriptionInTrial(), status: 'suspended' };
-    const chargebeeCancelled = { ...chargebeeSubscriptionInTrial(), status: 'cancelled' };
-
-    assert.strictEqual(analytics.resolvePaymentEvent('subscription', 'subscription-cancelled', 'subscription_cancelled', chargebeeCancelled, {}, null, chargebeeSuspended), null, 'a term that never existed never left the trial either');
   });
 
   // The boundary of the rule above: this subscriber converted and paid for
@@ -302,6 +344,24 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
     assert.strictEqual(resolved.event, 'subscription_cancel', 'a subscriber who paid and then lapsed on dunning is churn');
     assert.strictEqual(valueSent(resolved), 9.99, 'the value is the subscription that ended');
   });
+
+  // PayPal names no next billing day for a plan it has suspended, so the record has no last
+  // day to compare, and the outcome stored on it tells the two apart.
+  for (const [what, raw, stored, event] of [
+    ['whose-first-charge-after-the-trial-failed-tells-no-second-story', { billing_info: { ...PAYPAL_SUSPENDED.billing_info, last_payment: undefined, failed_payments_count: 1 } }, {}, null],
+    ['that-was-paid-for-after-its-trial-is-still-churn', { start_time: '2025-11-04T10:09:59Z' }, { outcome: 'converted' }, 'subscription_cancel'],
+  ]) {
+    test(`a-suspended-paypal-plan-${what}-once-it-is-cancelled`, async () => {
+      const suspended = paypalSubscriptionSuspended(raw);
+      Object.assign(suspended.trial, stored);
+      assert.deepStrictEqual([suspended.status, suspended.trial.claimed, suspended.expires.timestampUNIX], ['suspended', true, 0]);
+      const cancelled = paypalSubscriptionSuspended({ ...raw, status: 'CANCELLED', status_update_time: '2026-03-25T14:00:00Z' });
+
+      const resolved = analytics.resolvePaymentEvent('subscription', 'subscription-cancelled', 'BILLING.SUBSCRIPTION.CANCELLED', cancelled, {}, null, suspended);
+
+      assert.strictEqual(resolved?.event ?? null, event);
+    });
+  }
 
   test('requesting-a-cancellation-stays-event-less', async () => {
     // Requesting one changes a SCHEDULE, not an outcome: the subscription is
@@ -399,8 +459,7 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
 
   // The resolver decides the label and the pipeline decides the WRITE that makes
   // the next charge a renewal, so both read one predicate rather than keeping a
-  // copy each, the same arrangement `isInsideTrial` has with the
-  // trial-lapse sweep.
+  // copy each.
   test('the-conversion-the-pipeline-stamps-is-the-conversion-the-resolver-books', async () => {
     const charge = { transitionName: null, eventType: 'invoice.payment_succeeded' };
 
@@ -440,54 +499,49 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
 
   test('a-chargebee-zero-dollar-trial-invoice-books-nothing-either', async () => {
     const resolved = analytics.resolvePaymentEvent(
-      'subscription', null, 'invoice.payment_succeeded', chargebeeSubscriptionInTrial(), {}, null, chargebeeSubscriptionInTrial()
+      'subscription', null, 'subscription_renewed', chargebeeSubscriptionInTrial(), {}, null, chargebeeSubscriptionInTrial()
     );
 
-    assert.strictEqual(resolved, null, 'the no-term shape is inside the trial on both sides too');
+    assert.strictEqual(resolved, null, 'it is inside the trial on both sides too');
   });
 
-  // Chargebee names no current_term_end while a trial runs, so a term-end
-  // comparison cannot see a Chargebee trial at all: the conversion would
-  // fall straight through to the renewal branch.
+  // Chargebee names no current_term_end while a trial runs, so the trial's end is its
+  // last day on the record, and the charge that moves it past is the conversion.
   test('a-chargebee-conversion-is-a-conversion-too', async () => {
     const resolved = analytics.resolvePaymentEvent(
-      'subscription', null, 'invoice.payment_succeeded', subscriptionAfterTrial(), {}, null, chargebeeSubscriptionInTrial()
+      'subscription', null, 'subscription_renewed', chargebeeSubscriptionAfterTrial(), {}, null, chargebeeSubscriptionInTrial()
     );
 
     assert.ok(resolved, 'a converting Chargebee trial should resolve to a trackable event');
-    assert.strictEqual(resolved.event, 'trial_convert', 'an epoch expiry is the ABSENCE of a term, not a term that ended in 1970');
+    assert.strictEqual(resolved.event, 'trial_convert');
     assert.strictEqual(resolved.isRecurring, false);
   });
 
   test('a-chargebee-trial-that-ends-unpaid-is-a-lapse-too', async () => {
-    const suspended = { ...chargebeeSubscriptionInTrial(), status: 'suspended' };
+    const suspended = { ...chargebeeSubscriptionAfterTrial(), status: 'suspended' };
 
     const resolved = analytics.resolvePaymentEvent(
-      'subscription', 'payment-failed', 'invoice.payment_failed', suspended, {}, null, chargebeeSubscriptionInTrial()
+      'subscription', 'payment-failed', 'payment_failed', suspended, {}, null, chargebeeSubscriptionInTrial()
     );
 
     assert.ok(resolved, 'a lapsing Chargebee trial should resolve to a trackable event');
     assert.strictEqual(resolved.event, 'trial_lapse');
   });
 
-  // Seeing a Chargebee trial must not read a DEGRADED payload as one: the
-  // stale fallback hands over a body with no term at all, and for a paid
-  // subscriber that is a hole in the payload, not a trial. A renewal there must
-  // still book, or real revenue goes silently under-reported.
-  test('a-renewal-on-a-degraded-payload-still-books-its-revenue', async () => {
+  // A paid plan whose answer names no term is a hole in the payload, never a trial.
+  // A renewal there must still book, or real revenue goes silently under-reported.
+  test('a-renewal-whose-payload-names-no-term-still-books-its-revenue', async () => {
+    const converted = chargebeeSubscriptionAfterTrial();
+    converted.trial.outcome = 'converted';
+
     const resolved = analytics.resolvePaymentEvent(
-      'subscription', null, 'subscription_renewed', degradedPaidSubscription(), {}, null, subscriptionConverted()
+      'subscription', null, 'subscription_renewed', chargebeeSubscriptionInTrial({ status: 'active' }), {}, null, converted
     );
 
     assert.ok(resolved, 'a renewal must never go unreported because its payload arrived thin');
     assert.strictEqual(resolved.event, 'subscription_renew');
-    assert.strictEqual(valueSent(resolved), 9.99, 'the money moved whatever the payload could say about the term');
+    assert.strictEqual(valueSent(resolved), 4.99, 'the money moved whatever the payload could say about the term');
     assert.strictEqual(resolved.isRecurring, true);
-
-    // The bound needs one healthy delivery behind it. Two degraded deliveries in
-    // a row leave no term on either side, and that renewal still books nothing,
-    // narrower than the hole it closes, and it fails toward silence.
-    assert.strictEqual(analytics.resolvePaymentEvent('subscription', null, 'subscription_renewed', degradedPaidSubscription(), {}, null, degradedPaidSubscription()), null, 'nothing on either side names a term, so nothing can prove this was not a trial');
   });
 
   test('a-dunning-failure-months-after-a-trial-is-not-a-lapse', async () => {
@@ -500,6 +554,14 @@ describe('Payment analytics event resolution (renewals per provider)', () => {
     );
 
     assert.strictEqual(resolved, null, 'a routine payment failure is not the trial\'s outcome');
+  });
+
+  test('a-payment-that-fails-after-a-trial-was-stamped-converted-is-not-a-lapse', async () => {
+    const resolved = analytics.resolvePaymentEvent(
+      'subscription', 'payment-failed', 'PAYMENT.SALE.DENIED', { ...subscriptionInTrial(), status: 'suspended' }, {}, null, subscriptionStamped()
+    );
+
+    assert.strictEqual(resolved, null, 'its conversion was reported, so a lapse would be a second outcome');
   });
 
   // A `purchase` is the ONE payment event with a browser twin, and the

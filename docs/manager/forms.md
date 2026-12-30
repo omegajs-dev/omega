@@ -13,7 +13,7 @@ credential never gates a run.
   diff-synced: read first, patched only on drift.
 - **`user`** — the form owner's account subscription set to
   `forms.providers.slapform.plan` (Slapform's top tier by default), through the shared
-  owner-plan reconciliation. The form document carries the owner UID.
+  owner-plan reconciliation. A cancellation of the plan before it is taken back, so the given one never reads as ending. The form document carries the owner UID.
 
 ## Config
 

@@ -115,9 +115,9 @@ async function fetchWithRetry(ctx, url) {
         return last;
       }
     } catch (error) {
-      // Node's fetch wraps network errors ("fetch failed") — the cause has
-      // the useful message (getaddrinfo ENOTFOUND, ECONNREFUSED, …)
-      last = { error: error.cause?.message || error.message };
+      // Node's fetch wraps network errors ("fetch failed"): the cause has the useful message
+      // (getaddrinfo ENOTFOUND), or its code alone where a name has two addresses (ECONNREFUSED)
+      last = { error: error.cause?.message || error.cause?.code || error.message };
     }
 
     if (attempt < MAX_RETRIES) {

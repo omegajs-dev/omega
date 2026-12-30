@@ -21,7 +21,7 @@ everything that depends on a backend.
 | `edge-key` | Runs the edge service's step for [the edge key](edge.md#the-edge-key) once more, unless it ended well in this walk, since `hosting` has just put the API behind Cloudflare. It does nothing with no Cloudflare token, or for a brand that can have no key. |
 | `firestore` | The Firestore database (nam5 US multi-region) with Point-in-Time Recovery. |
 | `database` | The default Realtime Database instance (`{projectId}-default-rtdb`, us-central1). |
-| `authentication` | Identity Platform, email/password sign-in, email-enumeration privacy, anonymous auto-delete, the password policy and the authorized domains, all diffed via Identity Toolkit, plus [the sign-in providers](#the-sign-in-providers). |
+| `authentication` | Identity Platform, email/password sign-in, email-enumeration privacy, [Google's own account deletion off](#an-account-is-deleted-by-the-backend-alone), anonymous auto-delete, the password policy and the authorized domains, all diffed via Identity Toolkit, plus [the sign-in providers](#the-sign-in-providers). |
 | `storage` | The default storage bucket, created and linked. |
 | `functions` | A read-only check that every API of the `services` step's one list is on. |
 | `cloud-messaging` | The FCM API plus a VAPID key pair — the PUBLIC half to `cloud.messaging.vapidKey`, the private half to `VAPID_PRIVATE_KEY` in the brand `.env`. |
@@ -117,6 +117,15 @@ everything that depends on a backend.
   - A project number that cannot be read stops the step.
 - **With Google off**, one line says so, `⊘ Google sign-in is off (auth.providers.google)`, and nothing is asked, checked or switched off in the project, which another brand may share.
 - **Facebook, X and GitHub** are set up by hand in the Firebase console, since each needs an app at the provider. One line names each that is on, with the page. Until it is set up, a press on its button ends in an error.
+
+## An account is deleted by the backend alone
+
+- Google lets a signed-in person delete their own sign-in with the page's public key, past every check of omega's. The `authentication` step turns that off, `client.permissions.disabledUserDeletion`, and turns it off again when somebody switched it on.
+- So an account ends through `DELETE /omega/user`, which asks first whether a payment service still charges the person ([when an account may end](../backend/personal-data.md#when-an-account-may-end)).
+- A page that still calls Firebase's `deleteUser()` gets `auth/admin-restricted-operation`.
+- The step writes that one field and leaves Google's own sign-up as it is.
+- **On a live site deploy the backend and the website first**, since an older page still asks Google ([the order](../shared/breaking-changes.md#2026-12-29-an-account-ends-once-nobody-charges-for-it-1725)).
+- With `cloud.shared: true` the step does not run, so the brand that owns the project sets it.
 
 ## The organization a project sits in
 

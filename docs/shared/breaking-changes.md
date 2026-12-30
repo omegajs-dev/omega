@@ -1,24 +1,121 @@
 # Breaking changes — legacy → OMEGA
 
-The register of every contract that changed SHAPE between a legacy framework and
-its OMEGA successor, with the by-hand migration step for each. Read it once per
-legacy brand: work down the sections that apply and the brand lands on the new
-contracts in one pass.
+- The register of every contract that changed SHAPE between a legacy framework and its OMEGA successor, with the by-hand migration step for each. Read it once per legacy brand: work down the sections that apply and the brand lands on the new contracts in one pass.
+- **Old shapes move by hand, from this file** ([#142](https://github.com/omegajs-dev/omega/issues/142), [#1388](https://github.com/omegajs-dev/omega/issues/1388)):
+  - Which old shapes `npx omega migrate` converts and which move by hand from this file is one rule, [rulings.md](rulings.md); the mapping tables in [config.md](config.md#migration--legacy-configs--omegajson5) cover the rest of a config, and what the verb's target legs write is checked against the notes here before you keep it.
+  - Every `omega migrate` report ends on one line naming this file inside the installed manager, so the by-hand steps sit one path away from the run.
+  - A brand-root `omega update` that moves the manager pin ends on the dated sections due since the version it moved from, by date and title, then this file's path ([updates.md](updates.md#brand-root)).
+- **Boundaries.** What never got PORTED is [#78](https://github.com/omegajs-dev/omega/issues/78)'s gap tables, not this file. Converter TOOLING is [#40](https://github.com/omegajs-dev/omega/issues/40): these rows are its input, not its implementation. The legacy repos stay read-only reference (AGENTS.md HARD RULE 1): nothing here asks you to change them.
+- **Each new section opens with a line that says what to look for in a brand**, the first text under its heading. [The check after a commit of omega](local-dev.md#the-brands-on-this-computer-after-a-commit) reads it, and a test fails on a section without one:
 
-**Old shapes move by hand, from this file** ([#142](https://github.com/omegajs-dev/omega/issues/142), [#1388](https://github.com/omegajs-dev/omega/issues/1388)):
+| The line | When |
+|---|---|
+| ``- Look for: `old name`, `other old name`.`` | The old shape can be read in a file of the brand |
+| `- Look for: by hand, every brand with a backend.` | No search finds it, such as a deploy order or a step at a service. The words say whom it is for |
+| ``- Look for: `old name`; by hand, every brand that sells.`` | Both |
+| `- Look for: nothing.` | No brand has to do anything. A section with a by-hand step may not say so |
 
-- Which old shapes `npx omega migrate` converts and which move by hand from this file is one rule, [rulings.md](rulings.md); the mapping tables in [config.md](config.md#migration--legacy-configs--omegajson5) cover the rest of a config, and what the verb's target legs write is checked against the notes here before you keep it.
-- Every `omega migrate` report ends on one line naming this file inside the installed manager, so the by-hand steps sit one path away from the run.
-- A brand-root `omega update` that moves the manager pin ends on the dated sections due since the version it moved from, by date and title, then this file's path ([updates.md](updates.md#brand-root)).
+- It is a bullet of its own and ends with a full stop. The words after "by hand," hold no backtick.
+- A name has four characters or more and is searched as it stands, its capitals too. One that the new shape holds as well would never be gone: write `omega.isTesting`, never `isTesting(`.
+- No brand under `brands/` may still hold such a name: it changes in the same commit.
 
-**Boundaries.** What never got PORTED is [#78](https://github.com/omegajs-dev/omega/issues/78)'s
-gap tables, not this file. Converter TOOLING is
-[#40](https://github.com/omegajs-dev/omega/issues/40) — these rows are its
-input, not its implementation. The legacy repos stay read-only reference
-(AGENTS.md HARD RULE 1): nothing here asks you to change them.
+## 2026-12-29: a photo is made small when it is committed ([#1718](https://github.com/omegajs-dev/omega/issues/1718))
+
+- Look for: by hand, every brand with git hooks of its own, or with files over 1 MB that it still changes.
+- **Every photo of a website is made light when it is committed, and a commit with a file over 1 MB is stopped** ([what it does](pictures.md)). A git hook does both. The next `npm start` or `npm run manage` puts it into the brand, on each computer.
+- By hand, for a brand with a `pre-commit` hook or a hooks folder of its own: call `npx omega shrink` in that hook, and stop the commit when it ends with 2 ([the line to write](pictures.md#a-hook-of-your-own)).
+- By hand, for a brand that keeps changing larger files: write the limit it needs, `git: { maxFileMb: 6 }`. Sound and video belong in the brand's storage.
+- By hand, for a photo whose exact bytes count: move it out of `src/assets/images/`, to a folder such as `src/assets/downloads/`.
+- A photo that a phone saved lying down stands upright on the website, after the next build. By hand: nothing.
+- By hand, for every other brand: nothing.
+
+## 2026-12-29: every text is checked before any AI gets it ([#1724](https://github.com/omegajs-dev/omega/issues/1724))
+
+- Look for: `moderate:`, `.moderation`; by hand, every brand whose backend asks an AI.
+- **OpenAI's check reads what a person wrote before any AI gets it, Claude too** ([the check](../backend/ai-library.md#the-check-of-a-text)). A harmful text is refused with a 451, one that could not be checked with a 503. Only OpenAI's own requests were checked, and a check that failed let the text through.
+- **By hand, for a brand that uses Claude**, with `ANTHROPIC_API_KEY` or a Claude Code sign-in: put `OPENAI_API_KEY` into the `.env` of the brand or its company, then deploy. A privacy text of your own that names the AI service names OpenAI too, which reads the texts for the check alone.
+- By hand, for a call with `moderate: false`: take it out. The text is checked all the same.
+- By hand, for code that reads `moderation` of an answer: take it out.
+- By hand, for a page that shows an AI's answer: show the sentence of a 451 and of a 503.
+- By hand, for a conversation that is kept: take out a turn that ended with a 451. Every turn is checked, so the whole chat is refused until that turn is gone.
+- By hand, for a test of your own that stands in for `fetch`: answer `https://api.openai.com/v1/moderations` with `{ results: input.map(() => ({ flagged: false })) }`, `input` being the list in the body it was sent. A test on `provider: 'test'` changes nothing.
+- By hand, for every other brand: nothing.
+
+## 2026-12-29: GitHub keeps only the keys your `.env` gives ([#1727](https://github.com/omegajs-dev/omega/issues/1727))
+
+- Look for: by hand, every brand with a repo at GitHub.
+- **Each `omega manage` and each `omega deploy` deletes every Actions secret of the brand's repo that omega sends for no target, one you set by hand too** ([the rule](deploys.md#what-github-keeps-of-your-keys)). Such a key stayed there for good.
+- **By hand, before the first of either**: run `npx omega manage --service=disperse --dry-run`. It names each secret that would go. Put the ones you need into the `.env`.
+  - omega takes a key from the `.env` and the `.env.production` of the brand and of its company, from each target's own `.env`, and a signing file from `.omega/certificates/`.
+- **By hand, for a second computer with half the `.env`**: copy the whole `.env` there first, and the company's. A run there deletes the other half, but for a key that something still needs.
+- By hand, for a brand with no repo at GitHub: nothing.
+
+## 2026-12-29: an account ends once nobody charges for it ([#1725](https://github.com/omegajs-dev/omega/issues/1725))
+
+- Look for: `await deleteUser(`, `return deleteUser(`, `deleteUser(user)`, `deleteUser(auth.currentUser)`, `user.delete()`, `user?.delete()`, `currentUser.delete()`, `currentUser?.delete()`; by hand, every brand with a backend.
+- **An account that a payment service still charges can be neither deleted nor turned off**, by its person, an admin or a command ([the checks](../backend/personal-data.md#when-an-account-may-end)). An open checkout holds a deletion too. Once the plan is cancelled the account can go at once, with time left on it or not.
+- **By hand, for every brand with a backend, in this order**:
+  1. deploy the backend, then the website;
+  2. run `npx omega manage --service=cloud`. [Google's own delete](../manager/cloud.md#an-account-is-deleted-by-the-backend-alone) is off from then on. Before the new website is live, its old page could not take back an account that a sign-in with Google made by accident;
+  3. on the users page press "Cancel plan" in each row that is turned off and has that action. Such a plan ran on from before, and nothing reports it;
+  4. for somebody who was given the free plan by hand while they paid: end the old plan at the payment service.
+- By hand, for a page or an app of your own that calls Firebase's `deleteUser()` or `user.delete()`: send `DELETE /omega/user` with `omega.request()`.
+- By hand, for backend code of your own that deletes an account with Google's Admin SDK, `getAuth().deleteUser()`: it may stay, but it asks none of the checks. So cancel the plan first, or send `DELETE /omega/user`.
+- **By hand, for code of your own that deletes accounts over the API**: take a 400 with the code `plan-running` or `checkout-open`, and a 503 when the payment service does not answer. Code that turns accounts off or gives the free plan can get `plan-running` and the 503.
+- By hand, for a script with `npx omega auth:delete`: the backend has to run or be deployed, `OMEGA_ADMIN_KEY` has to be in the `.env`, `--production` takes `brand.url` or `--url`, and the person gets the mail ([how it goes](../backend/cli-firestore-auth.md#authdelete-an-account-ends-through-the-backend)).
+- By hand, for a script that runs `auth:*`, `firestore:*` or `logs:*`: after an error they end with exit code 1, a user or a document that is not there included. It was 0.
+- By hand, for a field of your own called `charged` at the top of a person's record: rename it before the deploy, since `User` has a fact of that name and fails on yours.
+- **By hand, for a brand with its own copy of the account page**: take over `#delete-plan-notice`, the `@hide auth.user.charged` on the delete form, and the texts of the cancel form for `billing.cancelForm.suspended`.
+  - Put `@show billing.cancelForm.paid` on its two paid texts, in place of `@hide billing.cancelForm.trial`.
+  - An old copy still refuses a charged person, but promises a plan whose payment failed access to the end of its term.
+- By hand, for a brand that took a payment service's key out of its `.env` while an order for a plan there is not marked as ended, or a payment event from there could not be booked: put it back. Until then the person of such an order or event can be neither deleted nor turned off.
+- A plan whose payment failed ends at once when it is cancelled, where it was held to the end of its term. By hand: nothing.
+- A website with no backend keeps an account that a sign-in with Google made by accident. By hand: nothing.
+
+## 2026-12-29: a cookie signs nobody in ([#1728](https://github.com/omegajs-dev/omega/issues/1728))
+
+- Look for: `__session`.
+- **A request says who it is from by its `Authorization` header, or by a key in its body or address** ([the ways](../../packages/backend/README.md#authentication)). The backend looked for a cookie named `__session` too, which omega never set.
+- **A `__session` cookie is ignored, not refused.** A request that carries only that cookie is a visitor's, even where its account is turned off: it was a 401. Beside the admin key the cookie names no user.
+- By hand, for a brand whose own code reads cookies and signed people in to its API with one named `__session`: send the same token as `Authorization: Bearer <token>`.
+- By hand, for every other brand: nothing.
+
+## 2026-12-29: each backend runs by its own `projectType` ([#1563](https://github.com/omegajs-dev/omega/issues/1563))
+
+- Look for: by hand, every brand with a Firebase backend and a server of its own.
+- **A brand may have a Firebase backend and a server of its own** ([both kinds](config.md#a-brand-with-both-kinds)). omega read the setting of the first one and used it for both.
+- By hand, for a brand with one backend or none: nothing.
+- By hand, for a brand with a Firebase backend and a server of its own: put the two in any order. Look at the server's `start` and `deploy` in its `package.json`, since an earlier run may have written Firebase's over them.
+- By hand, for a brand that listed the server first: a `start` or `deploy` of your own in the Firebase backend is omega's again after the next command.
+
+## 2026-12-29: a test campaign goes to the brand's own address ([#1723](https://github.com/omegajs-dev/omega/issues/1723))
+
+- Look for: `SEGMENTS`; by hand, every brand that sends campaigns or newsletters.
+- **A test email campaign goes to `brand.contact.email` alone** ([test mode](../backend/marketing-campaigns.md#test-mode)). It went to the group `test_admin`, the same one for every brand. A test push goes to the devices of the admin who saved it, as before.
+- **On a testing run it goes to a made-up address, so to nobody**, and `omega dev` is one. By hand, to see a test campaign in an inbox: send it from the live site. Send it again when the first one to a new address does not come.
+- **By hand, for a brand that sends newsletters**:
+  1. run `npx omega manage --service=newsletter` at a terminal. It makes the group `test_admin <address>` at Beehiiv through the browser. Until then a test newsletter fails and says so;
+  2. delete the old `test_admin` at Beehiiv.
+- By hand, for a test newsletter that should arrive: the address has to be a reader of the publication. An entry of [`account.admins`](../manager/account.md#config) with `marketing: true` makes it one.
+- By hand, once no brand on the SendGrid account runs an older omega: delete `test_admin` there. omega neither reads nor changes it.
+- **By hand, for a stored or repeating campaign that names `test_admin` among its segments**: take the name out, or set `test: true` on one that is a test. Its send through SendGrid is refused now, and with it the whole campaign, so nobody gets it.
+- By hand, for code of your own that takes `SEGMENTS` from `@omega.js/backend/lib/email-constants`: call `segmentsOf(config)`, which answers the groups as the brand has them.
+
+## 2026-12-29: an extension's pages and an open website follow the computer ([#1729](https://github.com/omegajs-dev/omega/issues/1729))
+
+- Look for: `.js.bundle.js`, `setAttribute('data-bs-theme'`, `setAttribute("data-bs-theme"`, `dataset.bsTheme`; by hand, every brand with an extension.
+- **An extension that names no look is dark on a dark computer**, and an open page of it changes with the computer ([the rule](../client/modules.md#the-look-of-a-page-appearancejs)). Its popup, options page and side panel stayed light, in part or as a whole.
+  - By hand, for one that should stay light: write `targets.extension.theme.appearance: "light"`.
+- By hand, for an extension with a script of its own that sets `data-bs-theme`: take that out, omega sets it now.
+- **A script in an extension's `src/assets/js/bundles/` is built as `<name>.bundle.js`**, where it was `<name>.js.bundle.js`. By hand, for a brand with one: change the path where a page or the manifest loads it.
+  - By hand, for a file of yours called `appearance.js` there: give it another name, or it takes the place of omega's script for the look.
+- An open page of a website follows the computer when the brand says `system` and the visitor chose nothing. By hand: nothing, also for a brand with its own copy of `core/_includes/core/head.html`.
+- **By hand, for a website with a script of its own that sets `data-bs-theme`**: call `omega.appearance.set()` in its place, or name `theme.appearance` in the page's `config:` block. omega writes over such a mark when its main script starts, and again when the computer changes.
+- `omega.appearance.clear()` shows the brand's own look at once, where it did at the next load. By hand: nothing.
 
 ## 2026-12-29: amounts are whole numbers, and a brand sells in its own currency ([#1715](https://github.com/omegajs-dev/omega/issues/1715), [#1712](https://github.com/omegajs-dev/omega/issues/1712))
 
+- Look for: `lowestPrice`, `productPrice`, `invoicePrice`, `payment.price`, `.prices`; by hand, every brand that sells something.
 - **Every sum of money is a whole number in the smallest unit of its currency**, 999 for $9.99 ([the rule](config.md#amounts-of-money)). It was a decimal. Each has a new key too, so an old number is never read in the new unit.
 - **`payment.currency` is what omega makes, charges, refunds, stores and reports in** ([what that means](../backend/payment-system.md#selling-in-another-currency)). omega made every price in US dollars, whatever stood there.
 - **By hand, for every brand that sells something, in this order**:
@@ -264,7 +361,7 @@ input, not its implementation. The legacy repos stay read-only reference
 ## 2026-12-28: a dark page is dark from its first paint ([#1673](https://github.com/omegajs-dev/omega/issues/1673))
 
 - The script that marks a page dark or light stands in the head, where it was in the body. By hand, for a brand with no copy of either file: nothing.
-- **By hand, for a brand with its own copy of `core/_includes/core/head.html`: take the script "Appearance" over.** Without it the mark stays `system`: the visitor's choice is ignored, and on a dark system no rule for the dark mark holds.
+- **By hand, for a brand with its own copy of `core/_includes/core/head.html`: take the script "Appearance" over.** Without it the mark stays `system` until the main script has run: until then the visitor's choice is ignored, and on a dark system no rule for the dark mark holds.
 - By hand, for a brand with its own copy of `core/_includes/core/body.html`: nothing. The script then runs twice and does no harm, so the copy's one can go.
 - By hand, for a theme that wrote its dark rules as "not light": nothing. Both ways work, and [the plain one](theming.md#what-a-theme-of-your-own-keeps-to) is enough.
 
@@ -591,7 +688,7 @@ input, not its implementation. The legacy repos stay read-only reference
 - Five have a row now and are sent nowhere: `MRLOGO_API_KEY`, `LOGO_API_ID_TOKEN`, `APPLE_KEYCHAIN_PASSWORD`, `DIRECTORY_SERVICE_ACCOUNT` and each `OMEGA_ACCOUNT_PASSWORD__<EMAIL>` ([what a row says](config.md#what-a-row-says-of-a-file-a-sign-in-or-a-permission)). `omega manage` reads them as before.
 - Three did nothing and are gone: `SLAPFORM_API_KEY`, `CHATSY_API_KEY` and `REPLYIFY_API_KEY`. By hand: delete their lines first. A line that stays is still sent, as a key of the brand's own.
 - By hand, for a brand or a company with one of the eight in its `.env`:
-  1. Delete the copy of each on GitHub: `gh secret delete <KEY> --repo <the brand's repo>`.
+  1. Run `npx omega manage`, which [deletes the copy of each on GitHub](deploys.md#what-github-keeps-of-your-keys).
   2. Deploy the backend once, so its uploaded `.env` loses them.
   3. Change a password that was sent.
 - `omega manage` no longer writes `.omega/secrets/google-oauth.json`, which nothing read. By hand: delete the file.
@@ -777,7 +874,7 @@ input, not its implementation. The legacy repos stay read-only reference
 
 - The backend, the desktop app and the extension saved theirs under one name, `GOOGLE_ANALYTICS_SECRET`, so each replaced the one before. They are saved as `GOOGLE_ANALYTICS_SECRET_BACKEND`, `_DESKTOP` and `_EXTENSION`, their names in the brand's `.env`.
 - By hand, once: do not use `--no-secrets` on the next deploy of each of the three. That deploy sends the new secret and rewrites the workflow file.
-- By hand, when it suits: delete the old one, `gh secret delete GOOGLE_ANALYTICS_SECRET --repo <owner>/<repo>`.
+- By hand: nothing for the old one. The next `omega manage` or `omega deploy` [deletes it](deploys.md#what-github-keeps-of-your-keys).
 - By hand, for a workflow you wrote yourself that reads `secrets.GOOGLE_ANALYTICS_SECRET`: give it the name of its target.
 - An app or an extension that is out there may carry another target's secret. By hand: ship a new version.
 
@@ -1339,9 +1436,8 @@ input, not its implementation. The legacy repos stay read-only reference
   - A `defineCases` suite converts with `node scripts/convert-suites.js <folder>` from an omega checkout ([2026-12-11](#2026-12-11-every-suite-takes-describe-and-test-definecases-and-expect-are-gone-1159)).
   - An `inspect:` boot case and an older harness file whose export is the test definition (`{ layer, run }`, `{ type: 'suite', tests }`, `{ layer, inspect }`) are rewritten by hand to `describe` and `test`.
   - Look in every target's `test/` and the brand's `test/e2e/`: the web leg's report names only web's, and it also names a current helper (a file under `test/lib/` exporting functions), which needs nothing.
-- **Report lines the web leg gets wrong** ([#1220](https://github.com/omegajs-dev/omega/issues/1220), [#1234](https://github.com/omegajs-dev/omega/issues/1234)):
+- **Report lines the web leg gets wrong** ([#1220](https://github.com/omegajs-dev/omega/issues/1220)):
   - A report-mode run lints templates as they were before its own rewrite, so a tag or filter its rules rename (`{% omega_icon %}`, a `uj_*` tag, `| jsonify`) is also listed as unknown. Read the lint lines of the `--execute` run instead.
-  - `{% slot %}` and `{% endslot %}` are always listed as unknown tags; they are the section-block grammar ([sections.md](../web/sections.md)) and need nothing.
 - **Bare icon names in data** ([#1224](https://github.com/omegajs-dev/omega/issues/1224)): the [2026-09-14 rows](#2026-09-14-one-shape-for-a-links-icon-key-903) reach further than they say.
   - Every `icon` value is the full class (`fa-solid fa-bolt`) in page and layout frontmatter, `<page>.11tydata.json` sidecars, collection frontmatter (`src/_<collection>/*.md`) and section descriptors.
   - No template adds a prefix: a template reading `fa-solid fa-{{ item.icon }}` becomes `{{ item.icon }}` in the same pass, so data and template say it one way.

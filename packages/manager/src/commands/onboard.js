@@ -3,9 +3,9 @@
  *
  * Flags pre-answer the wizard: --id/--name/--url/--description/--tagline,
  * --targets=web,backend (or `none`), --owner=<GitHub owner>,
- * --company=<company brand id>, --admins=a@x.com,b@x.com. Prompts fill the
- * gaps in a TTY; without one the rest derives. --dry-run prints the file plan
- * without writing or prompting; --manage/--no-manage forces the manage
+ * --company=<company brand id>, --admins=a@example.com,b@example.com. Prompts
+ * fill the gaps in a TTY; without one the rest derives. --dry-run prints the
+ * file plan without writing or prompting; --manage/--no-manage forces the manage
  * handoff, and --no-dev stops a first run before its install and dev stack.
  */
 const { runOnboard } = require('../onboard.js');

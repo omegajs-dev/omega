@@ -179,4 +179,21 @@ describe('onboard-targets', () => {
     assert.strictEqual(output.split(line).length - 1, 1, `the line prints once: ${output}`);
     assert.deepStrictEqual(readConfig(root).targets, { web: { type: 'web' }, backend: { type: 'backend' } }, 'the backend is still added');
   });
+
+  test('a rerun over a Firebase backend and a server by its own config file asks for Java and the Firebase CLI for the first alone', async (t) => {
+    const root = folder('two-kinds-brand');
+    await quietly(t, () => runOnboard(root, { id: 'two-kinds-brand', ...FLAGS, targets: 'backend', execFn: TOOLS_PRESENT }));
+    const config = readConfig(root);
+    config.targets.server = { type: 'backend' };
+    fs.writeFileSync(path.join(root, 'config', 'omega.json5'), JSON.stringify(config, null, 2));
+    const own = path.join(root, 'targets', 'server', 'config', 'omega.json5');
+    fs.mkdirSync(path.dirname(own), { recursive: true });
+    fs.writeFileSync(own, "{ projectType: 'custom' }\n");
+
+    const { report, output } = await quietly(t, () => runOnboard(root, { manage: false, execFn: toolProbe('java', 'firebase') }));
+
+    assert.strictEqual(report.valid, true, output);
+    const asked = [...output.matchAll(/(\S+) is not installed \(the (\S+) target needs it/g)].map(([, tool, target]) => `${target}: ${tool}`);
+    assert.deepStrictEqual(asked, ['backend: java', 'backend: firebase'], output);
+  });
 });

@@ -23,7 +23,7 @@ const BUILT_ON = {
   // Firebase names its own records once it holds the domain, so the alias is the one record known ahead
   hosting: ['hosting site', `domain api.${DOMAIN}`, `CNAME api.${DOMAIN}`],
   firestore: ['Firestore database', 'PITR'],
-  authentication: ['Identity Platform', 'Email/password', 'Email privacy', 'auto-delete', 'Password policy', 'Authorized domains'],
+  authentication: ['Identity Platform', 'Email/password', 'Email privacy', 'deletion', 'auto-delete', 'Password policy', 'Authorized domains'],
 };
 
 /** Whether a planned change is of the rights the Admin account gets on itself: it signs, or acts as no runtime account. */

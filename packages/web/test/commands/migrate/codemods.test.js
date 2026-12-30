@@ -1295,6 +1295,10 @@ describe('migrate', () => {
       '{% section "marketing/faq" %}',
       'items:',
       '{% endsection %}',
+      '{% section "marketing/hero" %}',
+      '{% slot demo_html %}<div>x</div>{% endslot %}',
+      '{%- slot after -%}<p>y</p>{%- endslot -%}',
+      '{% endsection %}',
       '{% component "cards/stat" %}',
       '{% composition %}{% endcomposition %}',
     ].join('\n'), 'converted.html');

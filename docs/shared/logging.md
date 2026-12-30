@@ -136,6 +136,17 @@ code uses the surface's shared logger — never a hand-written bracket prefix.
 - `scripts/tracking-marks.test.js` holds it: it reads shipped source's strings through a parser, each written file whole, and every tracked file's comments by kind.
 - `scripts/tracking-marks.js` says what a mark looks like: `#` with two to four digits is one, a gray (`#333`), an order number and a page anchor are none.
 
+## No real mail address in a file that ships
+
+- **No file that ships holds a mail address at a host somebody could own.** An address omega needs comes from the brand's config, and a sample is at `example.com`.
+- `scripts/tracking-marks.test.js` holds it too: it reads each of those files whole, comments included, and names each address with its file and line. `realAddressesIn()` in `scripts/tracking-marks.js` says what counts as one.
+  - It reads `docs/` and each package's README too.
+- These pass:
+  - a host nobody can own: `example.com`, `example.org`, `example.net`, `.example`, `.test`, `.invalid`, `.localhost` and `.local`;
+  - Google's robot accounts, GitHub's no-reply addresses, git's sign-in name (`git@`), the key in an error report's address and a picture's `@2x`.
+- A file whose sample needs a real host stands in `SAMPLE_HOSTS` of that suite, with its reason. One that no longer holds such an address fails the suite until it is taken off.
+- The check reads whole addresses only. One whose name is filled in by code, such as `${uid}@host`, is not seen.
+
 ## The file tee
 
 Nothing an OMEGA surface prints is terminal-only. ONE abstraction does it —
@@ -192,7 +203,7 @@ surface attaches it at its entry point.
 | **The read verb gap** | | only desktop and backend own a `logs` verb (devkit's `verbs.js` row); web and extension write the same `logs/{dev,build,test}.log` files and have none, so read those with `cat` / `grep` |
 | `omega release` (the same dispatch `omega deploy` delegates to) | `<targetRoot>/logs/deploy.log` | the GH Actions release run, streamed locally: one name for every target's deploy ([#873](https://github.com/omegajs-dev/omega/issues/873)), where this was `logs/ci.log` |
 | Windows code-signing | `<targetRoot>/logs/signing.log` | JSONL signing events (local fallback; on CI it lands in the runner home) |
-| **Brand root** — every verb tees to its OWN `logs/<verb>.log` ([#623](https://github.com/omegajs-dev/omega/issues/623)), so one verb never truncates another's record. A FAN-OUT log holds the walk's own verdict — its header, its loud skips, its summary — because `runCommand` spawns each target with stdio inherit, so a target's output goes past the tee into that target's own log above | | |
+| **Brand root**: each verb below tees to its OWN `logs/<verb>.log` ([#623](https://github.com/omegajs-dev/omega/issues/623)), so none truncates another's record. A FAN-OUT log holds the walk's own verdict — its header, its loud skips, its summary — because `runCommand` spawns each target with stdio inherit, so a target's output goes past the tee into that target's own log above | | |
 | `omega manage` (the service walk) | `<brandRoot>/logs/manage.log` | the whole service walk |
 | `omega dev` (the fan-out) | `<brandRoot>/logs/dev.log` | the boot walk, then every dev leg's prefixed output (consecutive duplicate lines collapse to one `  (repeated N×)` note) |
 | `omega build` / `omega clean` (the fan-outs) | `<brandRoot>/logs/build.log` · `<brandRoot>/logs/clean.log` | the walk order, every loud skip, the per-target summary |
@@ -201,7 +212,9 @@ surface attaches it at its entry point.
 | `omega test` (the fan-out) | `<brandRoot>/logs/test.log` | which target ran which scope, the brand's own `test/e2e` suites (their runner's output passes through this process, so every case's line lands here), and the aggregate verdict |
 | `omega pipeline` (the live full-cycle test) | `<brandRoot>/logs/pipeline.log` | the child invocation, the deploy/verify legs, the scorecard and the PASS/FAIL verdict |
 | `omega snapshot` (typed, or started by the pre-push hook) | `<brandRoot>/logs/snapshot.log` | what was packed, where it was sent, and why it was not: a program that pushes for you may show nothing its hook prints |
-| the brand's cross-stack e2e (`@omega.js/devkit/test/e2e-harness`) | `<brandRoot>/test/e2e/.logs/` | `emulator.log`, `dev.log`, `page.log`; the cases' verdicts are in `logs/test.log` (one row up) |
+| `omega shrink` (typed, or started by the pre-commit hook) | `<brandRoot>/logs/shrink.log` | each photo made light with the command that brings the first one back, and why a commit was stopped |
+| `omega bump`, `company`, `devlog`, `install`, `migrate`, `onboard`, `status`, and a verb passed through to the targets, such as `translate` | none here | they print to the terminal alone, and a target's own verb may keep its log there |
+| the brand's cross-stack e2e (`@omega.js/devkit/test/e2e-harness`) | `<brandRoot>/test/e2e/.logs/` | `emulator.log`, `dev.log`, `page.log`; the cases' verdicts are in `logs/test.log` (above) |
 | **This monorepo** | | |
 | root `npm test` (`workkit test --pool=1`) | the terminal; the kit's script shell saves the whole run to `.workkit/logs/suite.log` | the root's own suites under `scripts/` and `test/e2e/`, then each workspace package's block under `▶ <name>: npm test`, one row per package and the totals line |
 | a narrowed run (`npm test -- <file>` at the root, `npm test -- <files>` in a package) | the terminal; the kit's script shell saves an `npm test` to `.workkit/logs/test-run.log.<start>-<pid>` | one line per case and the totals line; the runner itself writes no log file |

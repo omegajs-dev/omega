@@ -46,7 +46,6 @@ function build({ data, theme: themeIn, templateName }) {
 function _header(event, order, data) {
   const name = data?.personalization?.name;
   const isSubscription = order.type === 'subscription';
-  const isTrial = order.unified?.trial?.claimed;
 
   const variants = {
     'confirmation': {
@@ -74,7 +73,7 @@ function _header(event, order, data) {
     'cancelled': {
       emoji: '&#10060;',
       title: 'Subscription cancelled',
-      subtitle: isTrial
+      subtitle: order._computed?.endedInTrial
         ? 'Your free trial has been cancelled.'
         : 'Your subscription has been cancelled.',
     },
@@ -147,7 +146,8 @@ function _summary(event, order, data, theme) {
     rows.push(_row(label, _strongMoney(payment)));
   }
 
-  if (unified.trial?.claimed) {
+  // A trial takes the price off the purchase, never off a payment that comes after it
+  if (['confirmation', 'trial-ending'].includes(event) && unified.trial?.claimed) {
     rows.push(_row(
       '<span style="color: #16a34a;">Free trial discount</span>',
       `<span style="color: #16a34a;">&minus;${moneyOf(payment) || _nothing(payment)}</span>`,
@@ -212,10 +212,6 @@ function _details(event, order, data) {
     rows.push(_detailRow('Reason', escape(computed.refundReason)));
   }
 
-  if (event === 'cancelled' && computed.expiresDate) {
-    rows.push(_detailRow('Access until', computed.expiresDate));
-  }
-
   return _sectionLabel('DETAILS') + _tableCard(rows, null);
 }
 
@@ -272,10 +268,8 @@ function _explanation(event, order, data, brand) {
       break;
 
     case 'cancelled':
-      if (isTrial) {
+      if (computed.endedInTrial) {
         html = `<p style="color: #718096;">Your free trial has been cancelled. You've been downgraded to a basic account. To re-subscribe, visit our <a href="${brandUrl}/pricing">pricing page</a>.</p>`;
-      } else if (computed.expiresDate) {
-        html = `<p style="color: #718096;">Your subscription has been cancelled. You'll continue to have access until <strong>${escape(computed.expiresDate)}</strong>. After that, you'll be downgraded to a basic account.</p>`;
       } else {
         html = `<p style="color: #718096;">Your subscription has been cancelled and your access has been revoked immediately.</p>`;
       }

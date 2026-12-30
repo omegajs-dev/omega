@@ -8,8 +8,7 @@
  */
 
 const path = require('path');
-const { levelFile } = require('@omega.js/config');
-const { onUnlessOff } = require('@omega.js/config/env-when');
+const { connectionEnvKeys, isConnectionOn, levelFile } = require('@omega.js/config');
 // Aliased: this file exports its OWN loadProvider (the connection lookup below)
 const loadProviderModule = require('../../../libraries/load-provider.js');
 const providerPath = loadProviderModule.providerPath;
@@ -114,8 +113,7 @@ function loadBrandProvider(file) {
 }
 
 /**
- * The credential pair a provider was registered with — the ONE home of the env
- * key convention: the provider name uppercased, dashes as underscores.
+ * The credential pair a provider was registered with, under config's names for it.
  *
  * A public client has no secret, and an unset key resolves to nothing rather than an empty string the grant
  * would send.
@@ -124,12 +122,9 @@ function loadBrandProvider(file) {
  * @returns {{ clientId: string|undefined, clientSecret: string|undefined }}
  */
 function providerCredentials(providerName) {
-  const providerEnvKey = providerName.toUpperCase().replace(/-/g, '_');
+  const { clientId, clientSecret } = connectionEnvKeys(providerName);
 
-  return {
-    clientId: env.get(`CONNECTIONS_${providerEnvKey}_CLIENT_ID`),
-    clientSecret: env.get(`CONNECTIONS_${providerEnvKey}_CLIENT_SECRET`),
-  };
+  return { clientId: env.get(clientId), clientSecret: env.get(clientSecret) };
 }
 
 /**
@@ -161,11 +156,7 @@ function loadProvider(providerName, omega) {
  * @returns {object|null} The error, or null when the provider is enabled
  */
 function disabledProviderError(providerName, omega) {
-  // A null takes the provider out, as it does on the account page. Only a missing entry leaves a brand's own provider on
-  const { connections } = omega.config;
-  const cleared = connections === null || connections?.[providerName] === null;
-
-  if (!cleared && onUnlessOff(`connections.${providerName}.enabled`)(omega.config)) {
+  if (isConnectionOn(omega.config, providerName)) {
     return null;
   }
 

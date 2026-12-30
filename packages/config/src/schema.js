@@ -19,6 +19,7 @@ const { CLIENT_SECTIONS, MAIN_SECTIONS, CLIENT_RULES } = require('./schema-clien
 const { CLOUD_RULES } = require('./schema-cloud.js');
 const { DOMAIN_RULES } = require('./schema-domain.js');
 const { EDGE_RULES } = require('./schema-edge.js');
+const { GIT_RULES } = require('./schema-git.js');
 const { LISTING_RULES } = require('./schema-listings.js');
 const { MARKETING_RULES } = require('./schema-marketing.js');
 const { NODE_RULES } = require('./schema-node.js');
@@ -169,7 +170,7 @@ const SHARED_SCHEMA = [
     type:        'string',
     required:    false,
     match:       /@/,
-    description: 'Support email surfaced in About / Help / legal pages.',
+    description: 'Support email surfaced in About / Help / legal pages, and the one address a test campaign goes to.',
   },
   {
     path:        'brand.contact.phone',
@@ -829,6 +830,9 @@ const SHARED_SCHEMA = [
   // ── node (the toolchain major every target runs on) ──────────────────────
   ...NODE_RULES.shared,
 
+  // ── git (how large one file of a commit may be) ──────────────────────────
+  ...GIT_RULES,
+
   // ── theme ────────────────────────────────────────────────────────────────
   {
     path:        'theme.id',
@@ -843,15 +847,7 @@ const SHARED_SCHEMA = [
     required:    false,
     enum:        ['system', 'light', 'dark'],
     default:     'system',
-    description: "The look a page starts in. 'system', the default, follows the OS; a user's runtime choice persists in storage and wins.",
-  },
-
-  // ── ai ───────────────────────────────────────────────────────────────────
-  {
-    path:        'ai.enabled',
-    type:        'boolean',
-    required:    false,
-    description: "The manager's AI-provider setup gate: the `ai` service asks once for OPENAI_API_KEY / ANTHROPIC_API_KEY. `false` is the permanent opt-out the gate's Disable lands; absence means ask.",
+    description: "The look of every page. 'system', the default, follows the OS, on an open page too; a user's saved choice wins, on a target that offers one.",
   },
 
   // ── translation: its own file ─────────────────────────────────────────────
@@ -909,7 +905,7 @@ const TARGET_SCHEMAS = {
       type:        'object',
       open:        true,
       required:    false,
-      description: 'Responsive image matrix (build-time 320/640/1024 + webp, quality 80).',
+      description: 'The sizes of the pictures: each picture in smaller sizes and as WebP, made when the website is built.',
     },
     {
       path:        'imagemin.enabled',

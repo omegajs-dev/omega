@@ -12,7 +12,7 @@
  */
 const assert = require('node:assert/strict');
 const { describe, test, applyEnv } = require('@omega.js/backend/test');
-const { brandConfig, fakeProviderApi, PROVIDER_KEYS, withProviderApi, campaignCtx } = require('../../lib/_campaign-harness.js');
+const { brandConfig, fakeProviderApi, PROVIDER_KEYS, campaign, attempt, failures, expectFailureNames } = require('../../lib/_campaign-harness.js');
 const { tempSegmentPrefix } = require('../../../dist/omega/libraries/email/constants.js');
 
 applyEnv(PROVIDER_KEYS);
@@ -24,53 +24,6 @@ const SENDGRID_SEGMENTS = {
 };
 
 const BEEHIIV_SEGMENTS = { subscription_free: 'bh_free' };
-
-function campaign(extra) {
-  return {
-    name: '[TEST] Audience',
-    subject: 'Audience',
-    template: 'card',
-    data: { content: { title: 'Audience', message: 'A body for the audience.' } },
-    sendAt: 'now',
-    ...extra,
-  };
-}
-
-/** Send once, on a run whose sends go out unless `env` says another; answer the throw, or the per-role result. */
-async function attempt(api, settings, { config = brandConfig(), env } = {}) {
-  return withProviderApi(api, async () => {
-    const { ctx } = campaignCtx({ config, env });
-
-    try {
-      return { result: await ctx.email.sendCampaign(settings) };
-    } catch (error) {
-      return { thrown: error };
-    }
-  });
-}
-
-/**
- * The campaign failed: a throw, or every requested role (every answered one
- * when `roles` is null) answered a failure. Answers the failures to read.
- */
-function failures({ thrown, result }, roles) {
-  if (thrown) {
-    return [{ error: thrown.message, code: thrown.code }];
-  }
-
-  const answered = (roles || Object.keys(result || {})).map((role) => result?.[role]);
-
-  assert.ok(answered.length > 0 && answered.every((entry) => entry && entry.success === false), `every requested role must fail, got ${JSON.stringify(result)}`);
-
-  return answered;
-}
-
-function expectFailureNames(outcome, roles, key) {
-  for (const failure of failures(outcome, roles)) {
-    assert.ok(String(failure.error).includes(key), `the failure names the key ${key}`);
-    assert.strictEqual(failure.code, 400, `a permanent fault is a coded 400, got ${failure.code}`);
-  }
-}
 
 describe('A campaign audience that resolves to nothing fails before anything is sent', () => {
   test('no segments, no lists and no brand list is no audience: nothing is sent, as a coded 400', async () => {
@@ -202,63 +155,48 @@ describe('A campaign audience that resolves to nothing fails before anything is 
   });
 });
 
-describe('Who a campaign reaches on a testing run', () => {
+// Where a test campaign goes, and one on a testing run: test-address.test.js
+describe('Who a campaign reaches through SendGrid', () => {
   const FREE = '"subscription_status" = \'active\'';
-  const TEST_ADMIN = '"email" = \'test.admin@acme.test\'';
-  const segments = { ...SENDGRID_SEGMENTS, test_admin: { id: 'sg_test_admin', query: `SELECT c.contact_id, c.updated_at FROM contact_data as c WHERE ${TEST_ADMIN}` } };
+  const VIP = '"vip" = \'true\'';
+  // The last one is a group a person made in the account, by a name of their own
+  const segments = { ...SENDGRID_SEGMENTS, 'Our VIPs': { id: 'sg_vip', query: `SELECT c.contact_id, c.updated_at FROM contact_data as c WHERE ${VIP}` } };
 
-  const ASKED = {
-    segment: { segments: ['subscription_free'] },
-    list: { lists: ['lst_other'] },
-    everyone: { all: true },
-  };
-
-  /** Send one campaign to `asked` through SendGrid, and answer its name and who it goes to, each segment by its query. */
-  async function reached(asked, env) {
+  /** Send one campaign to `asked` through SendGrid, and answer who it goes to, each segment by its query. */
+  async function reached(asked) {
     const api = fakeProviderApi({ sendgridSegments: segments, beehiivSegments: BEEHIIV_SEGMENTS });
-    const outcome = await attempt(api, campaign({ name: 'Summer Sale', providers: ['campaigns'], ...asked }), { env });
+    const outcome = await attempt(api, campaign({ providers: ['campaigns'], ...asked }));
 
     assert.strictEqual(api.singleSends().length, 1, `one campaign is created, the send answered ${JSON.stringify(outcome)}`);
-    const { name, send_to: sendTo } = api.singleSends()[0].body;
+    const { send_to: sendTo } = api.singleSends()[0].body;
     const queries = Object.fromEntries(api.tempSegments().map(({ response, body }) => [response.id, body.query_dsl]));
 
-    return {
-      name,
-      audiences: [
-        ...(sendTo.segment_ids || []).map((id) => queries[id]),
-        ...(sendTo.list_ids || []),
-        ...(sendTo.all ? ['everyone'] : []),
-      ],
-    };
-  }
-
-  for (const [lane, env] of [['a plain', { TEST_EXTENDED_MODE: undefined }], ['an extended', { TEST_EXTENDED_MODE: '1' }]]) {
-    test(`${lane} testing run sends to the test address alone, whatever audience was asked for`, async () => {
-      for (const asked of Object.values(ASKED)) {
-        const { name, audiences } = await reached(asked, env);
-
-        assert.strictEqual(audiences.length, 1, `one audience for ${JSON.stringify(asked)}, got ${JSON.stringify(audiences)}`);
-        assert.ok(audiences[0].includes(TEST_ADMIN) && !audiences[0].includes(FREE), `the test address alone for ${JSON.stringify(asked)}, got ${audiences[0]}`);
-        assert.ok(name.startsWith('[TEST]'), `the campaign says it is a test, got ${name}`);
-      }
-    });
+    return [
+      ...(sendTo.segment_ids || []).map((id) => queries[id]),
+      ...(sendTo.list_ids || []),
+      ...(sendTo.all ? ['everyone'] : []),
+    ];
   }
 
   test('a run that is no testing one sends to the audience it was asked for, through both services too', async () => {
-    for (const asked of [ASKED.segment, { ...ASKED.segment, providers: ['campaigns', 'newsletter'] }]) {
-      const segment = (await reached(asked)).audiences;
+    for (const [asked, where] of [
+      [{ segments: ['subscription_free'] }, FREE],
+      [{ segments: ['subscription_free'], providers: ['campaigns', 'newsletter'] }, FREE],
+      [{ segments: ['Our VIPs'] }, VIP],
+    ]) {
+      const segment = await reached(asked);
 
       assert.strictEqual(segment.length, 1, JSON.stringify(segment));
-      assert.ok(segment[0].includes(FREE) && segment[0].includes('"brand_id" = \'acme\''), `the segment, scoped to the brand, got ${segment[0]}`);
+      assert.ok(segment[0].includes(where) && segment[0].includes('"brand_id" = \'acme\''), `the segment, scoped to the brand, got ${segment[0]}`);
     }
 
-    assert.deepStrictEqual((await reached(ASKED.list)).audiences, ['lst_other']);
-    assert.deepStrictEqual((await reached(ASKED.everyone)).audiences, ['everyone']);
+    assert.deepStrictEqual(await reached({ lists: ['lst_other'] }), ['lst_other']);
+    assert.deepStrictEqual(await reached({ all: true }), ['everyone']);
   });
 });
 
 describe('Who a newsletter campaign reaches at Beehiiv', () => {
-  const beehiivSegments = { subscription_free: 'bh_free', subscription_paid: 'bh_paid', test_admin: 'bh_test_admin' };
+  const beehiivSegments = { subscription_free: 'bh_free', subscription_paid: 'bh_paid' };
 
   /** Send one campaign to `asked` through the newsletter service, and answer the one post Beehiiv took. */
   async function posted(asked, env) {
@@ -277,7 +215,6 @@ describe('Who a newsletter campaign reaches at Beehiiv', () => {
     ['a campaign for one group less another names both', { segments: ['subscription_free'], excludeSegments: ['subscription_paid'] }, { email: { include_segment_ids: ['bh_free'], exclude_segment_ids: ['bh_paid'] } }],
     ['a campaign that only leaves a group out goes to the free tier without it', { excludeSegments: ['subscription_paid'] }, { email: { tier_ids: ['free'], exclude_segment_ids: ['bh_paid'] } }],
     ['a campaign that names no group leaves its readers to Beehiiv', {}, undefined],
-    ['a test send reaches the test group alone', { segments: ['subscription_free'], test: true }, { email: { include_segment_ids: ['bh_test_admin'] } }],
   ]) {
     test(what, async () => {
       assert.deepStrictEqual((await posted(asked)).recipients, recipients);

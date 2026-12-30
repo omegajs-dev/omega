@@ -88,6 +88,34 @@ function pageClock(page) {
   };
 }
 
+/**
+ * Set the media features of a page, before it loads or while it is open, with no wait for it to hear them.
+ * @param {object} page - The puppeteer page.
+ * @param {Object<string, string>} media - A feature to its value: `{ 'prefers-color-scheme': 'dark' }`. One it does not name is the machine's own.
+ * @returns {Promise<void>}
+ */
+const setMedia = (page, media) => page.emulateMediaFeatures(Object.entries(media).map(([name, value]) => ({ name, value })));
+
+/**
+ * Change the media features of an open page, as its visitor changes a setting of the computer.
+ * Settles once the page has heard it, so what the page did about it is there to read.
+ * @param {object} page - The puppeteer page.
+ * @param {Object<string, string>} media - As `setMedia` takes it.
+ * @returns {Promise<void>}
+ */
+async function changeMedia(page, media) {
+  // Chrome tells its listeners in the order they were set, so these hear a change after the page's own
+  await callPage(page, (queries) => {
+    globalThis.__omegaMediaHeard = Promise.all(queries.map((query) => new Promise((resolve) => {
+      const asked = matchMedia(query);
+      if (asked.matches) resolve();
+      else asked.addEventListener('change', () => resolve(), { once: true });
+    })));
+  }, Object.entries(media).map(([name, value]) => `(${name}: ${value})`));
+  await setMedia(page, media);
+  await callPage(page, async () => { await globalThis.__omegaMediaHeard; });
+}
+
 // What was thrown, as Chrome tells it: an Error's own stack, any other value's text, or its words for one it holds no value of.
 function thrownText({ exception, text, stackTrace }) {
   if (exception) return exception.description ?? String(exception.value);
@@ -264,7 +292,7 @@ function createCasePage({ bundle }) {
     await page.setRequestInterception(true);
     page.on('request', (paused) => trap.answer(pageRequest(paused)));
     if (timeZone) await page.emulateTimezone(timeZone);
-    if (media) await page.emulateMediaFeatures(Object.entries(media).map(([feature, value]) => ({ name: feature, value })));
+    if (media) await setMedia(page, media);
     await page.goto(url);
 
     async function load(modules = {}, { stubs = {} } = {}) {
@@ -312,4 +340,4 @@ function createBootedPage(casePage) {
   };
 }
 
-module.exports = { createCasePage, createBootedPage };
+module.exports = { createCasePage, createBootedPage, setMedia, changeMedia };

@@ -2,11 +2,14 @@ import fetch from 'wonderful-fetch';
 import { getAuthUser, hasAuthUser } from '../../libraries/auth-user.js';
 import env from '../../libraries/env.js';
 import { escapeMarkdown, mailName } from '../../libraries/email/constants.js';
+import { lookUp } from '../../libraries/look-up.js';
 import { holdDeletion, endDeletion } from '../../libraries/person/deletion-job.js';
+import { whatStandsInTheWay } from '../../libraries/person/may-end.js';
 
 /**
  * DELETE /user - Delete user account
- * Requires admin auth or self-deletion with admin override
+ * Requires admin auth or self-deletion with admin override. The one way an account ends: a plan
+ * that is still charged or a checkout that can still be paid is a 400, its code in `additional`
  */
 export default async ({ ctx, omega, user, data }) => {
   const admin = omega.firebase.admin;
@@ -20,32 +23,30 @@ export default async ({ ctx, omega, user, data }) => {
   const uid = data.uid;
   const reason = (data.reason || '').replace(/<[^>]*>/g, '').trim().substring(0, 500);
 
+  const isOwn = uid === user.auth.uid;
+
   // Require admin to delete other users
-  if (uid !== user.auth.uid && !user.roles.admin) {
+  if (!isOwn && !user.roles.admin) {
     return ctx.respond('Admin required', { code: 403 });
   }
 
   // The lines from here on name the account acted on, not an admin who acts on it
   ctx = ctx.forUser(uid);
 
-  // Fetch user to check subscription status
-  const userDoc = await omega.utilities.getExisting('users', uid, 'User');
-  const userData = userDoc.data();
+  // An anonymous visitor has a sign-in and no record
+  const [stored, authUser] = await lookUp(() => Promise.all([omega.utilities.getRecord('users', uid), getAuthUser(admin, uid)]));
+  const record = stored?.data() || null;
 
-  // Disallow deleting users with active or suspended paid subscriptions
-  const subStatus = userData?.subscription?.status;
-  const subId = userData?.subscription?.product?.id;
-  if (
-    (subStatus === 'active' || subStatus === 'suspended')
-    && subId !== 'basic'
-  ) {
-    return ctx.respond(
-      'This account cannot be deleted because it has a paid subscription attached to it. In order to delete the account, you must first cancel the paid subscription.',
-      { code: 400 }
-    );
+  if (!record && !authUser) {
+    return ctx.respond('User not found', { code: 404 });
   }
 
-  const authUser = await getAuthUser(admin, uid);
+  // Every check comes before any write
+  const obstacle = await whatStandsInTheWay({ ctx, omega, uid, record, isOwn });
+
+  if (obstacle) {
+    return ctx.respond(obstacle.message, { code: 400, additional: { code: obstacle.code } });
+  }
 
   if (!authUser) {
     return alreadyDeleted({ ctx, admin, uid });
@@ -76,7 +77,7 @@ export default async ({ ctx, omega, user, data }) => {
     });
 
   // Where the confirmation goes
-  const email = uid === user.auth.uid ? user.auth.email : authUser.email;
+  const email = isOwn ? user.auth.email : authUser.email;
 
   // Stored first: Google's own event of the deleted account may never come, and then the sweep
   // starts the job (events/cron/frequent/sweep-jobs.js)
@@ -103,9 +104,10 @@ export default async ({ ctx, omega, user, data }) => {
   ctx.debug(`Account deleted: the reason of ${uid}:`, reason);
 
   // Before the answer: a function that has answered may send nothing more. No testing-mode
-  // gate: the mailer's own seam captures a testing send instead of delivering it.
-  if (email) {
-    await sendConfirmationEmail(ctx, email, uid, reason, userData?.personal?.name?.first);
+  // gate: the mailer's own seam captures a testing send instead of delivering it. An account
+  // that never finished its sign-up got no welcome mail, and gets none here.
+  if (email && record?.flags?.signupProcessed === true) {
+    await sendConfirmationEmail(ctx, email, uid, reason, record.personal?.name?.first);
   }
 
   return ctx.respond({ success: true });
