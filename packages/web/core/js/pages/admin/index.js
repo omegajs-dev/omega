@@ -4,7 +4,6 @@
 
 // Libraries
 import { toUnitAmount } from '@omega.js/client/modules/amounts.js';
-import { brandMoney, getCurrency, getProducts, productAmount } from '__main_assets__/js/libs/payment-config.js';
 import { formatTimeAgo, setStatValue, setStatSubValue } from '__main_assets__/js/libs/admin-helpers.js';
 import { upperFirst } from '@omega.js/client/modules/text-case.js';
 import { loadCharts, chart } from '__main_assets__/js/libs/charts.js';
@@ -171,8 +170,8 @@ async function loadSubscriberData() {
   const { collection, query, where, getCountFromServer } = await import('firebase/firestore');
   const db = await omega.loadFirebaseFirestore();
 
-  // Get product list from _config.yml (available instantly via omega.config)
-  const products = getProducts().filter((p) => p.id !== 'basic');
+  // The paid products: nobody on the free plan pays
+  const products = omega.payment.products.filter((p) => p.id !== 'basic');
 
   // Count every product × every cadence, in parallel: a subscriber billed on a cadence
   // no product sells today (retired, or priced 0) is still counted
@@ -212,22 +211,22 @@ async function loadSubscriberData() {
     totalSubscribers += count;
 
     // A grandfathered cadence the product does not price adds no revenue, and says so
-    const product = products.find((p) => p.id === planId);
+    const product = omega.payment.product(planId);
     if (!Object.prototype.hasOwnProperty.call(product.unitAmount || {}, frequency)) {
       console.warn(`Product "${planId}" has ${count} active subscriber(s) billed "${frequency}", a cadence it does not price: counted, with no revenue`);
       return;
     }
 
-    mrr += (productAmount(product, frequency) / MONTHS_PER_CADENCE[frequency]) * count;
+    mrr += (omega.payment.unitAmount(product, frequency) / MONTHS_PER_CADENCE[frequency]) * count;
   });
 
   // Set MRR stat card
   const $mrr = document.getElementById('stat-mrr');
   if ($mrr) {
     // To the whole dollar, or the whole unit of any other currency
-    const whole = toUnitAmount(1, getCurrency());
+    const whole = toUnitAmount(1, omega.payment.currency);
 
-    $mrr.textContent = brandMoney(Math.round(mrr / whole) * whole, { isShort: true });
+    $mrr.textContent = omega.payment.formatPrice(Math.round(mrr / whole) * whole, { isShort: true });
   }
   const $mrrCount = document.getElementById('stat-mrr-count');
   if ($mrrCount) {

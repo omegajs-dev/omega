@@ -10,7 +10,7 @@
  * the webhook also needs OMEGA_WEBHOOK_KEY, OMEGA's own key, which the setup MINTS.
  * With marketing.campaigns.enabled false, only ACCOUNT_EMAIL_OPERATIONS run.
  */
-const { defaultAddressReason, emailProviderForRole } = require('@omega.js/config');
+const { defaultAddressReason, emailProviderForRole, resolvedBrandHost } = require('@omega.js/config');
 const { getApexDomain } = require('@omega.js/config/apex-domain');
 const { SERVICE_SWITCHES, emailRoleOn } = require('@omega.js/config/env-when');
 
@@ -46,7 +46,7 @@ module.exports.run = createServiceRunner({
       return { skip: true, reason: `marketing.campaigns.providers.${provider} is not a known email-marketing provider` };
     }
 
-    const domain = (context.brandConfig.brand?.url || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
+    const domain = resolvedBrandHost(context.brandConfig);
     if (!domain) {
       return { skip: true, reason: 'no brand.url configured' };
     }

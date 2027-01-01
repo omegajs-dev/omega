@@ -13,6 +13,7 @@ import Verts from './modules/verts.js';
 import Triggers from './modules/triggers.js';
 import Icons from './modules/icons.js';
 import Jobs from './modules/jobs.js';
+import Payment from './modules/payment.js';
 import { startChat } from './modules/chat.js';
 import { createMotion } from './modules/motion.js';
 import { createRequest, mergeUsageIntoBindings } from './modules/request.js';
@@ -94,6 +95,7 @@ class Omega {
     this.bindings = new Bindings(this);
     this.firestore = new Firestore(this);
     this.jobs = new Jobs(this);
+    this.payment = new Payment(this);
     this.notifications = new Notifications(this);
     this.serviceWorker = new ServiceWorker(this);
     this.sentry = new Sentry(this);
@@ -368,10 +370,7 @@ class Omega {
         }
       },
       validRedirectHosts: [],
-      payment: {
-        providers: {},
-        products: [],
-      },
+      payment: { currency: 'USD', providers: {}, products: [] },
 
       // Non-configurable defaults
       refreshNewVersion: {

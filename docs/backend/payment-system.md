@@ -765,6 +765,9 @@ module.exports = {
 
 - **To ask how one plan stands now**, use `libraries/payment/live-subscription.js`. `liveStanding(provider, resourceId, { admin, ctx, config })` answers `{ status, cancellation }`, or `null` when the service has none of that number. With `{ withTerm: true }` behind them it adds what `toTerm()` answers. It throws when the service cannot answer.
   - The checks before [an account ends](personal-data.md#when-an-account-may-end), the cancel route and the trial-lapse sweep ask through that file. A plan the brand no longer sells is answered too.
+- **PayPal, Chargebee and Coinbase have 60 seconds for each answer**, through one function, `libraries/payment/fetch-service.js`. One that takes longer counts as [unreachable](#a-lookup-the-provider-cannot-answer-never-processes-the-payload).
+- **A PayPal order is captured once, however often it is tried.** PayPal takes one capture for each order and refuses a second. So after a refusal omega asks for the order itself: one that stands there as `COMPLETED` was captured by an earlier try, whose answer was lost.
+  - Each capture asks for the whole order (`Prefer: return=representation`). PayPal's short answer, the default, leaves out the order's own `custom_id`, which names the buyer and the product.
 
 **`getRefundDetails()` answers about the resource it was handed.** The `options` bag carries the lookup KEYS the envelope supplies (`raw`, `refundId`) and the `resourceType` that says which back-pointer to read; the record it fetches is asserted against `resource` through `libraries/payment/refund-linkage.js` before its numbers are returned ([above](#a-refund-record-has-to-belong-to-the-event-that-named-it)).
 
@@ -906,7 +909,7 @@ Key rules:
   - Every reader (the intent and plan routes, each intent provider, the manager's provider sync, the pricing page, the checkout) takes it as written, with no default
 - `unitAmount` names **only the keys the product's type sells**: a subscription its cadences (`daily`, `weekly`, `monthly`, `annually`), a one-time product `once`, which it always names
   - Any other key, or a `unitAmount` naming none of them, fails the config load naming the product ([docs/shared/config.md](../shared/config.md#validation))
-  - The browser reads each price through `productAmount()`, which throws naming the product when the price is not there
+  - The browser reads each price through [`omega.payment.unitAmount()`](../client/modules.md#payment-paymentjs), which throws naming the product when the price is not there
 - Provider IDs live at the product level: `stripe: { productId }`, `paypal: { productId }`
 - `stripe.productId` is stable — never changes even when prices change
 - `stripe.legacyProductIds` maps old pre-migration Stripe products to this product

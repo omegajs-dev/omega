@@ -1,5 +1,5 @@
-// src/brand-host.js is the one home of `resolvedBrandHost`, the host every
-// persona address and the authDomain check derive from. The rows live in
+// src/brand-host.js is the one home of `resolvedBrandHost`, the brand's bare
+// address that every package and every manage service asks for. The rows live in
 // src/test/brand-host-cases.js, shared with the web dev palette's suite.
 
 const assert = require('node:assert/strict');

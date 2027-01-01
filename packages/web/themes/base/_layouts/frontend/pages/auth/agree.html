@@ -12,10 +12,13 @@ layout: frontend/core/cover
 
       <!-- Header -->
       <h1 class="omega-auth__title">Before you continue</h1>
-      <p class="omega-auth__sub">Please agree to the terms to use your {{ resolved.config.brand.name }} account.</p>
+      <p class="omega-auth__sub" data-omega-bind="@hide auth.user.deletion.asked.timestampUNIX">Please agree to the terms to use your {{ resolved.config.brand.name }} account.</p>
+
+      <!-- In the place of the terms while the account waits to be deleted: nobody answers both at once -->
+      {% include frontend/auth/deletion-notice.html %}
 
       <!-- Agree Form (its button waits until the page knows who is signed in) -->
-      <form id="auth-form" autocomplete="off" novalidate data-form-state="initializing" onsubmit="return false">
+      <form id="auth-form" autocomplete="off" novalidate data-form-state="initializing" onsubmit="return false" data-omega-bind="@hide auth.user.deletion.asked.timestampUNIX">
         {% include frontend/auth/consent.html %}
 
         <button type="submit" class="btn btn-adaptive w-100 mb-2 omega-hover-nudge">
@@ -31,7 +34,7 @@ layout: frontend/core/cover
       <!-- The ways out for somebody who does not agree -->
       <div class="d-flex justify-content-center gap-2 mt-3">
         <button type="button" class="btn btn-link btn-sm text-muted omega-signout">Sign out</button>
-        <form id="agree-delete-form" novalidate data-form-state="initializing" onsubmit="return false">
+        <form id="agree-delete-form" novalidate data-form-state="initializing" onsubmit="return false" data-omega-bind="@hide auth.user.deletion.asked.timestampUNIX">
           <button type="submit" class="btn btn-link btn-sm text-muted">
             <span class="button-text">Delete my account</span>
           </button>

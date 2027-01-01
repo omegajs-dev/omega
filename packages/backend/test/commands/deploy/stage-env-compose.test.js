@@ -15,58 +15,17 @@ const path = require('path');
 const jetpack = require('fs-jetpack');
 const JSON5 = require('json5');
 
-const { stageFunctions, envWatchInputs, watchAndStage } = require('../../../dist/cli/utils/stage-functions.js');
+const { stageFunctions, envWatchInputs } = require('../../../dist/cli/utils/stage-functions.js');
 const { ENV_FILE } = require('../../../dist/vendor/devkit/env-file.js');
 const { collectTargetSecrets } = require('../../../dist/vendor/devkit/target-secrets.js');
 const { commandOnPath } = require('../../../dist/vendor/devkit/command-path.js');
 const { packPushKey, unpackPushKey } = require('../../../dist/vendor/devkit/push-keys.js');
 const { mintPushKey } = require('../../../dist/vendor/devkit/test/apns-server.js');
 const TestCommand = require('../../../dist/cli/commands/test.js');
+const { seedBrand, watchStage } = require('../../lib/_company-brand.js');
 const assert = require('node:assert/strict');
 const { serializeEnv } = require('@omega.js/backend/config');
-const { describe, test, mkTmp, silentWatch, PASTED_SECRETS, shownPieces, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
-
-/**
- * A backend target inside a brand monorepo whose brand names a COMPANY:
- * the parent brand's company/ tree holds the shared .env and config, and the
- * machine registry (the suite's scratch home) says where the parent is.
- */
-function seedBrand({ companyEnv, companyConfig, brandEnv, brandEnvOverlays, brandConfig, brandConfigOverlays, targetEnv }) {
-  const root = fs.realpathSync(mkTmp('omega-stage-env-'));
-  const parentRoot = path.join(root, 'parent');
-  const companyRoot = path.join(parentRoot, 'company');
-  const brandRoot = path.join(root, 'brand');
-  const targetDir = path.join(brandRoot, 'targets', 'backend');
-
-  jetpack.write(path.join(parentRoot, 'config', 'omega.json5'), JSON.stringify({
-    brand: { id: 'fixture-co', name: 'Fixture Co', url: 'https://fixture-co.test' },
-    company: { id: 'self' },
-  }));
-  jetpack.write(path.join(companyRoot, '.env'), companyEnv || '');
-  if (companyConfig !== undefined) jetpack.write(path.join(companyRoot, 'config', 'omega.json5'), companyConfig);
-  jetpack.write(path.join(process.env.OMEGA_HOME, 'brands.json'), JSON.stringify({ 'fixture-co': { root: parentRoot } }));
-  jetpack.write(path.join(brandRoot, 'config', 'omega.json5'), JSON.stringify({
-    brand: { id: 'fixture', name: 'Fixture Brand', url: 'https://fixture.test' },
-    company: { id: 'fixture-co' },
-    targets: { backend: { type: 'backend' } },
-    ...(brandConfig || {}),
-  }));
-  // The config half of the same pair: `omega.<environment>.json5` beside
-  // the brand file, exactly where `.env.<environment>` sits beside the .env.
-  for (const [environment, contents] of Object.entries(brandConfigOverlays || {})) {
-    jetpack.write(path.join(brandRoot, 'config', `omega.${environment}.json5`), JSON.stringify(contents));
-  }
-
-  jetpack.write(path.join(targetDir, 'package.json'), JSON.stringify({ name: 'fixture-backend', version: '0.0.0' }));
-  jetpack.write(path.join(targetDir, 'src', 'index.js'), '// fixture backend entry\n');
-  if (brandEnv !== undefined) jetpack.write(path.join(brandRoot, '.env'), brandEnv);
-  for (const [environment, contents] of Object.entries(brandEnvOverlays || {})) {
-    jetpack.write(path.join(brandRoot, `.env.${environment}`), contents);
-  }
-  if (targetEnv !== undefined) jetpack.write(path.join(targetDir, '.env'), targetEnv);
-
-  return { root, brandRoot, companyRoot, targetDir };
-}
+const { describe, test, mkTmp, PASTED_SECRETS, shownPieces, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 
 /** The staged dist/.env, parsed. */
 function stagedEnv(targetDir, options) {
@@ -108,21 +67,6 @@ function firebaseReader() {
 }
 
 const FIREBASE_READER = firebaseReader();
-
-/**
- * Watch a development stage's inputs on a silent system, for the rest of the case.
- * @param {object} t - The case's context.
- * @param {string} targetDir - The target.
- * @param {object} [options] - More of watchAndStage's own.
- * @returns {string[]} What the watch says, filled as it does.
- */
-function watchStage(t, targetDir, options = {}) {
-  silentWatch(t);
-  const lines = [];
-  const watcher = watchAndStage({ projectDir: targetDir, environment: 'development', log: (line) => lines.push(line), ...options });
-  t.after(() => watcher.close());
-  return lines;
-}
 
 describe('Stage composes dist/.env from the cascade (brand root ← target override)', () => {
   test('a-brand-root-key-the-schema-names-reaches-dist-env', async () => {

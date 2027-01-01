@@ -7,7 +7,7 @@
  * `client` (ca-pub-…) is the API accountId with a `ca-` prefix
  * (docs/manager/advertising.md).
  */
-const { defaultAddressReason } = require('@omega.js/config');
+const { defaultAddressReason, resolvedBrandHost } = require('@omega.js/config');
 const { REQUIRES, serviceInputSpec } = require('../../config.js');
 const { googleTokenStorePath } = require('../../lib/google-auth.js');
 const { createServiceRunner } = require('../../lib/service-runner.js');
@@ -28,7 +28,7 @@ module.exports.run = createServiceRunner({
       return { skip: true, reason: 'no advertising.providers.adsense section in omega.json5 (author it, even empty, to opt in)' };
     }
 
-    const domain = (context.brandConfig.brand?.url || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
+    const domain = resolvedBrandHost(context.brandConfig);
     if (!domain) {
       return { skip: true, reason: 'no brand.url configured' };
     }

@@ -11,7 +11,7 @@
 const { randomBytes } = require('node:crypto');
 const chalk = require('chalk').default;
 
-const { loadHook } = require('@omega.js/config');
+const { loadHook, resolvedBrandHost } = require('@omega.js/config');
 const { getApexDomain } = require('@omega.js/config/apex-domain');
 
 const { writeEnvValue } = require('../../../lib/env-secret.js');
@@ -23,6 +23,10 @@ const HOOK_POINT = 'account/password';
 // Firebase Auth's own minimum — catch a broken hook here, not as an opaque
 // Identity Toolkit 400 later.
 const MIN_PASSWORD_LENGTH = 6;
+
+// Stands in for the host of a brand with no address. Another one changes the password of
+// each product account made for such a brand.
+const NO_HOST = 'invalid.test';
 
 /**
  * The env var that pins a specific account's password.
@@ -39,14 +43,15 @@ function passwordEnvVar(email) {
  *
  * @param {Object} spec
  * @param {string} spec.brandRoot - Brand-monorepo root (hook + seed home)
- * @param {string} spec.domain - Brand domain (hook context + seed derivation)
- * @param {Object} spec.brand - brandConfig.brand (hook context: id, name, url)
+ * @param {Object} spec.brand - brandConfig.brand (hook context: id, name, url); its host
+ *   goes to the hook and into the seed derivation
  * @param {boolean} spec.dryRun - Dry runs never generate/persist a seed
  * @param {Object} [spec.env] - The env object the pins and the seed are read from, and a new seed lands in (default `process.env`)
  * @returns {(email: string) => Promise<{ password: string|null, source: string|null }>}
  *   password is null only in a dry run whose seed does not exist yet
  */
-function createPasswordResolver({ brandRoot, domain, brand, dryRun, env = process.env }) {
+function createPasswordResolver({ brandRoot, brand, dryRun, env = process.env }) {
+  const domain = resolvedBrandHost({ brand }) || NO_HOST;
   let hook; // undefined = not looked up yet; null = no hook file
   let seed; // undefined = not resolved yet; null = dry run without one
 

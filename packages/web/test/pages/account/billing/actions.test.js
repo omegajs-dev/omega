@@ -43,9 +43,7 @@ function row({ dateLabel, date, amount, cadence }) {
 
 /** The card of `account` at a brand that sells in euros, once it is drawn. */
 async function inEuros(account) {
-  const payment = { ...paymentConfig(), currency: 'EUR' };
-
-  return (await billingPage(account, { payment, config: { payment } })).flow();
+  return (await billingPage(account, { payment: { ...paymentConfig(), currency: 'EUR' } })).flow();
 }
 
 describe('billing-actions', () => {

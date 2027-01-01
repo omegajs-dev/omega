@@ -4,7 +4,7 @@ const { defaultExport } = require('@omega.js/devkit/run-consumer-hook');
 const safeCompare = require('../omega/helpers/safe-compare.js');
 const { toJsonSchema } = require('../omega/helpers/schema.js');
 const Settings = require('../omega/services/settings.js');
-const { resolveRoutePath, schemasDirOf } = require('../omega/framework-dirs.js');
+const { resolveRoutePath, servedCompanyRoute, schemasDirOf } = require('../omega/framework-dirs.js');
 
 const ROLE_HIERARCHY = {
   admin: ['admin', 'user', 'public'],
@@ -122,14 +122,16 @@ function buildToolMap(builtinTools, consumerTools) {
  * A route tool's inputs: the JSON Schema of the route schema its call is
  * validated against, so the tool offers exactly what the route takes.
  * @param {object} tool - `{ method, path, schema }`: the method as a tool writes it (`GET`), the
- *   path as served (`/notes`), and the schema's name when it is not the route path
- * @param {object} [options] - `{ cwd }`: the consumer's staged folder, for a route of its own
+ *   path as served (`/notes`), and the schema's name when it is not the route's
+ * @param {object} [options] - `{ cwd }`: the consumer's staged folder, for a route of its own or its company's
  * @returns {object} The declaration as JSON Schema (toJsonSchema()), read as
  *   Settings.resolve() reads it, for a signed-out caller with an empty request
  * @throws {Error} When the route has no schema file, as declarationOf() throws
  */
-function routeInputSchema({ method, path: servedPath, schema = resolveRoutePath({ path: servedPath }) }, { cwd } = {}) {
-  return toJsonSchema(Settings.declarationOf({ dir: schemasDirOf(servedPath, cwd), schema, request: { method } }));
+function routeInputSchema({ method, path: servedPath, schema }, { cwd } = {}) {
+  const name = schema ?? servedCompanyRoute(servedPath, cwd) ?? resolveRoutePath({ path: servedPath });
+
+  return toJsonSchema(Settings.declarationOf({ dir: schemasDirOf(servedPath, cwd), schema: name, request: { method } }));
 }
 
 /**

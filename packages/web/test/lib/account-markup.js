@@ -59,6 +59,14 @@ async function accountSection(id) {
 }
 
 /**
+ * What stands above every section, and on /agree, while an account waits to be deleted.
+ * @returns {Promise<string>}
+ */
+function deletionNotice() {
+  return render('{% include frontend/auth/deletion-notice.html %}', { auth, client, brand: { id: 'test', name: 'Test' } });
+}
+
+/**
  * The connection cards over a brand's `connections` config.
  * @param {object} connections - provider id to its entry
  * @returns {Promise<string>}
@@ -80,4 +88,4 @@ function callbackCard(brandmark) {
   });
 }
 
-module.exports = { accountSection, connectionCards, callbackCard, ACCOUNT_LAYOUT, LOGOS_DIR };
+module.exports = { accountSection, deletionNotice, connectionCards, callbackCard, ACCOUNT_LAYOUT, LOGOS_DIR };

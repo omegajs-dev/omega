@@ -8,7 +8,7 @@
  * step skips with that reason.
  */
 const chalk = require('chalk').default;
-const { defaultAddressReason } = require('@omega.js/config');
+const { defaultAddressReason, resolvedBrandHost } = require('@omega.js/config');
 const { change, firstLine } = require('../../../lib/change.js');
 const { isRefused } = require('../../../lib/refused.js');
 
@@ -18,13 +18,11 @@ const DASHBOARD_URL = 'https://dashboard.stripe.com/settings/account';
  * Build desired account settings from brand config
  */
 function buildDesiredAccount(brandConfig) {
-  const domain = brandConfig.brand.url.replace(/^https?:\/\//, '');
-
   return {
     business_profile: {
       name: brandConfig.brand.name,
       url: brandConfig.brand.url,
-      support_email: brandConfig.brand.contact?.email || `support@${domain}`,
+      support_email: brandConfig.brand.contact?.email || `support@${resolvedBrandHost(brandConfig)}`,
       support_url: brandConfig.brand.url,
     },
   };

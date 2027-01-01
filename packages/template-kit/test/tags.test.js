@@ -32,6 +32,16 @@ const blogOf = (posts) => ({
 });
 
 describe('tags', () => {
+  test('each path the package offers loads, and ./tags holds the tags by name', () => {
+    const pkg = require('../package.json');
+    for (const offered of Object.keys(pkg.exports)) {
+      require(path.posix.join(pkg.name, offered));
+    }
+
+    const { TAGS } = require('@omega.js/template-kit/tags');
+    assert.strictEqual(typeof TAGS.omega_image.render, 'function');
+  });
+
   test('iftruthy / iffalsy follow the Ruby truthiness table (nil/false/""/0 falsy)', async () => {
     const render = rendererOf({ yes: 'x', no: '', zero: 0, off: false, n: 5 });
     const truthy = (value) => render(`{% iftruthy ${value} %}INNER{% endiftruthy %}`);

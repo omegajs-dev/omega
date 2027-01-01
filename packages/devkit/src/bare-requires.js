@@ -34,16 +34,18 @@ const MANIFEST_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 
  *
  * @param {string} dir
  * @param {string[]} [extensions] - The kinds, each with its dot.
+ * @param {string[]} [skip] - More folders to pass over, relative to `dir`.
  * @returns {string[]} Absolute paths, sorted.
  */
-function collectScriptFiles(dir, extensions = ['.js']) {
+function collectScriptFiles(dir, extensions = ['.js'], skip = []) {
+  const skipped = skip.map((folder) => path.join(dir, folder));
   const files = [];
   const walk = (current) => {
     for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
       const full = path.join(current, entry.name);
 
       if (entry.isDirectory()) {
-        if (!SKIP_DIRS.includes(entry.name)) walk(full);
+        if (!SKIP_DIRS.includes(entry.name) && !skipped.includes(full)) walk(full);
         continue;
       }
 
@@ -85,9 +87,9 @@ function declaredPackages(root) {
  * Scan a consumer's sources for bare requires and imports of packages it does not declare.
  * @param {string} root - Consumer project root (the manifest is judged from here).
  * @param {object} [options]
- * @param {string[]} [options.aliases] - Package names the framework RESOLVES for the
- *   consumer (a bundler alias, a runtime it owns): never a dependency to declare.
+ * @param {string[]} [options.aliases] - Package names the framework resolves itself: never a dependency to declare.
  * @param {string} [options.srcDir] - The tree to scan, relative to root. Defaults to `src`.
+ * @param {string[]} [options.skip] - Folders that are not read, relative to srcDir.
  * @param {string} [options.frameworkRoot] - The calling framework's package root:
  *   a finding its declared set carries is marked `framework: true`.
  * @returns {Array<{ file: string, line: number, module: string, fix: string, framework: boolean }>}
@@ -101,7 +103,7 @@ function collectBareRequires(root, options = {}) {
   const frameworkDeps = new Set(options.frameworkRoot ? frameworkDependencyNames(options.frameworkRoot) : []);
 
   const found = [];
-  for (const filePath of collectScriptFiles(path.join(root, options.srcDir || 'src'))) {
+  for (const filePath of collectScriptFiles(path.join(root, options.srcDir || 'src'), ['.js'], options.skip)) {
     const source = fs.readFileSync(filePath, 'utf8');
     const seen = new Set();
 

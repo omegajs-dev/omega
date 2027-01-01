@@ -50,6 +50,7 @@ Two consumption paths (plan §4 A0):
 - An amount that is missing prints nothing. **A currency that is missing or not three letters stops the build**, in all four.
 - **So does a part of a unit.** A page that divides a price rounds it first: `{{ plan.shown.annually.unitAmount | divided_by: 7.0 | round | omega_money: plan.currency }}`.
 - A brand's own prices, and the text around them: [frontmatter.md § Your plans in your own text](frontmatter.md#your-plans-in-your-own-text).
+- The same price in a page's code: [`omega.payment.formatPrice()`](../client/modules.md#payment-paymentjs).
 
 ## Tags (from `lib/tags/*.rb`) — registered names are EXACT, incl. the four unprefixed ones
 

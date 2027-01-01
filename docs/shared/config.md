@@ -582,7 +582,7 @@ company: { id: 'self' },                 // the company brand itself, kept visib
   - A write prunes the lines whose root is missing on disk and those of a folder that never gets one, lands as one atomic rename, and never rewrites a registry file it cannot parse. `OMEGA_DEBUG` prints each write's caller and its kept and pruned ids ([#941](https://github.com/omegajs-dev/omega/issues/941)).
 - **Off-laptop, nothing ever reads `company/`**: the machine that dispatches a deploy resolves it, and the mirror push carries the answer and then removes it.
   - `config/company-resolved.json5` beside the brand config is `{ config, company }`, `company` the resolved section, `cloud` included. The loader reads it back whole when the registry has no line.
-  - `config/company-resolved/` holds the shared files a build reads, the company's `themes/` and `assets/logo/brandmark.svg`. There it is the company tree every lookup asks.
+  - `config/company-resolved/` holds the shared files a build reads, the company's `themes/`, `assets/logo/brandmark.svg` and [backend code](../manager/company.md#backend-code). There it is the company tree every lookup asks.
   - The env half needs nothing: the deploy precheck's secrets push sends the COMPOSED target env (company ← brand ← target) as that repo's own secrets.
 
 Full contract, and the `omega company init` half: [../manager/company.md](../manager/company.md).
@@ -1540,6 +1540,9 @@ A key the code reads owes a rule; a key nothing reads is dead and goes. What sta
 The `.env` layer is NOT strict: an `.env` may carry keys outside omega, and a key nothing
 reads is simply unread.
 
+- **An address nobody can read fails the load**, `https://exa mple.com` say, in `brand.url`, a top-level `url` and each `targets.<name>.url`. A brand with no address at all passes.
+  - The line: `config.brand.url "https://exa mple.com" is no web address: write it whole, such as https://example.com`.
+
 **authDomain is the brand's own host** (cp268): when `cloud.config.authDomain` is set it
 must equal the BRAND host, `brand.url`, for every target a brand runs
 ([#588](https://github.com/omegajs-dev/omega/issues/588)): one Firebase project, one
@@ -1579,7 +1582,7 @@ a one-time product writes `unitAmount: { once: 4999 }` and a subscription names 
   - `addInterval(date, unit, count)` moves a date by whole billing units in UTC, the same instant on every machine, and throws `Unknown billing unit "<unit>"` on any other unit. A month past a short month's end rolls over, so Jan 31 plus one month is Mar 3 (Mar 2 in a leap year).
   - So does the one rule for which cadences a plan sells, `soldCadences(unitAmount)`: each cadence it prices above 0, in `SUBSCRIPTION_CADENCES` order, none when it has no prices. The pricing page, the checkout, the account billing card and the admin dashboard all ask it.
   - A browser bundle reaches each through `@omega.js/client/modules/payment-cadences.js`, `daysFor` included: the checkout's `FREQUENCIES` is that `SUBSCRIPTION_CADENCES`, its renewal date counts `daysFor`, and the admin dashboard's revenue sum divides by `MONTHS_PER_CADENCE`.
-- In the browser every price is read through `productAmount(product, key)` in `core/js/libs/payment-config.js`: it answers the number, 0 included, and throws `Product "<id>" has no "<key>" price` when there is none, so a missing price never reads as free.
+- In the browser every price is read through [`omega.payment.unitAmount(product, key)`](../client/modules.md#payment-paymentjs), which throws when there is none, so a missing price never reads as free.
 - `npx omega migrate` converts a product's old decimal prices ([how](#an-amount-of-money-changes-its-key-and-its-unit)); a cadence key on a one-time product is renamed by hand ([breaking-changes.md](breaking-changes.md)).
 - How a page's own text reads the plans, their prices, limits and trials: [web/frontmatter.md § Your plans in your own text](../web/frontmatter.md#your-plans-in-your-own-text).
 
@@ -2743,6 +2746,9 @@ const {
   shownValue,          // (value) → that value as a message may print it: itself when it reads like a file's name, else its length alone, so a secret pasted where a path goes is never shown
   resolveCompany,      // (brandRoot, brandConfig?, { env }?) → { id, name, url, images, credit, cloud: { config }, webhooks, root, dir, file(relPath), config }: the ONE company resolver (#677); file() is the company level's own file at a path, or null; a parent on this machine is read through loadConfig
   resolveCompanyRoot,  // (brandRoot | null, { env }?) → its company's tree | null: the `companyRoot` a caller resolves once and hands to levelFile, levelDir and heldFile
+  COMPANY_CODE_FOLDERS, // ['routes', 'schemas', 'hooks', 'jobs']: the folders of backend code a company shares (docs/manager/company.md § Backend code)
+  companyCodeDir,      // ('backend') → 'targets/backend/src': where they stand in the company's tree, for one target of its brands
+  companyCodePaths,    // ('backend') → ['targets/backend/src/routes', …]: each of them, for a reader that must take nothing else there
   companySection,      // (company) → { id, name, url, images, credit, cloud: { config }, webhooks }: the RESOLVED `company` section a config carries, picked from a resolveCompany() answer
   companyBrandId,      // ({ brand, company }) → the `brand.id` of the brand's company, its own where it has none or is the company itself: the name of what this computer keeps once for a whole company
   companyDir,          // (root) → the abs company/ folder under root when it is a directory | null: the ONE way to find a company tree (resolveCompany and the migrate config pass both find it through here)
@@ -2765,7 +2771,9 @@ const {
   formatErrors,        // errors → numbered block
   assertValidConfig,   // (errors) → throws `config/omega.json5 is invalid:` and that block when the list holds an error: what a build or a deploy calls (Validation, above)
   // `@omega.js/config/brand-host` alone: resolvedBrandPath(config) → the path the brand's site stands under, `/acme-web` for `https://acme.github.io/acme-web`, '' at the root of the host
-  resolvedBrandHost,   // (config) → the BRAND's own host (`brand.url`, top-level `url` only as fallback), lowercased | '' — authDomain validation AND every persona address (#708). Home: `src/brand-host.js`, browser-safe and stdlib-only, also the `@omega.js/config/brand-host` subpath; a browser surface reaches it through `@omega.js/client/modules/brand-host.js` (client's build vendors it), which web's dev palette imports
+  resolvedBrandHost,   // (config) → the brand's bare domain, `example.com` for `https://Example.com:8080/shop/` | '': no slash, path or port, small letters, and `xn--` for letters outside English. `brand.url` answers first, the top-level `url` only where it is missing
+  // Whoever needs that domain asks it: the services of `omega manage`, the `{ domain }` of a config, the authDomain check, a website's deploy, every persona's mail address
+  // Its home is `src/brand-host.js`, browser-safe and stdlib-only, also the `@omega.js/config/brand-host` subpath. A browser reaches it through `@omega.js/client/modules/brand-host.js`, which client's build vendors: web's dev palette does
   findSecretKeys,      // (object) → paths of secret-shaped keys, a list position `[0]`
   // `@omega.js/config/secrets` alone: isSecretKey(name) → whether one key's name looks like a secret's, the rule of both: a config key here, a form's field in the client
   keyPath, itemPath,   // (parent, key) / (parent, index) → the one spelling of a config path (`seo.github.content[0].org`)

@@ -9,8 +9,8 @@ src/
     context.js                        # Context: the ctx every route, event and cron job receives
     context/                          # Its concerns: logging, respond/redirect/report, authenticate, parse, client-info
     pipeline.js                       # The request pipeline: one ordered list of named steps
-    router.js                         # omega_api dispatch: MCP, else the framework's route
-    framework-dirs.js                 # The framework's own routes/, schemas/ and jobs/ paths (router, server, MCP tools, background jobs)
+    router.js                         # omega_api dispatch: MCP, a route of the brand's company, else the framework's route
+    framework-dirs.js                 # The framework's own routes/, schemas/ and jobs/ paths, and which routes are the company's (pipeline, router, server, MCP tools, background jobs, the build)
     events.js                         # The event dispatcher (every trigger, omega.events.run())
     cron.js                           # The cron runner (framework jobs, then the consumer's hooks/cron/)
     server.js                         # Custom-server mode (projectType 'custom')
@@ -51,6 +51,11 @@ src/
       person/                         # A person's data (personal-data.md)
         records.js                    # The one search: whose `owner` they are, and what else names them
         may-end.js                    # Whether an account may end: its plans and its checkouts
+        deletion-request.js           # A deletion that waits: asking, holding and keeping
+        deletion-mails.js             # The three mails of a deletion
+        send-email.js                 # How a mail about a deletion or a data request goes out
+        data-request.js               # cancelRequests(): how an open data request ends
+        end-account.js                # endAccount(): the sessions, the job, the sign-in, the mail
         erase.js                      # erasePerson(): what goes and what stays without them
         deletion-job.js               # The job of a deleted account, users-deletions/{uid}
         goodbye.js                    # The mailing lists, the referrer's list, the conversion, the on-delete hook
@@ -72,6 +77,7 @@ src/
         discount-codes.js             # The codes, and what one leaves of a first charge
         winback.js                    # The save offer, as a discount
         live-subscription.js          # One plan as its payment service has it now
+        fetch-service.js              # The one fetch of PayPal, Chargebee and Coinbase, with its time limit
         providers/                   # Payment provider libraries
           stripe.js                   # Stripe SDK init, fetchResource, toUnified*, resolvePriceId
           paypal.js                   # PayPal fetchResource, toUnified* (custom_id parsing)
@@ -85,7 +91,7 @@ src/
         utils.js                        # Shared utilities (runAuthHook, resolveSignupLimit)
       cron/                             # Cron schedules and their jobs
         daily.js                        # Daily cron entry point
-        daily/{job}.js                  # Individual daily cron jobs (incl. trial-lapse-sweep.js, expire-paypal-cancellations.js, prune-jobs.js, data-requests.js)
+        daily/{job}.js                  # Individual daily cron jobs (incl. trial-lapse-sweep.js, expire-paypal-cancellations.js, prune-jobs.js, data-requests.js, waiting-deletions.js)
         frequent.js                     # Frequent cron entry point
         frequent/{job}.js               # Individual frequent cron jobs (incl. sweep-jobs.js)
         helpers/                        # The jobs' helpers: every file in a schedule's folder runs as a job

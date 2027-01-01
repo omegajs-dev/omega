@@ -2,7 +2,7 @@
 // Minimal mutable state -- everything else is derived by buildBindingsState()
 
 import { FREQUENCIES, ONE_TIME_FREQUENCY } from '../../checkout/modules/state.js';
-import { moneyText } from '@omega.js/client/modules/price-text.js';
+import omega from '@omega.js/web/runtime';
 
 // Minimal mutable state
 export const state = {
@@ -76,7 +76,7 @@ export function buildBindingsState() {
         // "Plan" is subscription language on a one-time buy
         itemLabel: isOneTime ? 'Item' : 'Plan',
         productName: state.productName || state.productId || 'Product',
-        total: moneyText(state.unitAmount, state.currency),
+        total: omega.payment.formatPrice(state.unitAmount, { currency: state.currency }),
         currency: state.currency,
       },
       subscription: {

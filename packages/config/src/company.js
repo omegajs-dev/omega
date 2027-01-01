@@ -33,6 +33,10 @@ const COMPANY_DIR = 'company';
 const COMPANY_RESOLVED_DIR = path.join('config', 'company-resolved');
 const COMPANY_RESOLVED_FILE = `${COMPANY_RESOLVED_DIR}.json5`;
 
+// The folders of backend code a company shares. Whatever else stands beside them, a key
+// file or a .env, is read by no build and carried by no deploy.
+const COMPANY_CODE_FOLDERS = ['routes', 'schemas', 'hooks', 'jobs'];
+
 // The machine registry: brand id to { root, name, url, updatedAt }. One file,
 // no other company-shaped state.
 const REGISTRY_FILE = 'brands.json';
@@ -509,6 +513,24 @@ function resolveCompanyRoot(brandRoot, { env } = {}) {
 }
 
 /**
+ * Where a company keeps the backend code of one target of its brands.
+ * @param {string} targetName - The target's name in each brand, its folder there too.
+ * @returns {string} The folder the COMPANY_CODE_FOLDERS stand in, relative to the company's folder.
+ */
+function companyCodeDir(targetName) {
+  return `targets/${targetName}/src`;
+}
+
+/**
+ * The shared folders of that code, for a reader that must take nothing which stands beside them.
+ * @param {string} targetName - As companyCodeDir takes it.
+ * @returns {string[]} One path per COMPANY_CODE_FOLDERS entry, relative to the company's folder.
+ */
+function companyCodePaths(targetName) {
+  return COMPANY_CODE_FOLDERS.map((folder) => `${companyCodeDir(targetName)}/${folder}`);
+}
+
+/**
  * The `brand.id` of the company a brand belongs to: its own where the brand is the company, or
  * names none. What this computer keeps once for a whole company is named by it.
  * @param {object} config - A config's `brand` and `company`, as written or resolved.
@@ -537,6 +559,8 @@ function companySection(company) {
 module.exports = {
   resolveCompany,
   resolveCompanyRoot,
+  companyCodeDir,
+  companyCodePaths,
   companyBrandId,
   companySection,
   companyDir,
@@ -546,6 +570,7 @@ module.exports = {
   registryIn,
   brokenRegistry,
   liveRoot,
+  COMPANY_CODE_FOLDERS,
   COMPANY_DIR,
   COMPANY_RESOLVED_DIR,
   COMPANY_RESOLVED_FILE,

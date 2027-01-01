@@ -255,8 +255,78 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
       await task.compileManifest(outputDir, 'chrome');
       const m = JSON.parse(fs.readFileSync(path.join(outputDir, 'manifest.json'), 'utf8'));
       // The dev origin the framework default carries never reaches the artifact
-      assert.strictEqual(m.externally_connectable, undefined);
+      assert.deepStrictEqual(m.externally_connectable, { matches: [] });
     });
+  }));
+
+  // What a brand wrote in the key, and what each manifest of a dev build holds: Chrome reads a
+  // missing key as open to every extension, and Firefox does not know it
+  const DEV_ORIGIN = ['https://localhost:4000/*'];
+  const CONNECTABLE = {
+    '{ ids: [], matches: [] }': { chrome: { ids: [], matches: [] }, firefox: undefined },
+    '{ ids: [] }': { chrome: { ids: [], matches: DEV_ORIGIN }, firefox: { matches: DEV_ORIGIN } },
+    '{ matches: null }': { chrome: {}, firefox: undefined },
+    'null': { chrome: undefined, firefox: undefined },
+  };
+  for (const [written, shipped] of Object.entries(CONNECTABLE)) {
+    test(`externally_connectable written ${written}: its empty lists ship for chrome, never for firefox`, step(async () => {
+      const tmp = stageProject({
+        files: { 'dist/manifest.json': MANIFEST(`externally_connectable: ${written}, browser_specific_settings: { gecko: { id: 'staged@example.com' } }`) },
+      });
+      await inProject(tmp, async (task) => {
+        for (const [target, expected] of Object.entries(shipped)) {
+          const outputDir = path.join(tmp, `out-${target}`);
+          await task.compileManifest(outputDir, target);
+          const m = JSON.parse(fs.readFileSync(path.join(outputDir, 'manifest.json'), 'utf8'));
+          assert.deepStrictEqual(m.externally_connectable, expected, target);
+        }
+      });
+    }));
+  }
+
+  test('every other empty key goes, an externally_connectable the brand never wrote too', step(async () => {
+    const tmp = stageProject({
+      config: `{ brand: { id: 'staged', name: 'Staged' } }`,
+      files: { 'dist/manifest.json': MANIFEST(`optional_permissions: [], commands: {}, sandbox: { pages: [] }`) },
+    });
+    // A build with no brand.url: the default itself holds an empty list
+    await inProject(tmp, async (task) => {
+      const outputDir = path.join(tmp, 'out');
+      await task.compileManifest(outputDir, 'chrome');
+      const m = JSON.parse(fs.readFileSync(path.join(outputDir, 'manifest.json'), 'utf8'));
+      const kept = ['optional_permissions', 'commands', 'sandbox', 'externally_connectable'].filter((key) => key in m);
+      assert.deepStrictEqual(kept, []);
+    }, undefined, { env: buildLane() });
+  }));
+
+  test('a build warns once that the extension is open to every other one, and says nothing where a list closes it', step(async (t) => {
+    const warned = captureConsole(t, ['warn']);
+    const warningsFor = async (brand, extra) => {
+      const tmp = stageProject({
+        config: `{ brand: ${brand} }`,
+        files: { 'dist/manifest.json': MANIFEST(extra) },
+      });
+      warned.length = 0;
+      await inProject(tmp, async (task) => {
+        for (const target of ['chrome', 'firefox']) await task.compileManifest(path.join(tmp, target), target);
+      }, undefined, { env: buildLane() });
+      return warned.filter((line) => line.includes('every other extension')).length;
+    };
+
+    const written = {
+      emptyLists: `externally_connectable: { ids: [], matches: [] }`,
+      removed: `externally_connectable: null`,
+      leftOut: `description: 'nothing said about messages'`,
+    };
+    const counted = async (brand) => ({
+      emptyLists: await warningsFor(brand, written.emptyLists),
+      removed: await warningsFor(brand, written.removed),
+      leftOut: await warningsFor(brand, written.leftOut),
+    });
+
+    assert.deepStrictEqual(await counted(`{ id: 'staged', name: 'Staged' }`), { emptyLists: 0, removed: 1, leftOut: 1 }, 'no brand.url');
+    // The brand's own site may message it by default, so only the null leaves it open
+    assert.deepStrictEqual(await counted(`{ id: 'staged', name: 'Staged', url: 'https://staged.example.com' }`), { emptyLists: 0, removed: 1, leftOut: 0 }, 'with a brand.url');
   }));
 
   test('a manifest key named __proto__ ships as an ordinary key, its empty values dropped', step(async () => {
@@ -749,7 +819,7 @@ describe('package task: the one build.js ships, no build.json sidecar, manifest 
       const outputDir = path.join(emptied, 'out');
       await task.compileManifest(outputDir, 'chrome');
       const m = JSON.parse(fs.readFileSync(path.join(outputDir, 'manifest.json'), 'utf8'));
-      assert.strictEqual(m.externally_connectable, undefined);
+      assert.deepStrictEqual(m.externally_connectable, { matches: [] });
     }, undefined, { env: buildLane() });
   }));
 

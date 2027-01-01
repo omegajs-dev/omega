@@ -1,6 +1,6 @@
 // Payment Checkout Page
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
-import { getProviders, getCapabilities, getProductById } from '__main_assets__/js/libs/payment-config.js';
+import { getProviders, getCapabilities } from '__main_assets__/js/libs/payment-config.js';
 import { fetchTrialEligibility, createPaymentIntent } from './modules/api.js';
 import { state, buildBindingsState, resolveProvider, resolveFrequency, offeredPaymentMethods, TRIAL_ELIGIBILITY_UNKNOWN } from './modules/state.js';
 import { applyDiscountCode } from './modules/discount.js';
@@ -137,11 +137,11 @@ async function initializeCheckout() {
       throw new Error('Product ID is missing from URL.');
     }
 
-    // Read payment config from _config.yml (available instantly via omega.config)
+    // The payment providers of the brand's config, on the page from the start
     state.providers = getProviders();
 
     // Find product
-    const product = getProductById(productId);
+    const product = omega.payment.product(productId);
     if (!product) {
       throw new Error(`Product "${productId}" not found.`);
     }

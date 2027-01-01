@@ -10,6 +10,7 @@
  */
 const powertools = require('node-powertools');
 const { stamp } = require('@omega.js/client/modules/stamp.js');
+const { resolvedBrandHost } = require('@omega.js/config/brand-host');
 
 const { filterSources } = require('./lib/filter.js');
 const { generateStructure } = require('./lib/structure.js');
@@ -136,8 +137,7 @@ async function generate(omega, ctx, settings, opts = {}) {
   // company resolves company.url to its OWN url.
   let cdnBase = null;
   if (USE_CDN_URLS) {
-    const companyUrl = omega.config?.company?.url || brand?.url;
-    const cdnDomain = companyUrl && companyUrl.startsWith('http') ? new URL(companyUrl).hostname : null;
+    const cdnDomain = resolvedBrandHost({ url: omega.config?.company?.url || brand?.url });
 
     if (cdnDomain) {
       cdnBase = `https://cdn.${cdnDomain}/newsletters`;

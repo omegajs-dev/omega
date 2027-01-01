@@ -67,7 +67,6 @@ module.exports.run = createServiceRunner({
         email: brand.contact.email,
         resolvePassword: createPasswordResolver({
           brandRoot: context.brandRoot,
-          domain: new URL(brand.url || 'https://invalid.test').hostname,
           brand,
           dryRun,
           env,

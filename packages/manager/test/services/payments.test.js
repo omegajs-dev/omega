@@ -528,6 +528,24 @@ describe('payment', () => {
     ]);
   });
 
+  test('stripe-account: with no contact email, a brand.url with a slash at its end gives the support address on the bare domain', async () => {
+    const url = `${BRAND_URL}/`;
+    const stripe = fakeStripe({
+      ...stripeConverged(),
+      getAccount: { id: 'acct_1', business_profile: { name: BRAND_NAME, url, support_email: null, support_url: url } },
+      updateAccount: { id: 'acct_1' },
+      updateProduct: (id) => ({ id }),
+    });
+    const config = brandConfig({ url, products: makeProducts({ ids: CONVERGED_IDS }) });
+    delete config.brand.contact;
+
+    await runService(config, { stripe, confirmed: true });
+
+    assert.deepStrictEqual(stripe.callsTo('updateAccount').map((c) => c.args), [
+      ['acct_1', { business_profile: { support_email: `support@${DOMAIN}` } }],
+    ]);
+  });
+
   test('stripe-products: missing everywhere → exact create payloads + prices + config writeback', async () => {
     const products = [
       { id: 'plus', name: 'Plus', type: 'subscription', trial: { days: 14 }, unitAmount: { monthly: 1000, annually: 10000 } },

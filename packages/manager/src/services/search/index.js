@@ -6,7 +6,7 @@
  * It runs after the edge service (the zone must exist for the TXT record) and
  * after analytics (the GA property is what ga-link associates with).
  */
-const { defaultAddressReason } = require('@omega.js/config');
+const { defaultAddressReason, resolvedBrandHost } = require('@omega.js/config');
 const { getApexDomain } = require('@omega.js/config/apex-domain');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const { serviceInputSpec } = require('../../config.js');
@@ -20,7 +20,7 @@ module.exports.run = createServiceRunner({
   serviceDir: __dirname,
   enabled: SERVICE_SWITCHES.search,
   setup: async (context) => {
-    const domain = (context.brandConfig.brand?.url || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
+    const domain = resolvedBrandHost(context.brandConfig);
     if (!domain) {
       return { skip: true, reason: 'no brand.url configured' };
     }

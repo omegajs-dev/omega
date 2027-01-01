@@ -56,6 +56,7 @@ itw-creative-works-omega/          # the company brand's own repo
     .omega/secrets/slapform.json   # a key file company/.env names by this path
     config/chatsy.md               # what the support chat knows of the company
     config/replyify.md             # what the support mailbox knows, and its filter
+    targets/backend/src/           # backend code every brand's backend runs as its own
 ```
 
 Secrets and signing material inside it stay gitignored exactly as a brand's do.
@@ -95,7 +96,7 @@ for the sections a company usually owns (identity contact, `account.admins`, the
 the Sentry org, the Apple `bundleIdPrefix`) and nothing about the brand the folder sits inside.
 
 - `--dry-run` names each file and folder it would create, and creates nothing.
-- A README that is already there keeps its text, so an older company tree does not gain the lines on the sign-in, the key files and the two text files. They are in the table [below](#inheritance-is-one-rule).
+- A README that is already there keeps its text, so an older company tree does not gain the lines on the sign-in, the key files, the two text files and the backend code. They are in the table [below](#inheritance-is-one-rule).
 
 Joining is not a command: a brand types `company: { id }` in its own config, and `omega
 onboard` and the manage walk's workspace service both ASK for it, in the same words, when a
@@ -114,6 +115,7 @@ oddmono-omega/                       # where a company's tree goes, company: { i
     assets/templates/
     assets/logo/brandmark.svg        # the mark of a brand that has none of its own
     themes/<id>/                     # a website theme every brand can name
+    targets/backend/src/routes/      # a route every brand answers at /omega/company/<path>
 
 playground-omega/                    # a brand of it, company: { id: 'oddmono' }
   config/omega.json5
@@ -167,17 +169,18 @@ Today's readers:
 | Logo sources | `company/assets/logo/*.svg` | `levelFile` in the assets service, for the brandmark, wordmark and combomark alike, and in the live favicon check: the brand's own, else the company's. One is generated only when no level holds it, into the brand ([assets.md](assets.md)) |
 | The brand image of a build | `company/assets/logo/brandmark.svg` | `resolveBrandImage` in every web, desktop and extension build: the target's own file, then the brand's brandmark, then the company's, then the framework default |
 | Website themes | `company/themes/<id>/` | `levelDir` in the web's theme layers: the target's `src/themes/<id>`, else the brand's `themes/<id>`, else the company's, else the packaged one ([../shared/theming.md](../shared/theming.md)) |
+| Backend code | `company/targets/<name>/src/` in `routes/`, `schemas/`, `hooks/` and `jobs/` | `levelFile` in the backend's build, file by file: the brand's own `src/`, else the company's ([below](#backend-code)) |
 | The Google sign-in | `company/.omega/auth/google-tokens.json` | `heldFile` in the cloud, analytics, search and advertising services and the preflight: the brand's own sign-in, else the company's. A new one is saved in the company's folder, and a refreshed one goes back to the file it was read from ([cloud.md](cloud.md)) |
 | Key files a `*_SERVICE_ACCOUNT` names | the path in `company/`, such as `company/.omega/secrets/slapform.json` | `typedFile` in the forms, chat, email, server, directory and assets services ([below](#a-path-typed-in-env)) |
 | Apple files a `.env` line names | the path in `company/`, such as `company/.omega/certificates/apple/other.p12` | `typedFile` in the desktop env load and in the send of the secrets ([signing.md](../desktop/signing.md#a-file-with-another-name)) |
 | Support facts | `company/config/chatsy.md`, `company/config/replyify.md` | `levelFile` in the chat and email services: the brand's own file, else the company's, never the two mixed ([chat.md](chat.md), [email.md](email.md)) |
 | Apple signing files | `company/.omega/certificates/apple/` | `heldFile`, by each file's row ([certificates.md](certificates.md)), for the certificates walk and every desktop reader: each file is the brand's own, else the company's. A new CSR or `.cer` goes to the company tree, and a `.p12` lands beside its `.cer`. Nothing COPIES it out ([#891](https://github.com/omegajs-dev/omega/issues/891)): the desktop env load derives `CSC_LINK` and `APPLE_API_KEY` as absolute paths INTO the tree |
 | Apple push keys | `company/.omega/certificates/apple/`, beside the signing files | `heldFile`, for the certificates walk, and for each build and deploy of a backend that sends to a phone app. One key serves every app of the Apple team, so the company makes it once ([certificates.md](certificates.md#push-keys)) |
-| The update fingerprint | `company/config/omega.json5`, `company/.env`, `company/themes/`, `company/assets/logo/brandmark.svg` | the update service: an edit to any of them, or to the brand's own, builds a converged target again |
+| The update fingerprint | `company/config/omega.json5`, `company/.env`, `company/themes/`, `company/assets/logo/brandmark.svg`, `company/targets/` | the update service: an edit to any of them, or to the brand's own, builds a converged target again |
 | The preflight fix line | `company/.env` | `envHome` in the manage preflight: the line for a missing key names the file a paste of it is saved in, the company `.env` for a key every brand shares ([below](#where-an-answer-is-saved)) |
 | The deploy snapshot | `config/company-resolved.json5`, `config/company-resolved/` | the snapshot writes the resolved company layer, and the shared files a build reads, beside the brand config for a runner with no company tree |
 
-**Resolved, never copied** (Ian: "RESOLVED at runtime, right? similar with certs"): the child's `.env` never receives company values, and the loaded environment has them.
+**Resolved, never copied** (Ian: "RESOLVED at runtime, right? similar with certs"): the child's `.env` never receives company values, and the loaded environment has them. A build's output, the backend's `dist/` say, is no such copy: it is made anew each time.
 
 ### A path typed in `.env`
 
@@ -185,6 +188,58 @@ Today's readers:
 - A full path is read as it is. A relative one that climbs out with `../` is refused.
 - `~/` and `file://` are not expanded.
 - One helper answers it, `typedFile` in `@omega.js/config`, with `levelFile` inside.
+
+## Backend code
+
+- **A company's folder can hold backend code, and the backend of each of its brands runs it as its own**, with that brand's accounts, data and keys. It is made for a service of the company that calls one route on every site.
+- **Code any brand could use belongs in omega**, never here.
+
+### Where the files go
+
+- `company/targets/<name>/src/`, where `<name>` is the backend target's name in the brand, mostly `backend`.
+- Four folders are shared: `routes/`, `schemas/`, `hooks/` and `jobs/`. Nothing else there is read, so no `index.js`, `mcp.js`, `events/`, rules or indexes.
+- A route that needs a database index says so in its own comment, and each brand adds it to its own file.
+
+### Which file wins
+
+- The brand's own file, then the company's, then omega's, picked file by file through `levelFile`.
+- A brand's hook, job or nightly job runs in place of the company's of the same name. Nightly jobs under other names all run. Against omega's own, a company's file counts as the brand's does.
+- **A brand's route and the company's of one name are one route.** The brand's `articles` also gains the methods only the company has, at the brand's own address too.
+  - Where the brand's route has an `index.js`, that one serves every method, and the company's files for single methods stay out.
+  - The brand's route keeps the company's schema unless the brand has a schema of its own.
+- A route of omega's own is never replaced: it has another address.
+
+### The address
+
+- **`routes/articles/post.js` answers `POST /omega/company/articles` on every brand**, with no step in the brand: `omega_api` serves it, and each brand has that function and its rewrite already.
+- An id goes along as `?id=`, as on omega's own routes.
+- A name the company has no route for is a 404 there, so a brand's own route gets no second address. A method with no file is a 405.
+- A file right under the company's `routes/` answers nowhere. A helper there can be loaded by the routes below it.
+- It takes the same steps as every route: the check of the address, the sign-in, the schema, the log. It runs with [the default options](../backend/routes.md#the-pipeline-options), so a route that needs others stays the brand's own.
+- **Each site checks the caller with its own keys**: its admin key, or the API key of an account there. The key of one brand is nobody at another.
+- A tool in a brand's `mcp.js` may name the address. It gets the inputs of the company's schema.
+- On a custom server only the routes run: it has no hooks and no jobs.
+
+### What a file may load
+
+- A file beside it in the four folders, a package under `dependencies` in the `package.json` of the brand's backend, and omega's own packages through `omega.require()`.
+- **Any other package stops the build**, and `dist/` stays as it was. The error names the company's file, its line and the package:
+
+```
+The company's backend code needs a package this backend does not have.
+/work/acme-omega/company/targets/backend/src/routes/articles/post.js:3: "slug". Add it to "dependencies" in targets/backend/package.json and run npm install at the brand root
+```
+
+- For a project used alone it names `package.json` and the project root.
+
+### How it reaches a brand
+
+- **Every build, start, test and deploy copies the files into the brand's `dist/`**, which is all a running backend reads ([build-system.md](../backend/build-system.md#staged-dist-output)). One line says so: `Took 6 files of the company from <folder>`.
+- A running local start picks up a change by itself. A deployed brand has it after its next deploy.
+- A deploy carries the four folders of each target the brand has ([below](#off-laptop-the-machine-that-dispatches-resolves-the-runner-receives)). The brand's deploy branch holds the code then, so whoever reads that repo reads it too.
+- **On a computer without the company the build goes on without its code**, after [its one line](#what-a-run-says-of-the-company). A deploy from there takes the company's routes off that site.
+- An `.env` or `.env.*` inside a shared folder is left where it is: no build and no deploy takes it. **Any other key file in one of the four folders rides along**, so keep it in `company/.omega/`.
+- Use real files, not links: a deploy carries a link without what it leads to, and its build then stops and names the path.
 
 ## Where an answer is saved
 
@@ -307,10 +362,12 @@ Company itw-creative-works is no longer at /work/itw: its config and keys can be
 
 ```
 config/company-resolved.json5    // { config: <the company layer>, company: { id, name, url, images, credit, cloud: { config }, webhooks } }
-config/company-resolved/         // the company's themes/ and assets/logo/brandmark.svg, and nothing else of its tree
+config/company-resolved/         // the company's themes/, assets/logo/brandmark.svg and backend code, and nothing else of its tree
 ```
 
-- On the runner that folder IS the company tree (`resolveCompany().dir`), so a shared theme or mark resolves there through the same lookup and the live site matches the local build.
+- On the runner that folder IS the company tree (`resolveCompany().dir`), so a shared theme, mark or backend file resolves there through the same lookup and the live site matches the local build.
+- Of the [backend code](#backend-code) it holds the four folders of each target the brand has. A backend used alone gets those kept for `backend`. An `.env` or `.env.*` in any carried folder stays home.
+- The company brand's own repo holds `company/`, so its own deploy also carries each file of it that git does not ignore.
 
 The loader reads it when the registry has no line, so a runner gets exactly what the dispatching machine resolved (it is `config/company-resolved.json5`, beside the brand config, because every brand ignores `.omega/` whole and git cannot re-include a path under an excluded directory). The env half needs nothing: the deploy precheck's secrets push sends the COMPOSED target env (company, then brand, then target) as that repo's own secrets, so the company's `.env` values are already there.
 

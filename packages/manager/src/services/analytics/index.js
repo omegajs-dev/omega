@@ -7,7 +7,7 @@
  * token warns with guidance and never fails. `analytics.providers.{provider}:
  * false` disables a provider and stops every ask (docs/manager/analytics.md).
  */
-const { envKeysByGroup } = require('@omega.js/config');
+const { envKeysByGroup, resolvedBrandHost } = require('@omega.js/config');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const { serviceInputSpec } = require('../../config.js');
 const { googleTokenStorePath } = require('../../lib/google-auth.js');
@@ -33,7 +33,7 @@ module.exports.run = createServiceRunner({
   setup: async (context) => {
     const analytics = context.brandConfig.analytics || {};
 
-    const domain = (context.brandConfig.brand?.url || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
+    const domain = resolvedBrandHost(context.brandConfig);
     if (!domain) {
       return { skip: true, reason: 'no brand.url configured' };
     }

@@ -13,7 +13,7 @@ const path = require('node:path');
 const { resolveConfigPath, findBrandConfigPath } = require('@omega.js/config');
 const { convertConfig, readLegacyConfigs, serializeOmega } = require('./config-convert.js');
 const { mergeIntoBrand } = require('./brand-config.js');
-const { runCodemod, collectTemplateFiles } = require('./codemod.js');
+const { runCodemod, collectTemplateFiles, HANDED_OUT } = require('./codemod.js');
 const { configReads: configReadsRule } = require('./rules.js');
 const { lintText } = require('./lint.js');
 const { migrateConsumerAssets } = require('./consumer-assets.js');
@@ -34,24 +34,36 @@ const LEGACY_FILES = [
   '.ruby-version',
 ];
 
-// The retired suite shape: a `defineCases` suite (`module.exports = defineCases(...)`),
-// or an older UJM harness module, exports its cases for a runner that is gone, where the
-// current shape calls `describe` and `test` from @omega.js/web/test. Detection is by shape,
-// read without running: a file that exports a module and never imports node:test is retired.
+// The retired suite shape exports its cases for a runner that is gone, where the current one calls
+// `describe` and `test` from @omega.js/web/test. It is read as text and never run.
 const NODE_TEST_IMPORT = /(?:require\(\s*|from\s+)['"]node:test['"]/;
 const MODULE_EXPORT = /(?:^|\n)\s*(?:module\.exports\s*=|exports\.[\w$]+\s*=|export\s+default\b)/;
 
 // A retired file naming `defineCases`, the one shape the omega repo's converter rewrites.
 const DEFINE_CASES = /\bdefineCases\b/;
 
+// What an older runner ran of an export: a `tests` list, and `run` or `inspect` with a function,
+// as a value (`run: async (`, `run: (ctx) =>`, `run: function`) or as a method (`run(ctx) {`).
+// `tests` counts in shorthand too, but `run` does not: a helper may export one of its own
+const RUNNER_SHAPES = [
+  /(?:\btests\s*:|\bexports\.tests\s*=)\s*\[/,
+  /[{,]\s*tests\s*[,}]/,
+  /(?:\b(?:run|inspect)\s*:|\bexports\.(?:run|inspect)\s*=)\s*(?:async\b|function\b|\([^)]*\)\s*=>|[\w$]+\s*=>)/,
+  /(?:^|[{,])\s*(?:async\s+)?(?:run|inspect)\s*\([^)]*\)\s*\{/m,
+];
+
 /**
- * Whether a test-dir file is a suite in the retired shape, judged by its content.
+ * Whether a test-dir file is a suite in the retired shape, judged by its content. A helper that
+ * exports something else is none.
  * @param {string} text - the file's source
  * @returns {boolean}
  */
 function isLegacyHarnessFile(text) {
-  if (NODE_TEST_IMPORT.test(text)) return false;
-  return MODULE_EXPORT.test(text);
+  const exported = MODULE_EXPORT.exec(text);
+  if (!exported || NODE_TEST_IMPORT.test(text)) return false;
+
+  const after = text.slice(exported.index);
+  return DEFINE_CASES.test(text) || RUNNER_SHAPES.some((shape) => shape.test(after));
 }
 
 /**
@@ -207,7 +219,7 @@ function runMigration(root, options = {}) {
   // install answered, reported with the fix, never installed. The BUNDLER ALIASES
   // are excluded: installing `@omega.js/client` beside the framework is a SECOND
   // client runtime, so naming one would report a fix that breaks the project.
-  report.bareRequires = collectBareRequires(root, { aliases: [...BUNDLER_ALIASES, LEGACY_PACKAGE] });
+  report.bareRequires = collectBareRequires(root, { aliases: [...BUNDLER_ALIASES, LEGACY_PACKAGE], skip: HANDED_OUT });
 
   return report;
 }

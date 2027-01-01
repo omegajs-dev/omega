@@ -7,12 +7,12 @@ import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import omega from '@omega.js/web/runtime';
 import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
-import { billedCurrency, brandMoney, getCurrency, isBrandCurrency, productAmount } from '__main_assets__/js/libs/payment-config.js';
+import { billedCurrency, isBrandCurrency } from '__main_assets__/js/libs/payment-config.js';
 import initializeTooltips from '__main_assets__/js/libs/initialize-tooltips.js';
 import { event } from '__main_assets__/js/libs/analytics.js';
 import { SUBSCRIPTION_CADENCES, INTERVAL_PER_CADENCE, annualSavingsPercent, soldCadences } from '@omega.js/client/modules/payment-cadences.js';
 import { resolveFeatures } from '@omega.js/client/modules/features.js';
-import { discountText, moneyText } from '@omega.js/client/modules/price-text.js';
+import { discountText } from '@omega.js/client/modules/price-text.js';
 import { stamp } from '@omega.js/client/modules/stamp.js';
 import { FREE_PLAN } from '@omega.js/client/modules/subscription.js';
 import { discountWhenText, winbackHeadline } from '../modules/plan-money.js';
@@ -21,7 +21,6 @@ import { usageCard } from '../modules/usage-card.js';
 
 const logger = createLogger('account:billing');
 
-let paymentConfig = null;
 let cancelFormManager = null;
 let currentAccount = null;
 
@@ -86,7 +85,7 @@ export async function init() {
 }
 
 // Load billing data
-export async function loadData(account, last, sharedPaymentConfig) {
+export async function loadData(account, last) {
   if (!account.authenticated) {
     return;
   }
@@ -95,7 +94,6 @@ export async function loadData(account, last, sharedPaymentConfig) {
     startOver();
   }
 
-  paymentConfig = sharedPaymentConfig;
   currentAccount = account;
 
   updateUI(account);
@@ -177,7 +175,7 @@ function buildBillingState(account) {
   const nextBillingUnix = subscription.expires?.timestampUNIX;
   const unitAmount = subscription.payment?.unitAmount;
   const frequency = subscription.payment?.frequency;
-  const amountText = unitAmount > 0 ? moneyText(unitAmount, billedCurrency(subscription)) : '';
+  const amountText = unitAmount > 0 ? omega.payment.formatPrice(unitAmount, { currency: billedCurrency(subscription) }) : '';
   const cadenceText = CADENCE_LABELS[frequency] || frequency || '';
 
   // The date line's LABEL is the claim it makes, so only a renewing subscription
@@ -218,7 +216,7 @@ function buildBillingState(account) {
   // The save offer: pitched to a PAID cancel, never a trial's or a suspended plan's, before the
   // questionnaire, and only where the apply route can give it: a flat offer, which is in
   // the brand's currency, cannot come off a plan that is billed in another.
-  const offer = paymentConfig?.winback;
+  const offer = omega.config.payment.winback;
   const offerable = canCancel
     && !trialCancel && !suspendedCancel
     && offer?.enabled === true
@@ -621,7 +619,7 @@ function pickRadio($container, matches) {
 // switching) and minus one-time purchases. The enterprise tier excludes
 // itself — it carries no prices, so it is on sale at no cadence.
 function switchableProducts() {
-  return (paymentConfig?.products || [])
+  return omega.payment.products
     .filter(product => product.type === 'subscription' && product.id !== 'basic');
 }
 
@@ -724,7 +722,7 @@ function populatePlanOptions($container) {
         <label class="omega-plan-card__head" for="${id}">
           <span class="omega-plan-card__name">${omega.utilities.escapeHTML(product.name || product.id)}</span>
           ${current ? '<span class="omega-chip omega-plan-card__badge">Current plan</span>' : ''}
-          <span class="omega-plan-card__price">${omega.utilities.escapeHTML(brandMoney(productAmount(product, frequency)))}<span class="omega-plan-card__per"> / ${INTERVAL_PER_CADENCE[frequency] || frequency}</span></span>
+          <span class="omega-plan-card__price">${omega.utilities.escapeHTML(omega.payment.formatPrice(omega.payment.unitAmount(product, frequency)))}<span class="omega-plan-card__per"> / ${INTERVAL_PER_CADENCE[frequency] || frequency}</span></span>
         </label>
         ${features}
       </div>
@@ -843,7 +841,7 @@ async function changePlan($modal) {
 
     // The webhook pipeline writes the real state, so patch locally: the card
     // shows the plan they just picked
-    const product = paymentConfig?.products?.find(candidate => candidate.id === selection.productId);
+    const product = omega.payment.product(selection.productId);
     if (await isStillHere(uid)) {
       if (product) {
         const currentSub = currentAccount.subscription;
@@ -851,8 +849,8 @@ async function changePlan($modal) {
         currentSub.payment = {
           ...currentSub.payment,
           frequency: selection.frequency,
-          unitAmount: productAmount(product, selection.frequency),
-          currency: getCurrency(),
+          unitAmount: omega.payment.unitAmount(product, selection.frequency),
+          currency: omega.payment.currency,
         };
 
         updateUI(currentAccount);
@@ -1292,7 +1290,7 @@ function updateUsageInfo(account) {
   }
 
   // The EFFECTIVE plan (basic if cancelled/suspended) is the one whose numbers apply
-  const product = paymentConfig?.products?.find(p => p.id === account.plan);
+  const product = omega.payment.product(account.plan);
   const catalog = featureCatalog();
 
   const features = resolveFeatures({ catalog, product: product || {}, account })
@@ -1321,8 +1319,7 @@ function getDisplayName(subscription) {
 
   // Fall back to config product name
   const productId = subscription.product?.id || 'basic';
-  const product = paymentConfig?.products?.find(p => p.id === productId);
-  return product?.name || 'Free';
+  return omega.payment.product(productId)?.name || 'Free';
 }
 
 // How one details slot is drawn: a known value at full ink, an unknown one in

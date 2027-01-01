@@ -9,10 +9,12 @@
     "firebase-functions": "^7.4.0"
   },
   "scripts": {
-    "start": "omega serve",
+    "start": "omega dev",
     "deploy": "omega deploy",
-    "emulator": "omega emulator",
     "test": "omega test",
-    "build": "omega build"
+    "build": "omega build",
+    "clean": "omega clean",
+    "update": "omega update",
+    "indexes": "omega indexes"
   }
 }

@@ -13,6 +13,7 @@
 const assert = require('node:assert/strict');
 const { describe, test, loadModule, casePage, PAGE_CONFIG, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const path = require('node:path');
+const { default: Payment } = require('@omega.js/client/modules/payment.js');
 const { CONFETTI_ROUTE } = require('../../../lib/checkout-boot.js');
 const { CLOUD } = require('../../../lib/google-auth.js');
 const { keptSession } = require('../../../lib/kept-session.js');
@@ -36,8 +37,8 @@ const { User, AccountHolder, savedAccount } = require('../../../../dist/vendor/a
 const IDENTITY = { uid: 'test-uid' };
 const asUser = (document) => new User(document, IDENTITY);
 
-// The modules of a page nobody has drawn: no browser, and no client to read.
-const loadModules = () => loadModule(ENTRY);
+// The modules of a page nobody has drawn: no browser, and of the client `omega.payment` alone.
+const loadModules = () => loadModule(ENTRY, { omega: { payment: new Payment({ config: { payment: { currency: 'USD' } } }) } });
 
 /**
  * The real page for a shopper whose session the browser kept, unknown until `settle()`.

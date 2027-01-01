@@ -227,6 +227,15 @@ export default [
     assert.deepStrictEqual(Object.keys(offeredBy(cwd).properties), ['mine']);
   });
 
+  test('a consumer tool on a route of the company offers the fields of the company schema', () => {
+    const cwd = consumer("{ name: 'post_article', description: 'Post an article', method: 'POST', path: '/omega/company/articles' }", {
+      'company-routes.json': '["articles"]',
+      'schemas/articles/post.js': "export default () => ({ title: { type: 'string' } });\n",
+    });
+
+    assert.deepStrictEqual(Object.keys(offeredBy(cwd).properties), ['title']);
+  });
+
   test('a consumer tool names its route schema when it differs from the path', () => {
     const cwd = consumer("{ name: 'export_items', description: 'Export', method: 'POST', path: '/items/export', schema: 'items' }", {
       'schemas/items/post.js': "export default () => ({ format: { type: 'string' } });\n",

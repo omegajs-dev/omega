@@ -255,7 +255,8 @@ module.exports = omega.functions;
 
 - `omega.firebase.functions` is the `firebase-functions/v2` SDK: `https`, `firestore`, `scheduler`, `pubsub`, `identity`, `tasks` and the rest.
 - `omega.routes.run(name, { req, res }, options)` runs the request through the same pipeline `omega_api` does, against the consumer's `routes/<name>/`. The schema defaults to the route name (`omega.routes.run('items', { req, res })` loads `src/schemas/items/`).
-- A consumer route is reachable ONLY through its own function and its own rewrite, at its own path (`/items`, never `/omega/items`): `omega_api` and `/omega/*` serve the framework's routes and the MCP endpoint, nothing else.
+- A consumer route is reachable ONLY through its own function and its own rewrite, at its own path (`/items`, never `/omega/items`): `omega_api` and `/omega/*` serve the framework's routes, those of the brand's company and the MCP endpoint, nothing else.
+- **A route of the company answers at `/omega/company/<path>`** on each of its brands, with no function and no rewrite of its own ([where its file goes, and which file wins](../manager/company.md#backend-code)).
 
 ### A route has 60 seconds
 
@@ -372,7 +373,8 @@ Order: most specific → least specific → catch-all.
 | Checkout, payment event, dispute, cart: `payments-intents`, `-webhooks`, `-disputes`, `-carts` | the checkout | db | db | - | db | omega's own books of a payment |
 | Push subscriber, `notifications` | the browser | db | db | the browser | db | A list would answer push tokens, and a token reaches a device |
 | Feedback, `feedback` | `POST /user/feedback` | db | db | - | db | A person's own words are not edited |
-| Data request, `data-requests` | `POST /user/data-request` | `GET` | db | - | `DELETE`, while it waits | After 14 days a background job makes the copy, and `GET /user/data-request/download` answers a link to it ([personal-data.md](personal-data.md#how-the-copy-is-made-kept-and-handed-out)) |
+| Deletion that waits, in the account | `DELETE /user`, by its person | `GET /user`, in `deletion` | - | - | `DELETE /user/deletion`, by its person alone | A nightly job ends the account after 14 days ([the wait](personal-data.md#the-wait)) |
+| Data request, `data-requests` | `POST /user/data-request`, a 409 while the account waits to be deleted | `GET` | db | - | `DELETE`, while it waits | After 14 days a background job makes the copy, and `GET /user/data-request/download` answers a link to it ([personal-data.md](personal-data.md#how-the-copy-is-made-kept-and-handed-out)) |
 | Session, Realtime Database | a brand's own app | - | `GET /user/sessions` | - | `DELETE /user/sessions`, all at once: in `sessions/app`, `sessions/online` and the room asked for | One alone is of no use to anybody |
 | Connected account, in the account | `POST /user/connections` | `GET` | `GET` | `POST /user/connections/refresh` | `DELETE` | [connections.md](connections.md) |
 | API key, in the account | with the account | `GET /user`, the person's own | - | `POST /user/api-keys` | - | A new key takes the place of the old |
@@ -381,7 +383,7 @@ Order: most specific → least specific → catch-all.
 | Background job, `background-jobs` | `POST /background-jobs`, for a job a page may start | its owner's page listens to it | db | - | db | omega runs it, and removes it after 7 days ([background-jobs.md](background-jobs.md)) |
 | Statistics, `meta/stats` | - | `GET /admin/stats` | - | the same, with `update` | - | One document that omega counts |
 | Mail sent or waiting, `emails`, `emails-queue` | `POST /admin/emails` | db | db | - | db | Deleting a waiting one stops it |
-| Job of a deleted account, `users-deletions` | `DELETE /user` | db | db | db, to [start it again](personal-data.md#start-one-again-by-hand) | - | It removes itself once nothing is left |
+| Job of a deleted account, `users-deletions` | the end of an account | db | db | db, to [start it again](personal-data.md#start-one-again-by-hand) | - | It removes itself once nothing is left |
 | omega's own notes: `content-sources`, `users-signups`, `marketing-prune-logs` | omega | db | db | - | db | |
 | Brand of a company, `brands` | `omega manage` | db | db | `omega manage` | db | |
 | Backup, Google's storage | `POST /admin/backups` | - | - | - | - | Google's console lists and restores them |

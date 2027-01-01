@@ -543,6 +543,15 @@ describe('campaigns', () => {
     assert.strictEqual(result.state.listId, 'lst_1');
   });
 
+  test('campaigns: a brand.url with a path works with what SendGrid holds of the bare domain', async () => {
+    const api = fakeSendgrid(convergedResponses());
+
+    const result = await runService(brandConfig({ url: `https://${DOMAIN}/shop` }), { sendgrid: api });
+
+    assert.deepStrictEqual(api.mutations(), [], 'neither the domain nor its link host is asked for a second time');
+    assert.deepStrictEqual(result.output.domainAuth, { id: 111, valid: true });
+  });
+
   // ─── What the key may do, looked at before it is needed ──────────────────────
   test('permissions: a key without two permissions is a warning that names both, each once in the summary, and every other step runs', async (t) => {
     const lines = captureConsole(t, ['log', 'warn', 'error']);

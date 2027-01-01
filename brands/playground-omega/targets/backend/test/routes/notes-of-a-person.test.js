@@ -22,7 +22,7 @@ async function personWithNotes(t, name) {
   // The trigger of a new note counts it on the record: a count that came later would write that anew
   await t.waitFor(async () => assert.strictEqual((await firestore.get(`users/${uid}`)).notes?.created, 2, 'both notes are counted'), WAIT);
 
-  return { uid, signedIn, notes, firestore };
+  return { uid, signedIn, notes, firestore, http };
 }
 
 describe('Notes: what a person takes along, and what goes with them', () => {
@@ -46,10 +46,11 @@ describe('Notes: what a person takes along, and what goes with them', () => {
   });
 
   test('a-deleted-account-leaves-no-note', async (t) => {
-    const { uid, signedIn, notes, firestore } = await personWithNotes(t, '_test.notes-deletion');
+    const { uid, notes, firestore, http } = await personWithNotes(t, '_test.notes-deletion');
     assert.strictEqual((await notes()).length, 2, 'the premise');
 
-    assertSuccess(await signedIn.delete('omega/user', {}), 'they delete their account');
+    // Their own request waits, so an admin ends the account, which goes at once
+    assertSuccess(await http.as('admin').delete('omega/user', { uid }), 'an admin deletes their account');
 
     await t.waitFor(async () => assert.deepStrictEqual([await notes(), await firestore.exists(`users/${uid}`)], [[], false], 'their notes and their record are gone'), WAIT);
   });

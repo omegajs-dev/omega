@@ -188,6 +188,18 @@ describe('bare-requires: the framework flag and the nudge', () => {
     assert.deepStrictEqual(findings.map((finding) => `${finding.line} ${finding.module}`), ['5 real-pkg']);
   });
 
+  test('`skip` leaves a folder at the top of the sources unread, and one of its name further down is read', () => {
+    const root = writeTree({
+      'package.json': JSON.stringify({ name: 'consumer' }),
+      'src/data/widget.js': "require('top-pkg');\n",
+      'src/lib/data/rows.js': "require('deep-pkg');\n",
+    }, 'devkit-bare-skip-');
+
+    const findings = collectBareRequires(root, { skip: ['data'] });
+
+    assert.deepStrictEqual(findings.map((finding) => finding.module), ['deep-pkg']);
+  });
+
   test('the nudge never throws: an empty project warns nothing and returns no findings', async () => {
     const frameworkRoot = framework();
     const root = writeTree({}, 'devkit-bare-empty-');

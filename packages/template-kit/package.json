@@ -7,7 +7,7 @@
   "exports": {
     ".": "./src/index.js",
     "./filters": "./src/filters.js",
-    "./tags": "./src/tags.js",
+    "./tags": "./src/tags/index.js",
     "./tags/media": "./src/tags/media.js",
     "./data/social-urls": "./src/data/social-urls.js",
     "./register-liquid": "./src/register-liquid.js",
@@ -25,7 +25,7 @@
   "devDependencies": {
     "@omega.js/devkit": "*",
     "liquidjs": "^10.24.0",
-    "workkit-core": "^0.129.0"
+    "workkit-core": "^0.130.3"
   },
   "author": "ITW Creative Works",
   "license": "Elastic-2.0"

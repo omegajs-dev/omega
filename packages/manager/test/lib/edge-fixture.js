@@ -7,6 +7,7 @@
  */
 const { stripVTControlCharacters } = require('node:util');
 const { ownEnv, captureConsole } = require('@omega.js/devkit/test');
+const { resolvedBrandHost } = require('@omega.js/config/brand-host');
 const { DEFAULTS, OPERATIONS, templateObject } = require('../../src/config.js');
 const { loadBrand, discoverTargets } = require('../../src/lib/brand.js');
 const { RunSummary } = require('../../src/lib/run-summary.js');
@@ -45,7 +46,7 @@ function brandConfig(url = `https://${DOMAIN}`) {
     edge: { providers: { cloudflare: structuredClone(DEFAULTS.edge.providers.cloudflare) } },
     targets: { web: { type: 'web' } },
   };
-  return templateObject(config, { domain: url.replace(/^https?:\/\//, '') });
+  return templateObject(config, { domain: resolvedBrandHost(config) });
 }
 
 /** A paged list answer: fakeApi returns its `result_info` beside the result. */

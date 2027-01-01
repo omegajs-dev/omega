@@ -52,7 +52,7 @@ omega dev --target=web --port=3001 --no-https  # any other flag rides each leg's
 - **One terminal covers FRAMEWORK edits too** ([#587](https://github.com/omegajs-dev/omega/issues/587)): when the brand's `@omega.js/*` deps RESOLVE into a monorepo checkout, the boot starts that monorepo's watch as a session child: no flag, no second terminal, so editing a framework's `src/` rebuilds its `dist/` while the stack runs. Resolution answers the question, never the manifest (a `file:` spec can be stale, and workspace hoisting puts the copy at the brand root): `resolveLinkedMonorepo(brandRoot)`. Lock-aware: a watch already running (root `npm start`, or another brand's session) is REUSED, never doubled, session-scoped, so it dies with the stack, and its output rides the `[watch]` tag into `logs/dev.log`. A registry-installed brand has nothing to watch and says so in one line. It starts AFTER the freshness sweep on purpose: the sweep's verdict depends on whether a watch holds the lock ([#281](https://github.com/omegajs-dev/omega/issues/281)/[#398](https://github.com/omegajs-dev/omega/issues/398)), so starting one first would change the answer it just gave. A FRESH watch's initial prepare rewrites every package's `dist/` as it runs, so the boot WAITS for that pass to land ([#670](https://github.com/omegajs-dev/omega/issues/670)): the helper's `ready` promise resolves once every watched package has printed its `Ready for changes!` line (or the moment the watch child exits without reporting, or after 120s with one warning naming the stragglers), and only then do the legs boot, so nothing loads a CLI out from under the rewrite. **An ALREADY-RUNNING watch gates the same way** ([#622](https://github.com/omegajs-dev/omega/issues/622)): the branch a linked brand normally takes, since the root `npm start` is usually already up: with no child stdout to read, the boot tails that watch's own `.temp/logs/watch-all.log` (believed only when its pid header IS the lock owner's) through the same tracker, and also waits out a vendor-propagation pass holding `.omega/vendor-propagation.lock`. A settled watch answers off the file with no wait at all; a watch that dies mid-wait settles it at once. `omega dev --local` (below) links first and then takes this same path.
   - `OMEGA_SKIP_WATCH=1` starts no watch and says so in one line, for a run whose packages are built already. Nothing rebuilds a `dist/` while it runs.
 - **Every seeded persona is a FULL account** ([#327](https://github.com/omegajs-dev/omega/issues/327)): identical in shape AND in substance to a real user — a name, a place, a phone, a company, a birthday, and the device and IP it signed up from — so a persona renders like a customer on every surface that shows a person. The profile is DERIVED from the persona key (`packages/backend/src/test/persona-profile.js` `seededProfile`), so it is the same on every boot and a new persona is born complete; anything a persona names for itself wins. Paid personas carry the provider record a real purchase leaves (provider, resource, order, term start, the event that last wrote it), which is what payment-gated surfaces — the billing card's save offer — read before they show anything. Established personas also carry the two lists an account accumulates ([#343](https://github.com/omegajs-dev/omega/issues/343)): the REFERRALS an affiliate link earned (`{ uid, timestamp }`, exactly as a signup appends them, and naming other personas — so whether a referral converted is the referred account's own subscription state) — carried by the DEDICATED `referrer` persona and nothing else ([#363](https://github.com/omegajs-dev/omega/issues/363)), because a persona demonstrates exactly its own scenario — and the ACTIVE SESSIONS of the two or three devices they are signed in on (Realtime Database records under `sessions/app`, seeded on boot and restored by "Reset to seed", because they live outside the user doc). Demo-safe by construction: documentation-range IPs, fictional 555 numbers, invented companies.
-- **The dev palette** (the yellow DEV pull-tab of a website in development; a desktop app and an extension have a small one, below): who is signed in and on which plan, one-click sign-in as the seeded personas, including the four billing-journey accounts ([#215](https://github.com/omegajs-dev/omega/issues/215)), and a "Reset to seed" button on any signed-in test account, a development-only backend route rebuilds the account from its canonical seed shape. The switcher's roster is the SEED's own ([#400](https://github.com/omegajs-dev/omega/issues/400)): the backend labels each human-facing persona (`palette: '<Label>'` in `packages/backend/src/test/static-accounts.js` and `flows-accounts.js`) and serves that list, in declaration order, at `GET /omega/test/roster`; the palette fetches it on build and keeps no copy, so a persona seeded today is switchable today and the machinery an automated suite drives never appears. The WHOLE seed is read, both halves ([#712](https://github.com/omegajs-dev/omega/issues/712)): a project's own personas from its `test/_init.js` carry the same label and are offered after the framework's, so a consumer persona is switchable the moment it is seeded. The address the palette signs in on is the brand's HOST, and so is the one the seeder creates ([#708](https://github.com/omegajs-dev/omega/issues/708)): ONE derivation, `@omega.js/config`'s `resolvedBrandHost` (a target's own `url`, else `brand.url`), because a brand answering support mail on the apex while the site sits on a subdomain used to seed accounts the palette could never sign in as. There is no fallback list: with no emulator up the dropdown holds its placeholder alone and the "Signed in as" line carries the reason on a second line, under whoever you are signed in as (that readout is composed, so an auth state settling after the failure lands beside it rather than on top of it). A page opened while the emulator is still booting does not stay stuck there ([#402](https://github.com/omegajs-dev/omega/issues/402)): a spinner and a "Backend starting…" line sit at the top of the panel and the roster is fetched again every two seconds, forever, until it answers; the attempt that lands fills the dropdown, preselects the signed-in persona, and clears both the indicator and the explanation, so no reload is needed. A built-in **Storage** section ([#390](https://github.com/omegajs-dev/omega/issues/390)) covers the client blob: a target dropdown ("All" first, then every top-level key, re-derived from the LIVE blob each time the panel opens) with Log and Clear buttons acting on the selected target: Log prints the parsed value into the console, Clear removes it, and nothing asks you to confirm. Source, in `packages/web/core/js/core/`: `dev-palette-core.js`, which every target shares, `dev-accounts.js`, the test accounts, and `dev-palette.js`, the website's. Pages contribute their own controls via `registerDevSection` (`core/js/core/dev-sections.js`, [#234](https://github.com/omegajs-dev/omega/issues/234)): sections render on open and merge by id: the checkout page's controls (product, frequency, pre-delay, trial, card provider, reCAPTCHA, the decline toggle) live in the palette's Checkout section, and every one of them applies the same way: Apply & reload navigates with its param set, the decline arm included (`_dev_decline`).
+- **The dev palette** (the yellow DEV pull-tab of a website in development; a desktop app and an extension have a small one, below): who is signed in and on which plan, one-click sign-in as the seeded personas, including the four billing-journey accounts ([#215](https://github.com/omegajs-dev/omega/issues/215)), and a "Reset to seed" button on any signed-in test account, a development-only backend route rebuilds the account from its canonical seed shape. The switcher's roster is the SEED's own ([#400](https://github.com/omegajs-dev/omega/issues/400)): the backend labels each human-facing persona (`palette: '<Label>'` in `packages/backend/src/test/static-accounts.js` and `flows-accounts.js`) and serves that list, in declaration order, at `GET /omega/test/roster`; the palette fetches it on build and keeps no copy, so a persona seeded today is switchable today and the machinery an automated suite drives never appears. The WHOLE seed is read, both halves ([#712](https://github.com/omegajs-dev/omega/issues/712)): a project's own personas from its `test/_init.js` carry the same label and are offered after the framework's, so a consumer persona is switchable the moment it is seeded. The address the palette signs in on is the brand's HOST, and so is the one the seeder creates ([#708](https://github.com/omegajs-dev/omega/issues/708)): ONE derivation, `@omega.js/config`'s `resolvedBrandHost` (`brand.url`, and the top-level `url` only where it is missing), because a brand answering support mail on the apex while the site sits on a subdomain used to seed accounts the palette could never sign in as. There is no fallback list: with no emulator up the dropdown holds its placeholder alone and the "Signed in as" line carries the reason on a second line, under whoever you are signed in as (that readout is composed, so an auth state settling after the failure lands beside it rather than on top of it). A page opened while the emulator is still booting does not stay stuck there ([#402](https://github.com/omegajs-dev/omega/issues/402)): a spinner and a "Backend starting…" line sit at the top of the panel and the roster is fetched again every two seconds, forever, until it answers; the attempt that lands fills the dropdown, preselects the signed-in persona, and clears both the indicator and the explanation, so no reload is needed. A built-in **Storage** section ([#390](https://github.com/omegajs-dev/omega/issues/390)) covers the client blob: a target dropdown ("All" first, then every top-level key, re-derived from the LIVE blob each time the panel opens) with Log and Clear buttons acting on the selected target: Log prints the parsed value into the console, Clear removes it, and nothing asks you to confirm. Source, in `packages/web/core/js/core/`: `dev-palette-core.js`, which every target shares, `dev-accounts.js`, the test accounts, and `dev-palette.js`, the website's. Pages contribute their own controls via `registerDevSection` (`core/js/core/dev-sections.js`, [#234](https://github.com/omegajs-dev/omega/issues/234)): sections render on open and merge by id: the checkout page's controls (product, frequency, pre-delay, trial, card provider, reCAPTCHA, the decline toggle) live in the palette's Checkout section, and every one of them applies the same way: Apply & reload navigates with its param set, the decline arm included (`_dev_decline`).
 - **A desktop app and an extension have a small DEV tab**: who is signed in and on which plan, "Switch account", "Sign out" and the brand's own sections.
   - "Switch account" opens the local website's sign-in. Pick an account in the website's own tab there and press "Allow": the whole app is signed in as it.
   - The test accounts, "Reset to seed" and the Storage, ad and link sections are the website's alone.
@@ -78,6 +78,7 @@ omega dev --target=web --port=3001 --no-https  # any other flag rides each leg's
 | brand `.env` | nothing copies it — every verb composes its target's runtime env (the backend's staged `dist/.env`) from the cascade, filtered by the env schema ([#678](https://github.com/omegajs-dev/omega/issues/678)) | the next build; **the dev watchers reload the env cascade on change** — the backend restages `dist/.env`, and the web + extension dev lanes reload it into `process.env` for the next rebuild ([#681](https://github.com/omegajs-dev/omega/issues/681)). A **NEW** key and an **EDITED** value both land on that rebuild, and a key dropped from the file is dropped from the process — the reload drops what a file layer owns and re-reads the cascade ([#724](https://github.com/omegajs-dev/omega/issues/724)); a **shell**-set value still wins over every file. One limit worth knowing: **desktop is pre-wired only** (its dev pipeline builds once, and the electron child snapshots env at spawn, so nothing there consumes a reload yet) |
 | `config/omega.json5` (target, brand or company) | nothing: targets read it directly, there is no mirror to disperse | a running backend stages again on an edit at any of the three; the website, the desktop app and the extension read it once at their start, so restart them |
 | `themes/<id>/` at the brand root or in the company tree | the web dev loop watches the theme folder that wins, wherever it lives | live |
+| `targets/<name>/src/` in the company tree | a running backend stages again ([the backend code a company shares](../manager/company.md#backend-code)) | live |
 | a target's own `src/` | that target's watcher | live |
 
 The short version:
@@ -129,36 +130,99 @@ Then the standard `omega dev` boot runs. Result: edit any framework's `src/` and
 
 ## The brands on this computer after a commit
 
-- **After each commit of omega that workkit makes, `scripts/brand-check.js` searches every brand of this computer for what the commit changed.** It reads the new notes of [breaking-changes.md](breaking-changes.md), each by its `Look for:` line, and changes no file of a brand.
+- **After each commit of omega that workkit makes, `scripts/brand-check.js` checks every brand of this computer for all the commit changed.** It names what it finds, says which brand has to be built, and changes no file of a brand.
 - It ends with 1 while a brand is open. `workkit ship` stops there, before the push, and the commit stands. The same call again runs the check again.
 - A plain `git commit` does not start it. Run `node scripts/brand-check.js` by hand, or leave it to the next commit workkit makes, which catches up.
 - **It asks each brand of `~/.omega/brands.json` whose folder is there**, but for one inside a copy of omega's repo, which changes in the same commit.
   - A list that does not parse ends the run with 1. Delete the file, and any omega verb rebuilds it.
-- **A brand owes each note that is new since the commit it was last done at.** New is a heading or a `Look for:` line that did not stand there, so a changed heading asks every brand again. A brand with no record owes every note with such a line.
-- **It searches the files that git tracks or would track.** What it does not see:
+- **A brand can wait, on this computer alone, until somebody takes it back** ([the calls](#working-off-a-red-run)). It is not searched, not built, not written down as done and never makes a run red. A run over all brands names those that wait in its last line.
+- **A brand owes all that changed since the commit it was last done at**, not since the last commit alone.
+- **It has two views.** `node scripts/brand-check.js` prints one line for each open brand, then each note once. `node scripts/brand-check.js <brand>` prints that brand whole, answers for it alone, and writes it down when it is done.
+
+### What it looks for
+
+| What | How the check knows it | Where in a brand |
+|---|---|---|
+| The old names of a note | The `Look for:` line of each new note in [breaking-changes.md](breaking-changes.md) | Every file |
+| A changed part: a route, a section, a component, a layout, an include, a tag, a filter, a module, a function | The diff of the commits, by the tables in [changed-parts.js](../../scripts/changed-parts.js) | The code of each target it reaches. A page of the website is found by its address |
+| A file the brand can have too: of the website's core, a theme, a scaffold or a template | The same diff | A file at the same place in the target, in whatever folder that is. One of a theme also in `themes/` of the brand and of its company |
+| A word of omega's that is gone, `omega.url` or `data-omega-bind` say | It stood in omega and now stands nowhere | Every file |
+| A command that is gone, a field of the account that is gone | The two lists, then and now | `package.json` files, and the code of each target |
+| A default with another value | The config's schema, then and now | Nowhere: each brand with that kind of target is told both values |
+
+- **A note "by hand, every brand with a backend"** (a website, a desktop app, an extension) asks only a brand with such a target. Any other words ask every brand.
+- **Only the first row needs a note.** A gone word that no note names is a note somebody forgot: write it with the next commit.
+- A note is new when its heading or its `Look for:` line did not stand there, so a changed heading asks every brand again.
+- **The code of a target is its `src/`, `hooks/` and `test/`.** For a website it is `themes/` of the brand and of its company too.
+  - `config/hooks/` of both is no target's code. It is searched for the parts that reach every kind of target, such as a route.
+- **What a company shares is searched for each of its brands**, in the repo that holds it. So a company brand that is left out or waits silences no other brand.
+  - It is `config/`, `assets/` and `themes/` of the company's folder and, for a backend, `routes/`, `schemas/`, `hooks/` and `jobs/` of `targets/<name>/src/`.
+- **A function counts when its own code differs**, never for a comment. Its uses are named as a brand writes them, `omega.auth.getUser(` or `ctx.respond(`.
+- What `omega` and `ctx` only hand on counts for every use of it, whichever file behind it changed: `ctx.ai`, `ctx.email`, `ctx.metadata(`, `omega.storage(` or a page's `omega.request(`.
+- A name a brand imports, `@omega.js/client/modules/auth` say, counts when its file changed, or one that this file hands on. The `exports` map of each package says which names there are.
+- **A target with no type, or a config that does not load, keeps its brand open**, and `--done` is refused. Only a custom target, and a type with no framework, are passed over.
+- **When older code of omega no longer loads**, a line says that the defaults, the commands and the account's fields were not compared. The brand stays open then until `--done` closes it. Any other fault stops the run with its own words.
+- A brand with no record owes every note, and no changed part. Its gone words are read from omega's first release on npm, `v0.50.0`, on.
+- **"Every file" is what git tracks or would track.** What the check does not see:
   - `.env` files and `CHANGELOG.md`. So a note about a key of the `.env` says "by hand";
   - a git repo inside the brand. A brand with no repo of its own is searched through the repo around it;
-  - a file that git tracks although the brand's `.gitignore` covers it.
+  - a file that git tracks although the brand's `.gitignore` covers it;
+  - a file of the company in another repo, outside the folders it shares;
+  - a changed part in a script beside the targets, in `scripts/` or `workers/` of the brand say. Old names and gone words are found there;
+  - a function whose own lines stayed, when only one that it calls has changed. So with a tag, a filter and the data they read;
+  - an imported name whose own file stayed, when it only uses the one that changed;
+  - a changed look, where the brand has no file at the same place and does not name the page part;
+  - a scaffold file that omega writes anew or merges by itself: `.github/`, `.gitignore`, `docs/`, each `README.md` and `CHANGELOG.md`, `config/omega.json5`, `src/pages/example.md.txt`, `test/unit/socket-free.test.js`;
+  - omega's own Firestore rules, which a build merges into the brand's;
+  - a name taken off `omega` first, as in `const { windows } = omega`.
 - When git may not read a file, the search has failed. The brand is open then with git's own line, or stays left out with that line behind its reason.
 
-- **To work off a red run**:
-  1. one agent goes into each open brand, with its part of the list and the note;
-  2. it changes the places that are named, as the note says, and nothing else. Then it runs `npx omega test` at the brand's root;
-  3. it commits nothing, deploys nothing and runs no step at a service. Such a step goes into the words of `--leave`, for the brand's next deploy;
-  4. the check runs again, until it is green.
-- A brand in which nothing old is left, and that owes no step by hand, is done by itself. Two calls are for the rest, and both run the whole check again:
+### The build of each brand
+
+- **When the commits changed a file that brands receive, a translation too, no brand is done before its targets were built green after them.** A build finds what no search does: a setting the config no longer takes, an import that is gone, a template that breaks. A red run prints the command for each:
+
+```bash
+cd <brand> && npx omega build --target=backend,web --cached-only
+```
+
+- **A release asks for no build**: its commit changes the version alone.
+- **Run them one after the other**, and never while a test run of omega goes. The first one may prepare omega's own packages. `--cached-only` keeps a build from paying an AI for a translation.
+- **The proof is `logs/build.log` at the brand's root**: started after the commit, with every target of omega's in its summary as passed. A custom target is never asked for, since it runs the brand's own program.
+- A file of `config/`, `assets/`, `themes/` or `targets/` that is changed after the build makes the proof old. So does one of its company's. The brand's own `CHANGELOG.md` and `docs/` folders never do.
+- What the proof does not see: a file that was deleted or committed since, and a page edited while a later target still builds.
+  - A commit pulled in from elsewhere keeps its older time, so a build made before the pull counts as green.
+- A build can also write files into the brand, such as scripts in a target's `package.json` and new scaffold files. So look at the brand's `git status` after it.
+- **A running `omega dev` of a website refuses the build.** Nobody stops it: build the brand once it has ended, or leave it out with that reason.
+- A target with no `build` script is skipped, so it never counts as built. Leave such a brand out.
+- A brand on another omega, from npm or from another folder, proves nothing by a build. Link it with `npx omega i local`, or leave it out.
+
+### Working off a red run
+
+1. Take one open brand at a time, and print it with `node scripts/brand-check.js <brand>`. Change the old shapes as their notes say. Then read the diff of each changed part it uses, and change what no longer fits.
+2. Write each step at a service into the brand's `docs/next-deploy.md`, with the note's date and title. Whoever deploys works it off.
+3. Where code of the brand changed, run its tests: `npx omega test <files> --target=<name>`.
+4. Build it.
+5. Close it with `--done`, and run the check again until it is green.
+
+- **Commit nothing, deploy nothing and run no step at a service.** A brand can hold work that nobody has committed, so keep a copy of each file in a scratch folder before you change it.
+- **A brand is done by itself when nothing is left to look at**: no old name, no gone word, no changed part in use, no default with another value and no note by hand. Each target has a known type, all was searched and compared, and the build is green.
+- Four calls are for the rest, and each runs the whole check again:
 
 ```bash
 node scripts/brand-check.js --done <brand> "<what was done>"
 node scripts/brand-check.js --leave <brand> "<why it stays as it is>"
+node scripts/brand-check.js --later <brand> "<why it waits>"
+node scripts/brand-check.js --now <brand>
 ```
 
-- **`--done` closes the brand up to the newest commit.** It is for a step by hand that is done, and for a place that is no old shape. It prints what it closes, a place that still stands and a note of a later commit too.
+- **`--done` closes the brand up to the newest commit.** It is for a step by hand that is done, a place that is no old shape and a use that still fits. It prints all it closes, but compares no defaults, commands or fields of the account: the look at the brand names those. **It is refused while the brand has no green build**, with the command that makes one.
 - **`--leave` closes nothing.** The brand no longer makes the run red, and each later run names it with its reason.
-  - It is open again only when a later note finds something in it or asks for a look by hand.
+  - It is open again only when a later note finds something in it or asks for a look by hand. It is shown with its notes alone then: the look at that one brand shows its changed parts and its build too.
   - "Notes behind" counts each note that asks for something and is new since the brand was last done.
-  - A brand that has omega from npm is named with its version. The new names are not in it yet, so leave it out until it is updated or linked.
+- **`--later` lets a brand wait over every commit, until `--now` takes it back.** It then owes everything since it was last done. Use `--leave` for what one commit asks, and `--later` for a brand nobody works on for now.
+  - `node scripts/brand-check.js <brand>` still prints one that waits whole, with its reason in the first line, and ends with 0. It writes nothing down: `--done` alone closes such a brand, which goes on waiting.
 - The record is `.omega/brand-check.json` in this checkout, out of git, since the names of the brands are nobody else's business. A commit in it that this repo does not hold counts as no record, and a line says so.
+  - After a rewrite of omega's history, put the new id of each commit into the record. Else every brand owes everything again.
 
 ## Vendoring vs runtime deps (what ships where)
 

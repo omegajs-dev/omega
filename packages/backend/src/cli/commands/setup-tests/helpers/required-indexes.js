@@ -5,7 +5,7 @@
 const { COLLECTION: CART_COLLECTION } = require('@omega.js/client/modules/abandoned-cart.js');
 
 module.exports = [
-  // All /user/data-request routes — most recent request by created date
+  // The newest data request of a person: read, downloaded, and waited for by a new one
   // Serves: .where('owner', '==', uid).orderBy('metadata.created.timestampUNIX', 'desc')
   {
     collectionGroup: 'data-requests',

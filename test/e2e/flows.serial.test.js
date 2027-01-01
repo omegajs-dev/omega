@@ -293,22 +293,35 @@ async function waitForAccountState(page, siteUrl, predicate, wanted) {
 }
 
 /**
- * Open the delete section of the account page and press the way to its form,
- * then wait until the section shows what is `wanted`.
- * @param {object} t - the case
+ * Open a section of the account page and press the way to its form, which is folded away.
  * @param {object} page - puppeteer page, on the account page
- * @param {{ notice: boolean, form: boolean }} wanted - which of the two is on screen
+ * @param {string} section - the section's name in the address
  */
-async function waitForDeleteSection(t, page, wanted) {
-  await page.evaluate(() => { window.location.hash = '#delete'; });
-  await page.waitForSelector('#delete-section:not(.d-none)', { timeout: SPAWN_TIMEOUT });
-  await clickElement(page, '[data-bs-target="#delete-form-accordion"]');
-  await page.waitForSelector('#delete-form-accordion.show', { timeout: SPAWN_TIMEOUT });
+async function openForm(page, section) {
+  const fold = `${section}-form-accordion`;
+  await page.evaluate((hash) => { window.location.hash = hash; }, `#${section}`);
+  await page.waitForSelector(`#${section}-section:not(.d-none)`, { timeout: SPAWN_TIMEOUT });
+  await clickElement(page, `[data-bs-target="#${fold}"]`);
+  await page.waitForSelector(`#${fold}.show`, { timeout: SPAWN_TIMEOUT });
+}
 
-  await t.waitFor(async () => assert.deepStrictEqual(await page.evaluate(() => ({
-    notice: document.getElementById('delete-plan-notice')?.checkVisibility() ?? false,
-    form: document.getElementById('delete-account-form').checkVisibility(),
-  })), wanted), { timeout: SPAWN_TIMEOUT });
+/**
+ * Wait until each of these parts of a page is on screen, or is not.
+ * @param {object} t - the case
+ * @param {object} page - puppeteer page
+ * @param {Object<string, boolean>} wanted - by the part's id
+ */
+function untilShown(t, page, wanted) {
+  return t.waitFor(async () => assert.deepStrictEqual(await page.evaluate(
+    (ids) => Object.fromEntries(ids.map((id) => [id, document.getElementById(id)?.checkVisibility() ?? false])),
+    Object.keys(wanted),
+  ), wanted), { timeout: SPAWN_TIMEOUT });
+}
+
+/** Tick the boxes of a form of the account page and press its button, each by its selector, once the form takes a press. */
+async function sendForm(page, form, presses) {
+  await page.waitForSelector(`${form}[data-form-state="ready"]`, { timeout: SPAWN_TIMEOUT });
+  for (const selector of presses) await clickElement(page, selector);
 }
 
 /**
@@ -1024,7 +1037,7 @@ function flowCases() {
       console.log(`    ${before.status} → ${account.plan} · ${account.status}`);
     }),
 
-    flowCase('JOURNEY cancel: a paid persona cancels, keeps access until the term ends, and can delete the account from then on', async (t) => {
+    flowCase('JOURNEY cancel: a paid persona cancels, keeps access until the term ends, and can ask for the deletion of the account from then on, and take it back', async (t) => {
       const { siteUrl, paidProduct } = state;
       const cancelPage = await newPage(state.browser, 'journey-cancel', state.consoleLog);
       state.activePage = cancelPage;
@@ -1036,7 +1049,8 @@ function flowCases() {
       assert.strictEqual(before.cancelling, false, 'nothing should be scheduled to cancel before the journey runs');
 
       // While the plan is charged there is no form to delete the account with
-      await waitForDeleteSection(t, cancelPage, { notice: true, form: false });
+      await openForm(cancelPage, 'delete');
+      await untilShown(t, cancelPage, { 'delete-plan-notice': true, 'delete-account-form': false });
 
       // The REAL cancel surface: the account page's accordion form, its required
       // confirmation, and the POST /omega/payments/cancel behind it.
@@ -1058,23 +1072,38 @@ function flowCases() {
       assert.strictEqual(account.plan, paidProduct.name, `access continues on the paid plan until the term ends (got ${account.plan})`);
       assert.match(account.status || '', /active/i, `a cancelling subscription still reads active (got ${account.status})`);
 
+      // A request for their data is open when they ask for the deletion, which ends it
+      await Promise.all([
+        // What the section asks for as it opens: an answer that came after the press would draw over its own
+        cancelPage.waitForResponse((response) => response.url().includes('/omega/user/data-request') && response.request().method() === 'GET', { timeout: SPAWN_TIMEOUT }),
+        openForm(cancelPage, 'data-request'),
+      ]);
+      await sendForm(cancelPage, '#data-request-form', ['#data-request-confirm-checkbox', '#data-request-deletion-checkbox', '#data-request-submit-btn']);
+      await untilShown(t, cancelPage, { 'data-request-cancel-form': true });
+
       // Nobody charges by now, so the time left holds nothing: the REAL delete
       // form, and the backend that asks the payment service once more
-      await waitForDeleteSection(t, cancelPage, { notice: false, form: true });
-      await cancelPage.waitForSelector('#delete-account-form[data-form-state="ready"]', { timeout: SPAWN_TIMEOUT });
-      for (const box of ['#delete-confirm-checkbox', '#delete-data-request-checkbox', '#delete-account-btn']) {
-        await clickElement(cancelPage, box);
-      }
-      applyEnv({ FIREBASE_AUTH_EMULATOR_HOST: `127.0.0.1:${state.authPort}` });
-      const { uid } = personaSeed('journey-flows-cancel');
-      await t.waitFor(
-        () => assert.rejects(adminApp().auth().getUser(uid), { code: 'auth/user-not-found' }),
-        { timeout: SPAWN_TIMEOUT, interval: 1000 },
-      );
+      await openForm(cancelPage, 'delete');
+      await untilShown(t, cancelPage, { 'delete-plan-notice': false, 'delete-account-form': true });
+      await sendForm(cancelPage, '#delete-account-form', ['#delete-confirm-checkbox', '#delete-data-request-checkbox', '#delete-account-btn']);
+      await untilShown(t, cancelPage, { 'deletion-notice': true, 'delete-account-form': false });
+
+      const waiting = await readAccountPage(cancelPage, siteUrl);
+      assert.strictEqual(waiting.email, state.persona('journeyCancel'), 'the persona is still signed in after a reload');
+      await untilShown(t, cancelPage, { 'deletion-notice': true });
+
+      await sendForm(cancelPage, '#keep-account-form', ['#keep-account-form button']);
+      await untilShown(t, cancelPage, { 'deletion-notice': false });
+      await openForm(cancelPage, 'delete');
+      await untilShown(t, cancelPage, { 'delete-account-form': true });
+      await openForm(cancelPage, 'data-request');
+      await untilShown(t, cancelPage, { 'data-request-form': true, 'data-request-cancel-form': false });
+      const kept = await readAccountPage(cancelPage, siteUrl);
+      assert.strictEqual(kept.email, state.persona('journeyCancel'), 'the persona is still signed in');
 
       await cancelPage.close();
       state.activePage = null;
-      console.log(`    ${account.plan} · ${account.status} · cancellation scheduled, then deleted`);
+      console.log(`    ${account.plan} · ${account.status} · cancellation scheduled, the deletion asked for and taken back`);
     }),
 
     flowCase('JOURNEY payment failure: a declined renewal suspends the persona', async () => {

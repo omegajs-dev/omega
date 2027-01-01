@@ -7,7 +7,7 @@
 // ./api.js and libs/recaptcha.js), so "apply" navigates with the params set: the
 // page has already made the decision the control would change.
 
-import { getProducts } from '__main_assets__/js/libs/payment-config.js';
+import omega from '@omega.js/web/runtime';
 
 const CHECKOUT_PATH = '/payment/checkout';
 
@@ -54,7 +54,7 @@ const CONTROLS = [
  * @returns {Array<[string, string]>}
  */
 function productOptions() {
-  return getProducts().map((product) => [product.id, `${product.name} (${product.type})`]);
+  return omega.payment.products.map((product) => [product.id, `${product.name} (${product.type})`]);
 }
 
 /**

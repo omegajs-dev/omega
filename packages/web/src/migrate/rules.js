@@ -22,13 +22,13 @@ const {
   templateReads, randomIdReads, assignsRandomId,
 } = require('../config-sections.js');
 const { toLines, fromLines, replacePerLine } = require('./lines.js');
-const { appendFlag, sitemapIndex } = require('./frontmatter-rules.js');
-
-/** Does this bare frontmatter key belong under `config:`? */
-const isMovableSection = (key) => CONFIG_SECTIONS.has(key);
+const { appendFlag, sitemapIndex, configParent } = require('./frontmatter-rules.js');
 
 // Packaged theme ids whose hardcoded layout prefixes the engine aliases
 const PACKAGED_THEMES = ['classy', 'neobrutalism', 'newsflash', 'bootstrap'];
+
+// The theme folder an old layout or include path opens with: the layer chain answers for it
+const THEME_FOLDER = `themes/(?:\\[\\s*site\\.theme\\.id\\s*\\]|${PACKAGED_THEMES.join('|')})/`;
 
 // Eleventy's real `page` properties — page.<key> references to these are
 // valid and stay; everything else is Jekyll frontmatter-through-page.
@@ -172,10 +172,7 @@ const bracketLayout = {
   id: 'bracket-layout',
   title: 'bracket theme layout values → plain layout names',
   apply(text) {
-    const prefix = new RegExp(
-      `themes/(?:\\[\\s*site\\.theme\\.id\\s*\\]|${PACKAGED_THEMES.join('|')})/`,
-      'g'
-    );
+    const prefix = new RegExp(THEME_FOLDER, 'g');
     const { lines, trailingNewline } = toLines(text);
     const edits = [];
     const out = lines.map((line, index) => {
@@ -469,10 +466,12 @@ const pageProps = {
 const analyticsShape = {
   id: 'analytics-shape',
   title: '`site.analytics.<provider>` → `site.analytics.providers.<provider>.id`',
-  apply(text) {
+  apply(text, { filePath, ownerOf = () => 'config' } = {}) {
+    // `resolved.analytics` can be a page's own data, as in rule 24
+    const roots = ownerOf(filePath, 'analytics') === 'config' ? 'site|resolved' : 'site';
     const { text: out, edits } = replacePerLine(
       'analytics-shape', text,
-      /\b(site|resolved)\.analytics\.(google|meta|tiktok)\b(?!\.)/g,
+      new RegExp(`\\b(${roots})\\.analytics\\.(google|meta|tiktok)\\b(?!\\.)`, 'g'),
       '$1.analytics.providers.$2.id'
     );
     return { text: out, edits, findings: [] };
@@ -488,14 +487,15 @@ const analyticsShape = {
 
 /**
  * What one read becomes, or null when it is not this rule's business.
- * @param {{ root: string, key: string }} read
+ * @param {{ root: string, key: string, expression: string }} read
  * @returns {string|null} the replacement ROOT+KEY (the dotted tail rides along)
  */
 function movedRead(read) {
   // `meta` is not config at all — it is the page's own walk — so `site.meta`
   // lands on `resolved.meta`, never under `config`.
   if (read.key === 'meta') return read.root === 'site' ? 'resolved.meta' : null;
-  return CONFIG_SECTIONS.has(read.key) ? `resolved.config.${read.key}` : null;
+  // `resolved.translation.include` is a page's own answer, the one section it writes bare
+  return CONFIG_SECTIONS.has(read.key) && read.expression !== 'resolved.translation.include' ? `resolved.config.${read.key}` : null;
 }
 
 // The SELF-REFERENCE: `meta: { title: "{{ site.meta.title }}" }` meant "use the
@@ -713,27 +713,43 @@ function dropSelfMetaReads(text) {
   return { text: fromLines(lines.filter((line, index) => !drop.has(index)), trailingNewline), edits, findings };
 }
 
+/**
+ * The lines for the reads that may be a page's own data or the config's, one per name and line.
+ * @param {Array<{ key: string, line: number }>} reads
+ * @returns {object[]} findings
+ */
+function unclearReads(reads) {
+  const byPlace = new Map(reads.map((read) => [`${read.line} ${read.key}`, read]));
+  return [...byPlace.values()].map(({ key, line }) => ({
+    check: 'config-reads', line, severity: 'warning',
+    message: `\`resolved.${key}\` left alone: a page here may set \`${key}\` itself, and the config has it too. `
+      + `Make it \`resolved.config.${key}\` if the config was meant`,
+  }));
+}
+
 const configReads = {
   id: 'config-reads',
   title: '`site.<section>` / `resolved.<section>` reads → `resolved.config.<section>`',
-  apply(text) {
+  apply(text, { filePath, ownerOf = () => 'config' } = {}) {
     // A page's own `meta:` block first: those reads are dropped, not
     // moved, and dropping before the rewrite catches BOTH spellings on one path.
     const self = dropSelfMetaReads(text);
 
     // The census is config-sections.js's, shared with the engine's build guard:
     // a naive scan would turn `https://site.company.com/x` into a config read.
-    // Splice from the END so every earlier offset stays valid.
-    const reads = templateReads(self.text).filter((read) => movedRead(read) !== null);
-    if (!reads.length) {
-      // Already migrated — idempotent (the self-reference drop may still have
-      // repaired a page rewritten by an older migrate, and THAT is an edit:
-      // the codemod writes and lists what the rules report as changed).
-      return { text: self.text, edits: self.edits, findings: self.findings };
-    }
+    // `site.<section>` was only ever the config's; `resolved.<section>` can be the page's own.
+    const readsBy = Object.groupBy(
+      templateReads(self.text).filter((read) => movedRead(read) !== null),
+      (read) => (read.root === 'site' ? 'config' : ownerOf(filePath, read.key)),
+    );
+    const reads = readsBy.config ?? [];
+    const kept = [...self.findings, ...unclearReads(readsBy.both ?? [])];
+    // Nothing to move: the self-reference drop above can still be an edit
+    if (!reads.length) return { text: self.text, edits: self.edits, findings: kept };
 
+    // Splice from the END so every earlier offset stays valid.
     let out = self.text;
-    const lines = new Map(); // line → { before, after } — one edit per changed line
+    const lines = new Map(); // line → { before, after }, one edit per changed line
     for (const read of [...reads].reverse()) {
       const tail = read.expression.slice(`${read.root}.${read.key}`.length);
       out = out.slice(0, read.index) + movedRead(read) + tail + out.slice(read.index + read.expression.length);
@@ -752,7 +768,7 @@ const configReads = {
     return {
       text: out,
       edits: [...self.edits, ...moved],
-      findings: [...self.findings, {
+      findings: [...kept, {
         check: 'config-reads', line: moved[0].line, severity: 'warning',
         message: 'rewrote config reads to `resolved.config.<section>`: the brand config left the `site` global, '
           + 'where they rendered an empty string with no error. Check the page still reads what it meant',
@@ -832,10 +848,7 @@ const includeThemePath = {
   id: 'include-theme-path',
   title: '`{% include themes/<id>/… %}` → the layered include path',
   apply(text) {
-    const pattern = new RegExp(
-      `(\\{%-?\\s*include(?:_cached)?\\s+)themes/(?:\\[\\s*site\\.theme\\.id\\s*\\]|${PACKAGED_THEMES.join('|')})/`,
-      'g'
-    );
+    const pattern = new RegExp(`(\\{%-?\\s*include(?:_cached)?\\s+)${THEME_FOLDER}`, 'g');
     const { text: out, edits } = replacePerLine('include-theme-path', text, pattern, '$1');
     return { text: out, edits, findings: [] };
   },
@@ -1477,82 +1490,6 @@ const heroSecondaryButton = {
   },
 };
 
-// Rule 23: bare config sections in frontmatter → under a `config:` parent, since
-// the build ERRORS on a bare one. Page machinery (`meta:`, `schema:`) is not
-// config and stays put. Runs LAST with the other inserting rules: it re-indents
-// whole blocks, so findings above it report the pre-rewrite line.
-const configParent = {
-  id: 'config-parent',
-  title: 'bare config sections in frontmatter → under `config:`',
-  apply(text) {
-    const { lines, trailingNewline } = toLines(text);
-    const fenceEnd = lines[0] === '---' ? lines.indexOf('---', 1) : -1;
-    if (fenceEnd < 0) return { text, edits: [], findings: [] };
-
-    // Split the frontmatter into top-level blocks, each opened by an unindented
-    // `key:`. A comment ABOVE a key belongs to that key: moving the block without
-    // it would strand the note over a `config:` line it never described.
-    const blocks = [];
-    let current = null;
-    let lead = [];
-    for (let i = 1; i < fenceEnd; i++) {
-      const line = lines[i];
-      const opener = line.match(/^([\w-]+):/);
-      if (opener) {
-        current = { key: opener[1], line: i + 1 - lead.length, body: [...lead, line] };
-        lead = [];
-        blocks.push(current);
-        continue;
-      }
-      if (/^#/.test(line)) {
-        lead.push(line); // a note waiting for the key it describes
-        continue;
-      }
-      if (lead.length) { blocks.push({ key: null, body: lead }); lead = []; } // …that never came
-      if (current && (line.trim() === '' || /^\s/.test(line))) {
-        current.body.push(line);
-        continue;
-      }
-      blocks.push({ key: null, body: [line] }); // a fence-level line of some other shape
-      current = null;
-    }
-    if (lead.length) blocks.push({ key: null, body: lead });
-
-    const moved = blocks.filter((block) => block.key && isMovableSection(block.key));
-    if (!moved.length) return { text, edits: [], findings: [] }; // already migrated — idempotent
-
-    const kept = blocks.filter((block) => !moved.includes(block));
-    const existing = kept.find((block) => block.key === 'config');
-
-    // Trailing blank lines belong BETWEEN blocks, not inside the moved one.
-    const indented = moved.flatMap((block) => {
-      while (block.body.length > 1 && block.body[block.body.length - 1].trim() === '') block.body.pop();
-      return block.body.map((line) => (line.trim() === '' ? line : `  ${line}`));
-    });
-
-    if (existing) {
-      existing.body.push(...indented);
-    } else {
-      kept.push({ key: 'config', body: ['config:', ...indented] });
-    }
-
-    const edits = moved.map((block) => ({
-      rule: 'config-parent', line: block.line,
-      before: `${block.key}:`, after: `config: ${block.key}:`,
-    }));
-
-    return {
-      text: fromLines([lines[0], ...kept.flatMap((block) => block.body), ...lines.slice(fenceEnd)], trailingNewline),
-      edits,
-      findings: [{
-        check: 'config-parent', line: moved[0].line, severity: 'warning',
-        message: `moved ${moved.map((block) => `\`${block.key}\``).join(', ')} under \`config:\` — a page overrides omega.json5 there now, `
-          + 'and no config section keeps a bare spelling. Check the merged result renders what the page meant',
-      }],
-    };
-  },
-};
-
 // Rule 25: the UJM `random_id` global → one `omega_random` assign at the top of the
 // file. OMEGA has no such global, so the bare read renders EMPTY and every
 // accordion on the page silently shares one container id. Runs LAST: it inserts a
@@ -1650,5 +1587,5 @@ module.exports = {
   // Rule 24 alone, for the ONE file that is not a template and still carries
   // reads: the brand's own omega.json5 (migrate/index.js step 2b).
   configReads,
-  VALID_PAGE_PROPS, MANUAL_PAGE_PROPS, PACKAGED_THEMES,
+  VALID_PAGE_PROPS, MANUAL_PAGE_PROPS, PACKAGED_THEMES, THEME_FOLDER, movedRead,
 };

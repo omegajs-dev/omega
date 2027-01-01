@@ -3,6 +3,7 @@
 // RESOLVED config, where `listings` sits at the top level: the package task, the
 // publish task and the local scaffold. What Chrome and Edge need before an
 // upload is devkit's ship-plan (listingPaths).
+const { resolvedBrandHost } = require('@omega.js/config/brand-host');
 
 /**
  * A browser's store listing id from the resolved config.
@@ -27,9 +28,7 @@ function listingId(config, browser) {
  * @returns {string} e.g. `extension@example.com`, or '' with no brand facts at all.
  */
 function deriveFirefoxId(config) {
-  let host = null;
-  try { host = new URL(config?.brand?.url).hostname; } catch (e) { /* no brand url: fall through to brand.id */ }
-  host = host || (config?.brand?.id ? `${config.brand.id}.extension` : null);
+  const host = resolvedBrandHost(config) || (config?.brand?.id && `${config.brand.id}.extension`);
 
   return host ? `extension@${host}` : '';
 }

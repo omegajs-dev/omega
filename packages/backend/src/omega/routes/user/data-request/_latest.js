@@ -1,5 +1,6 @@
 /**
- * The caller's newest data request, the one every /user/data-request route acts on.
+ * The caller's newest data request, the one that is read, that is downloaded and that a new one
+ * waits for. A withdrawal ends the open one, whichever it is (libraries/person/data-request.js).
  *
  * @param {object} omega - The Omega instance
  * @param {string} uid - The caller

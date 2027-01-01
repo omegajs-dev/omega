@@ -20,6 +20,7 @@ Auth hooks let a consumer project add its own logic to an account's life. omega 
 - **`on-delete` is the hook for what omega cannot reach**: a customer at a service outside, or a tree of your own in the Realtime Database. The person's documents need no line there, since [omega deletes them](personal-data.md#the-deletion) after it.
 - **`on-delete` may run twice.** Google can deliver the event twice within seconds. Where Google's function died half way, or Google never told of the deletion, [the deletion's job](personal-data.md#how-the-deletion-runs) runs the hook.
 - **An anonymous visitor** gets no record, no `on-create` and no `on-delete`.
+- **One hook runs at each place**: the brand's own file, else its company's ([the backend code a company shares](../manager/company.md#backend-code)).
 
 ## The steps of a sign-up
 

@@ -2,7 +2,7 @@
 // catalog decides which provider hears it, under which name, in which dialect,
 // and the transport under it is guarded per provider
 import { event } from '__main_assets__/js/libs/analytics.js';
-import { getCurrency } from '__main_assets__/js/libs/payment-config.js';
+import omega from '@omega.js/web/runtime';
 import { toDecimal } from '@omega.js/client/modules/amounts.js';
 import { calculatePrices } from './pricing.js';
 
@@ -10,7 +10,7 @@ import { calculatePrices } from './pricing.js';
 // LIST price, before any code comes off it. calculatePrices() is the one place that knows
 // every price key, the one-time `once` included.
 function getBasePrice(state) {
-  return Number(toDecimal(calculatePrices(state).subtotal, getCurrency()));
+  return Number(toDecimal(calculatePrices(state).subtotal, omega.payment.currency));
 }
 
 // Build common item array for tracking
@@ -30,7 +30,7 @@ export function trackBeginCheckout(state) {
   const items = buildItems(state, price);
 
   event('begin_checkout', {
-    currency: getCurrency(),
+    currency: omega.payment.currency,
     value: price,
     items: items,
   });
@@ -41,7 +41,7 @@ export function trackAddPaymentInfo(state, paymentMethod) {
   const items = buildItems(state, price);
 
   event('add_payment_info', {
-    currency: getCurrency(),
+    currency: omega.payment.currency,
     value: price,
     payment_type: paymentMethod,
     items: items,

@@ -1,7 +1,8 @@
 /**
  * Presses on the account page that wait before they ask anybody: each form that asks once more lets its
  * button show that it works first. Another person can be there once that wait is over, and nothing may
- * go out as them. "Connect Google" and "Disconnect Google" take the session from Firebase, by the same rule.
+ * go out as them. "Connect Google" and "Disconnect Google" take the session from Firebase, by the same rule,
+ * and "Keep my account" goes out as the person whose account waits, or not at all.
  *
  * The real sections over their own markup, both people signed in through the real client and the real SDK.
  * Google's servers and the backend answer on the case's routes, by whose token they were handed.
@@ -10,7 +11,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { describe, test, SPAWN_TIMEOUT } = require('@omega.js/web/test');
 const { accountPage, sectionModule, ACCOUNT_URL } = require('../../lib/account-page.js');
-const { accountSection, connectionCards } = require('../../lib/account-markup.js');
+const { accountSection, connectionCards, deletionNotice } = require('../../lib/account-markup.js');
 const { googleAuth, googleTrip, session, claimsOf, AUTH, CLOUD } = require('../../lib/google-auth.js');
 
 const wait = { timeout: SPAWN_TIMEOUT };
@@ -18,6 +19,9 @@ const [ADA, BOB] = ['ada@brand.test', 'bob@brand.test'];
 
 const CONNECTIONS = { google: { enabled: true, name: 'Google', logo: 'google', description: 'Connect your Google account' } };
 const LINKED = { type: 'oauth2', token: { access_token: 'a' }, identity: { id: 'sub-alpha', name: 'Alpha Channel' } };
+
+// The record of an account whose person asked for its deletion
+const WAITS = { deletion: { asked: { timestamp: '2026-01-05T12:00:00.000Z', timestampUNIX: 1767614400 }, held: null } };
 
 // Where Firebase takes a way to sign in off an account
 const UNLINK = AUTH.lookup.replace(':lookup', ':update');
@@ -32,14 +36,15 @@ const askedAs = ({ headers, body }) => claimsOf(headers.authorization ?? body.id
  * @param {object} t - The case.
  * @param {object} options - `section`, its name, `form`, the form with the button, `button`, which one, `ticks`, the boxes to
  *   tick before, `isGoogleLinked`, whether each account signs in with Google too, `query`, what stands behind the address,
- *   and `routes`, answers over the suite's.
+ *   `waits`, whether each account waits to be deleted, and `routes`, answers over the suite's.
  * @returns {Promise<object>} The page, with `press()`, `notices()`, `bobSignsIn({ isHeld })`, over her, up to the moment the
  *   page holds him, or with `isHeld` Firebase alone, and `pressAsHeArrives()`, whose wait his held record comes in.
  */
-async function adasPage(t, { section, form, button = 'button[type="submit"]', ticks = [], isGoogleLinked = true, query = '', routes = {} }) {
+async function adasPage(t, { section, form, button = 'button[type="submit"]', ticks = [], isGoogleLinked = true, query = '', waits = false, routes = {} }) {
+  const markup = section === 'connections' ? await connectionCards(CONNECTIONS) : await accountSection(section);
   const opened = await accountPage({
     url: `${ACCOUNT_URL}${query}`,
-    html: section === 'connections' ? await connectionCards(CONNECTIONS) : await accountSection(section),
+    html: waits ? `<main>${await deletionNotice()}${markup}</main>` : markup,
     modules: { section: sectionModule(section), recorders: path.join(PAGE_LIB, 'recorders.js') },
     routes: {
       ...googleAuth(),
@@ -64,17 +69,17 @@ async function adasPage(t, { section, form, button = 'button[type="submit"]', ti
   const { call, page } = opened;
   page.on('dialog', (dialog) => dialog.accept('DELETE'));
 
-  await call(async ({ omega, section: own, recorders }, email, connections, linked) => {
+  await call(async ({ omega, section: own, recorders }, email, connections, stored) => {
     window.held = null;
     recorders.answerAccount(async () => {
       await window.held?.promise;
-      return { connections: { google: { 'sub-alpha': linked } } };
+      return stored;
     });
-    await own.init();
-    omega.auth.listen(({ user, saved, stale }, last) => { own.loadData?.(user, last, connections, saved, stale); });
     await omega.auth.signInWithEmailAndPassword(email, 'a-password');
     await omega.auth.getUser();
-  }, ADA, CONNECTIONS, LINKED);
+    await own.init();
+    omega.auth.listen(({ user, saved, stale }, last) => { own.loadData?.(user, last, connections, saved, stale); });
+  }, ADA, CONNECTIONS, { connections: { google: { 'sub-alpha': LINKED } }, ...(waits && WAITS) });
   await page.waitForSelector(`${form}[data-form-state="ready"]`, wait);
   for (const box of ticks) await page.$eval(box, ($box) => $box.click());
   const holds = () => call(({ omega }) => ({ page: omega.auth.user.email, session: omega.firebaseAuth.currentUser.email }));
@@ -147,6 +152,7 @@ describe('account-waiting-press', () => {
   for (const [what, { key, ...form }] of Object.entries({
     '"Connect Google"': { ...GOOGLE_FORM, button: CONNECT, isGoogleLinked: false, key: AUTH.handler },
     '"Disconnect Google"': { ...GOOGLE_FORM, button: DISCONNECT, key: UNLINK },
+    '"Keep my account"': { section: 'delete', waits: true, form: '#keep-account-form', button: 'button', key: 'DELETE /omega/user/deletion' },
   })) {
     test(`${what}, pressed once somebody else has signed in over the person on the page, changes no account, and the page says why before the next one is there`, async (t) => {
       const { requests, press, bobSignsIn, notices } = await adasPage(t, form);

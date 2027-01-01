@@ -1,6 +1,7 @@
 /**
- * How a price reads, in the browser and in a build. @omega.js/web's pages and its pricing
- * composer call these, and @omega.js/template-kit's `omega_price`, `omega_money` and
+ * How a price reads, in the browser and in a build. A page writes one with
+ * `omega.payment.formatPrice()` (payment.js), which answers with `moneyText`. @omega.js/web's
+ * pricing composer calls these, and @omega.js/template-kit's `omega_price`, `omega_money` and
  * `omega_currency_sign` filters answer with them. The two that write an amount are
  * @omega.js/config's one copy of each, where the config check writes a price too.
  * Every price takes the English form, whatever the visitor's language.

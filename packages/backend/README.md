@@ -280,7 +280,7 @@ omega.routes.run('routeName', { req, res }, {
 
 ### HTTP API (`omega_api`)
 
-The main API endpoint serves the framework's built-in routes and the MCP endpoint. Requests to `/omega/<route>` (hosting rewrite; `/omega_api/<route>` on the direct function URL) resolve to the framework's `routes/{name}/{method}.js` handlers with their matching schemas. A route of yours never rides it: it gets its own function and its own hosting rewrite, at its own path (see [Creating Custom Functions](#creating-custom-functions) above).
+The main API endpoint serves the framework's built-in routes and the MCP endpoint. Requests to `/omega/<route>` (hosting rewrite; `/omega_api/<route>` on the direct function URL) resolve to the framework's `routes/{name}/{method}.js` handlers with their matching schemas. A route of yours never rides it: it gets its own function and its own hosting rewrite, at its own path (see [Creating Custom Functions](#creating-custom-functions) above). A route your company shares with its brands does, at `/omega/company/<path>` ([backend code of a company](../../docs/manager/company.md#backend-code)).
 
 ```javascript
 // POST https://api.<yourdomain>/omega/user/token

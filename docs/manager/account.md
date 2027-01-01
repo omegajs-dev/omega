@@ -43,6 +43,7 @@ an account actually needs one: `OMEGA_ACCOUNT_PASSWORD__*` env var →
 `config/hooks/account/password.js` → a lazy `ACCOUNT_PASSWORD_SEED` derivation. A brand fully
 covered by env vars or hooks never grows a seed in its `.env`.
 
+- One made from the seed is made from the account's mail address and the registrable domain of `brand.url` too. So a path or a subdomain there changes no password, and another domain changes each.
 - An `OMEGA_ACCOUNT_PASSWORD__<EMAIL>` line has a row in the env schema that names no target, so no deploy sends it anywhere ([config.md](../shared/config.md#what-a-row-says-of-a-file-a-sign-in-or-a-permission)).
 
 ## Gotchas

@@ -102,6 +102,12 @@ describe('bookmark', () => {
     assert.deepStrictEqual(links.Live.map((l) => l.url), ['https://fixture.example', 'https://api.fixture.example']);
   });
 
+  test('bookmark: the Search Console links of a brand.url with a slash at its end name the bare domain', () => {
+    const { Search } = generateLinks({ brand: { id: 'p', url: 'https://example.com/' } });
+
+    assert.deepStrictEqual([...new Set(Search.map(({ url }) => new URL(url).searchParams.get('resource_id')))], ['sc-domain:example.com']);
+  });
+
   test('bookmark: groups with unmet inputs are absent', () => {
     const links = generateLinks({ brand: { id: 'bare', name: 'Bare' } }, []);
     assert.deepStrictEqual(links, {});

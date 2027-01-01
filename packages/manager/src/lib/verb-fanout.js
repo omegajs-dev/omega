@@ -25,6 +25,12 @@ const { PICKER_FLAG, assertPickerFlags, selectTargets, buildForwardedFlags } = r
 // Both spellings of the flag this fan-out consumes (see the header)
 const DRY_RUN_KEYS = ['dry-run', 'dryRun'];
 
+// What the walk prints and readFanout() reads back
+const DRY_RUN_MARK = ' (dry run)';
+const SUMMARY = 'summary';
+const PASSED = '✓';
+const FAILED = '✗';
+
 /**
  * Run one verb across the brand's targets.
  *
@@ -63,7 +69,7 @@ async function runVerbFanout(verb, options = {}, deps = {}) {
   const forwarded = buildForwardedFlags(options, DRY_RUN_KEYS);
   const dryRun = !!options.dryRun;
 
-  console.log(chalk.bold(`\nOMEGA brand ${verb}: ${path.basename(brandRoot)}${dryRun ? chalk.dim(' (dry run)') : ''} ${chalk.dim(`(${selected.map((entry) => entry.name).join(' → ')})`)}`));
+  console.log(chalk.bold(`\nOMEGA brand ${verb}: ${path.basename(brandRoot)}${dryRun ? chalk.dim(DRY_RUN_MARK) : ''} ${chalk.dim(`(${selected.map((entry) => entry.name).join(' → ')})`)}`));
 
   return walkTargets({ verb, selected, forwarded, dryRun, run, env });
 }
@@ -117,11 +123,11 @@ async function walkTargets({ verb, selected, forwarded, dryRun = false, run = ru
     summary.push({ name: entry.name, ok: result.success, detail: result.error });
   }
 
-  console.log(chalk.bold(`\n${upperFirst(verb)} summary`));
+  console.log(chalk.bold(`\n${upperFirst(verb)} ${SUMMARY}`));
   for (const entry of summary) {
     console.log(entry.ok
-      ? `  ${chalk.green('✓')} ${entry.name}`
-      : `  ${chalk.red('✗')} ${entry.name} ${chalk.dim(`(${entry.detail})`)}`);
+      ? `  ${chalk.green(PASSED)} ${entry.name}`
+      : `  ${chalk.red(FAILED)} ${entry.name} ${chalk.dim(`(${entry.detail})`)}`);
   }
 
   if (summary.some((entry) => !entry.ok)) {
@@ -129,4 +135,21 @@ async function walkTargets({ verb, selected, forwarded, dryRun = false, run = ru
   }
 }
 
-module.exports = { runVerbFanout, walkTargets };
+/**
+ * How a fan-out ended, read from its log at the brand root.
+ * @param {string} logText - The whole log, as the tee wrote it.
+ * @returns {{ dryRun: boolean, targets: Object<string, boolean>|null }} By target name, true for one
+ *   that passed. A target the walk skipped has no name there; null when the walk never got to its summary.
+ */
+function readFanout(logText) {
+  const lines = logText.split('\n');
+  const dryRun = lines.some((line) => line.startsWith('OMEGA brand ') && line.includes(`${DRY_RUN_MARK} (`));
+
+  const at = lines.findLastIndex((line) => new RegExp(`^\\S+ ${SUMMARY}$`).test(line));
+  if (at === -1) return { dryRun, targets: null };
+
+  const rows = lines.slice(at + 1).map((line) => new RegExp(`^ {2}(${PASSED}|${FAILED}) (\\S+)`).exec(line)).filter(Boolean);
+  return { dryRun, targets: Object.fromEntries(rows.map(([, mark, name]) => [name, mark === PASSED])) };
+}
+
+module.exports = { runVerbFanout, walkTargets, readFanout };

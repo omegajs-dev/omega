@@ -17,7 +17,7 @@ const chalk = require('chalk').default;
 const { input, checkbox, confirm } = require('@omega.js/devkit/prompt');
 const { readOrigin } = require('@omega.js/devkit/git-remote');
 const { missingMachineTools, machineToolLine } = require('@omega.js/devkit/machine-tools');
-const { TARGETS, TARGET_TYPE_ROWS, targetEntries, resolveCompany, deriveBundleIdPrefix, sourceRepo, repoDrift, getAtPath, deepMerge, defaultAddressReason } = require('@omega.js/config');
+const { TARGETS, TARGET_TYPE_ROWS, targetEntries, resolveCompany, deriveBundleIdPrefix, sourceRepo, repoDrift, getAtPath, deepMerge, defaultAddressReason, resolvedBrandHost } = require('@omega.js/config');
 
 const { DEFAULTS } = require('./config.js');
 const { resolveBrandRoot, loadBrand, toolTargets } = require('./lib/brand.js');
@@ -122,12 +122,10 @@ function deriveUrl(id) {
   return `https://${id.replace(/-/g, '')}.com`;
 }
 
-/** The support address on the brand's own host; '' on a default Pages host, which is no mail domain. */
+/** The support address on the brand's own host; '' for a url that holds none, and on a default Pages host, which is no mail domain. */
 function deriveEmail(url) {
-  if (defaultAddressReason(url)) return '';
-
-  const host = url.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-  return `support@${host}`;
+  const host = resolvedBrandHost({ url });
+  return host && !defaultAddressReason(url) ? `support@${host}` : '';
 }
 
 /**

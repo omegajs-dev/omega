@@ -57,6 +57,9 @@ async function startApi(t, answer = { ok: true }) {
 const IDENTITY = { uid: 'user-1', email: 'one@example.com', displayName: 'One', photoURL: 'https://example.com/one.png', emailVerified: true };
 const DOCUMENT = { subscription: { product: { id: 'premium' }, status: 'active' } };
 
+// What the brand sells, in euros: never the default currency, so a page that reads it is told from one that does not
+const PAYMENT = { currency: 'EUR', products: [{ id: 'pro', name: 'Pro', type: 'subscription', unitAmount: { monthly: 999 } }] };
+
 // Runs in a page with no Firebase, which starts with nobody: it starts with <person> in their place.
 const startsAs = (person, document) => {
   omega.auth._handleAuthStateChange = async () => { omega.auth.begin(person)({ document }); };
@@ -64,7 +67,7 @@ const startsAs = (person, document) => {
 
 describe('Omega in the real contexts: one instance per context, the context members, auth.user a User', { skip: chromeMissing(__dirname) }, () => {
   let extension;
-  before(async () => { extension = await omegaExtension(); });
+  before(async () => { extension = await omegaExtension({ payment: PAYMENT }); });
   after(() => extension?.close());
 
   test('each of the seven contexts is one instance of its named class, carrying its context, extension, logger and messenger', async (t) => {
@@ -103,6 +106,18 @@ describe('Omega in the real contexts: one instance per context, the context memb
     assert.deepStrictEqual(value, {
       baked: 'scratch', environment: 'production', production: true, api: 'https://api.playground.omegajs.dev', initialized: true, ready: true,
     });
+  });
+
+  test('a popup that has started writes a price in the brand\'s euros and finds a plan, both through omega.payment', async (t) => {
+    const api = await startApi(t);
+    const popup = await extension.openPage(t, 'popup');
+    const value = await popup.run(async (hosting) => {
+      window.OMEGA_BUILD_JSON.config.dev = { ports: { hosting } };
+      await omega.initialize();
+      return { price: omega.payment.formatPrice(999), plan: omega.payment.product('pro').name };
+    }, api.port);
+
+    assert.deepStrictEqual(value, { price: '€9.99', plan: 'Pro' });
   });
 
   test('background auth.user is a signed-out User until a page pushes its account, then plan reads from it', async (t) => {

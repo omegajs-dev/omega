@@ -40,7 +40,7 @@ npx omega auth:token <uid-or-email>                     # Mint a custom token + 
 
 ### `auth:delete`: an account ends through the backend
 
-- It sends `DELETE /omega/user`, as the account page does. So the account goes with everything stored for the person, and the person gets the mail ([personal-data.md](personal-data.md#the-deletion)).
+- It sends `DELETE /omega/user`, as the account page does, with the admin key. So the account goes at once, [with no wait](personal-data.md#the-wait), and with it everything stored for the person. The person gets the mail ([personal-data.md](personal-data.md#the-deletion)).
 - **An account that somebody can still be charged for is refused** in the backend's own words, with exit code 1 ([the checks](personal-data.md#when-an-account-may-end)).
 - **The backend has to answer**: the local one, or under `--production` the deployed one at the brand's API address, which takes `brand.url` in the config. `--url <address>` names another.
   - With no answer it prints `The backend at <address> does not answer. Start it with "npx omega dev", or name another with --url.` The line below says why, such as an address with no `http://`. The admin key is never on that line.

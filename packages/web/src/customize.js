@@ -289,4 +289,4 @@ function listCustomizable(options) {
   return out.sort((a, b) => a.url.localeCompare(b.url));
 }
 
-module.exports = { resolveCustomization, materialize, listCustomizable, normalizeUrl };
+module.exports = { resolveCustomization, materialize, listCustomizable, normalizeUrl, resolveLayoutFile, parseFrontmatter };

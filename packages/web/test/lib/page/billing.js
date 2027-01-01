@@ -22,11 +22,12 @@ for (const kind of ['modal', 'collapse']) {
 
 let account = null;
 
-/** Hand the section an account, the state before it and the brand's payment config, as the page does on an auth state. */
+/** Hand the section an account and the state before it, as the page does on an auth state, at a brand with this `payment` section. */
 export async function loadAccount(stored, payment) {
   const last = account && { user: account };
+  omega.config.payment = payment;
   account = signedIn(stored);
-  await billing.loadData(account, last, payment);
+  await billing.loadData(account, last);
 }
 
 /** Boot the section the way the page does: its controls wired, then the account. */

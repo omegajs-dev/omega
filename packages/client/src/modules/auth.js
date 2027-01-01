@@ -306,9 +306,7 @@ class Auth extends AccountHolder {
   // also reads, so a bar can never draw a limit the gate would not enforce.
   _resolveUsage(user) {
     const accountUsage = currentUsage(user);
-    const productId    = user.plan;
-    const products     = this.omega.config.payment?.products || [];
-    const product      = products.find(p => p.id === productId) || {};
+    const product      = this.omega.payment.product(user.plan) || {};
     const catalog      = this.omega.config.features || {};
 
     const usage = {};

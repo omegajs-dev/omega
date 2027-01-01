@@ -81,9 +81,9 @@ function brandConfig({ seo, content = [contentItem()], repo = { provider: 'githu
 }
 
 /** The exact file contents the template generates for an item. */
-function templateContents(item, owner = item.owner) {
+function templateContents(item, owner = item.owner, brand = BRAND) {
   const template = loadTemplate(item.template || 'developer-tool');
-  const data = { ...item, owner, brand: structuredClone(BRAND) };
+  const data = { ...item, owner, brand: structuredClone(brand) };
   const map = {};
   for (const file of template.files) {
     map[file.path] = file.generate ? file.generate(data) : file.content;
@@ -265,6 +265,19 @@ describe('seo', () => {
     assert.match(readme, /api\.star-history\.com\/svg\?repos=fixture-org\/fixture-tool/);
     assert.match(readme, /git clone https:\/\/github\.com\/fixture-org\/fixture-tool\.git/);
   });
+
+  // The badge service ends a part of the badge at a single dash, and answers 404 for a path in it
+  for (const [url, badge] of [
+    ['https://my-brand.com', 'Website-my--brand.com-blue'],
+    ['https://acme.github.io/acme-web', 'Website-acme.github.io-blue'],
+  ]) {
+    test(`seo: the README's website badge of a brand at ${url} is ${badge}`, () => {
+      const item = contentItem();
+      const readme = templateContents(item, item.owner, { ...BRAND, url })['README.md'];
+
+      assert.deepStrictEqual(readme.match(/(?<=img\.shields\.io\/badge\/)Website[^?]*/g), [badge]);
+    });
+  }
 
   test('seo: the package.json generator derives name, keywords, and homepage', () => {
     const pkg = JSON.parse(templateContents(contentItem())['package.json']);

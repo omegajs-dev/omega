@@ -16,6 +16,7 @@ import { formatTimeAgo, setStatValue, setStatSubValue } from '__main_assets__/js
 import { resolveSubscription } from '@omega.js/client/modules/subscription.js';
 import { upperFirst } from '@omega.js/client/modules/text-case.js';
 import omega from '@omega.js/web/runtime';
+import { whatHappensTo } from '__main_assets__/js/libs/auth/delete-account.js';
 import { providerName } from '__main_assets__/js/libs/auth/provider-name.js';
 import { closeWhenEmptied } from '__main_assets__/js/libs/form-dialog.js';
 import { newestOnly, newestOpening } from '__main_assets__/js/libs/newest-only.js';
@@ -462,12 +463,24 @@ async function toggleDisabled(row) {
 }
 
 async function deleteUser(uid, email) {
-  if (!confirm(`Delete user ${email} (${uid})?\n\nThis will permanently delete their account and cannot be undone.`)) {
+  // An admin's own account ends as anybody's own does
+  const { user } = omega.auth;
+  const question = uid === user.uid
+    ? `Delete your own account ${email}?\n\n${whatHappensTo(user)}`
+    : `Delete user ${email} (${uid})?\n\nThis will permanently delete their account and cannot be undone.`;
+
+  if (!confirm(question)) {
     return;
   }
 
   try {
-    await requestDelete(uid);
+    const { waiting } = await requestDelete(uid);
+
+    // It is there still, and so is its row
+    if (waiting) {
+      omega.utilities.showNotification('Your account waits to be deleted. You can keep it on your account page.', 'success');
+      return;
+    }
 
     const hasMore = !!nextCursor;
 

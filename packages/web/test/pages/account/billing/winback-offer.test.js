@@ -298,7 +298,7 @@ describe('billing-winback-offer', () => {
   test('at a brand that sells in euros, somebody on a dollar plan is never pitched a flat sum of euros, and is pitched a percentage', async () => {
     const pitched = async (offer) => {
       const payment = { ...paymentConfig(offer), currency: 'EUR' };
-      const { state } = await (await billingPage(paidAccount(), { payment, config: { payment } })).flow();
+      const { state } = await (await billingPage(paidAccount(), { payment })).flow();
       return state.winbackOffer.show;
     };
 

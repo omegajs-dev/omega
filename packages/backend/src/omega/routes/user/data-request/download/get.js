@@ -1,7 +1,7 @@
 // firebase-admin's own `firestore` has no FieldValue on it: it comes from the module
 import { FieldValue } from 'firebase-admin/firestore';
-import { mailName } from '../../../../libraries/email/constants.js';
 import { copyFile, fileLink } from '../../../../libraries/person/files.js';
+import { greetingOf, sendEmail } from '../../../../libraries/person/send-email.js';
 import { latestRequest } from '../_latest.js';
 
 const NOT_AVAILABLE = 'This download is no longer available. Please submit a new request.';
@@ -68,26 +68,16 @@ export default async ({ ctx, omega, user }) => {
  * Send data download confirmation email. It never rejects: the data goes out without its mail.
  */
 function sendDownloadEmail(ctx, user, requestId, downloads) {
-  const mailer = ctx.email;
   const uid = user.auth.uid;
-  const firstName = mailName(user.personal?.name?.first);
-  const greeting = firstName ? `Hey ${firstName}, your` : 'Your';
   const downloadDate = ctx.meta.startTime.timestamp;
 
-  return mailer.send({
+  return sendEmail(ctx, 'sendDownloadEmail', user, {
     to: user,
-    sender: 'account',
     categories: ['account/data-request-download'],
     subject: `Your data has been downloaded #${requestId}`,
-    template: 'card',
-    copy: true,
-    data: {
-      email: {
-        preview: `Your personal data export was downloaded on ${downloadDate}.`,
-      },
-      content: {
-        title: 'Data Download Confirmation',
-        message: `${greeting} personal data export has been successfully downloaded.
+    preview: `Your personal data export was downloaded on ${downloadDate}.`,
+    title: 'Data Download Confirmation',
+    message: `${greetingOf(user)} personal data export has been successfully downloaded.
 
 **Download details:**
 
@@ -97,13 +87,5 @@ function sendDownloadEmail(ctx, user, requestId, downloads) {
 - **Account UID:** ${uid}
 
 If you did not initiate this download, please secure your account immediately and contact us by replying to this email.`,
-      },
-    },
-  })
-    .then((result) => {
-      ctx.log(`sendDownloadEmail(): Success, status=${result.status}`);
-    })
-    .catch((e) => {
-      ctx.error(`sendDownloadEmail(): Failed: ${e.message}`);
-    });
+  });
 }

@@ -1,6 +1,7 @@
 /**
  * The backend consumer build step: `dist/` is GENERATED, staged fresh from the
- * authored target tree. What lands there: docs/backend/build-system.md.
+ * authored target tree, with the backend code its company shares (company-code.js).
+ * What lands there: docs/backend/build-system.md.
  *
  * Config and .env are composed HERE, because the deployed runtime cannot walk up
  * past the upload boundary to the brand root. Every call builds the whole tree in
@@ -12,7 +13,7 @@
 const fs = require('fs');
 const path = require('path');
 const jetpack = require('fs-jetpack');
-const { composeTargetConfig, composeTargetEnv, artifactEnvValues, missingEnvKeys, serializeEnv, envLevelFiles, findBrandRoot, resolveCompanyRoot, heldFolder, envLayerFiles, ENV_ENVIRONMENTS, nodeVersions } = require('@omega.js/config');
+const { composeTargetConfig, composeTargetEnv, artifactEnvValues, missingEnvKeys, serializeEnv, envLevelFiles, findBrandRoot, resolveCompanyRoot, heldFolder, envLayerFiles, ENV_ENVIRONMENTS, COMPANY_CODE_FOLDERS, nodeVersions } = require('@omega.js/config');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
 const { derivePushKeys } = require('@omega.js/devkit/push-keys');
 const { refusal } = require('@omega.js/devkit/scaffold-guard');
@@ -21,6 +22,8 @@ const { mirrorFiles, readFiles } = require('@omega.js/devkit/mirror-files');
 const { isInside, shownPath } = require('@omega.js/devkit/typed-path');
 const { watchFiles } = require('@omega.js/devkit/watch');
 const { resolveServiceAccountPath, SERVICE_ACCOUNT_FILE } = require('@omega.js/devkit/service-account');
+const { companySource, stageCompanyCode, assertCompanyPackages } = require('./company-code');
+const { copyIntoStage } = require('./copy-into-stage');
 const { compileFirestoreRules, COMPILED_RULES_FILE, BRAND_RULES_FILE } = require('./compile-rules');
 const { isCustomProject } = require('./project-type');
 const { TEMP_DIR_NAME } = require('../../test/utils/stack-file');
@@ -164,17 +167,6 @@ function replaceStage(distDir, stageDir) {
 }
 
 /**
- * Copy a file or folder of the target into the stage, a link as what it leads to: from there its own
- * path would lead elsewhere.
- * @param {string} from - What to copy.
- * @param {string} to - Where it goes.
- * @param {function(string): boolean} [filter] - Asked of each path, whether it goes along (default: all).
- */
-function copyIntoStage(from, to, filter = () => true) {
-  fs.cpSync(from, to, { recursive: true, dereference: true, filter });
-}
-
-/**
  * Build the whole staged tree.
  * @param {string} stageDir - The empty folder it goes into.
  * @param {object} context - `srcDir`, `targetPackage`, `env` and `log` of the stage, and its `options`.
@@ -232,6 +224,18 @@ function buildStage(stageDir, { srcDir, targetPackage, options, env, log }) {
   };
   writeJson(path.join(stageDir, 'package.json'), manifest);
   staged.push('package.json (derived)');
+
+  // ─── The company's backend code: each file the brand has none of ─────────
+  //     After the manifest, which says what packages those files may load.
+  const companySrc = companySource(projectDir, { env });
+  const companyFiles = companySrc ? stageCompanyCode({ stageDir, srcDir, companySrc }) : [];
+  if (companyFiles.length > 0) {
+    assertCompanyPackages({ projectDir, stageDir, companySrc, files: companyFiles });
+    // Said on both ways a stage talks: `omega build` prints the steps, every other verb the log
+    const took = `Took ${companyFiles.length} files of the company from ${companySrc}`;
+    staged.push(took);
+    log(took);
+  }
 
   // ─── Composed config → the runtime's own view ────────────────────────────
   jetpack.write(
@@ -311,10 +315,13 @@ function watchAndStage({ projectDir, environment, since, log = () => {}, env = p
   const brandRoot = findBrandRoot(projectDir);
   // A standalone project names its company in its own config, as the loader reads it
   const companyRoot = resolveCompanyRoot(brandRoot || projectDir, { env });
+  const companySrc = companySource(projectDir, { env });
 
   // Each input, with the name a re-stage's line gives it
   const inputs = [
     [path.join(projectDir, 'src'), 'src'],
+    // The company's code, each folder by its name, so one that is made later is seen too
+    ...(companySrc ? COMPANY_CODE_FOLDERS.map((folder) => [path.join(companySrc, folder), 'company src']) : []),
     // Target-root inputs by NAME (never react to dist/ or log churn). All three `.env.<environment>`
     // overlays are in, since one watch serves every lane and a re-stage is idempotent.
     ...['package.json', SERVICE_ACCOUNT_FILE, BRAND_RULES_FILE, ...ENV_ENVIRONMENTS.flatMap((lane) => envLayerFiles(ENV_FILE, lane))]

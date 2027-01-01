@@ -10,7 +10,7 @@
  * Operations, keys and gotchas: docs/manager/payment.md.
  */
 const chalk = require('chalk').default;
-const { paymentProvider, takesCurrency } = require('@omega.js/config');
+const { paymentProvider, takesCurrency, resolvedBrandHost } = require('@omega.js/config');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 
 const { serviceInputSpec } = require('../../config.js');
@@ -47,8 +47,8 @@ module.exports.run = createServiceRunner({
   setup: async (context) => {
     const payment = context.brandConfig.payment || {};
 
-    const url = (context.brandConfig.brand?.url || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
-    if (!url) {
+    const domain = resolvedBrandHost(context.brandConfig);
+    if (!domain) {
       return { skip: true, reason: 'no brand.url configured' };
     }
 
@@ -155,7 +155,7 @@ module.exports.run = createServiceRunner({
       stripeApi,
       paypalApi,
       chargebeeApi,
-      domain: url,
+      domain,
       serviceData,
       operations,
     };

@@ -9,7 +9,7 @@
  */
 
 const path = require('node:path');
-const { envSchemaEntry, heldFolder } = require('@omega.js/config');
+const { envSchemaEntry, heldFolder, COMPANY_CODE_FOLDERS } = require('@omega.js/config');
 const { ENV_FILE } = require('@omega.js/devkit/env-file');
 
 // The .env stub is the marker template with NO values: the one template the
@@ -122,6 +122,10 @@ relative path wins over the one here, and one the brand lacks resolves from here
   keep one here only when the brands share it.
 - \`themes/<id>/\`: a shared website theme, won whole: a brand's own folder of that
   id stands in for it.
+- \`targets/backend/src/\`: backend code every brand's backend runs as its own, in
+  \`${COMPANY_CODE_FOLDERS.join('/`, `')}/\`; nothing else there is read. \`backend\` is
+  the target's name in the brand. A route answers at \`/omega/company/<path>\` on each
+  brand, and a brand's own file at the same path wins.
 - \`config/hooks/<point>.js\`: company-wide owner hooks (the brand's own wins).
 - \`config/chatsy.md\` and \`config/replyify.md\`: what the support chat and the support
   mailbox know of the company, for a brand that holds none of its own.

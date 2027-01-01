@@ -11,6 +11,7 @@ const { describe, test, SPAWN_TIMEOUT } = require('@omega.js/backend/test');
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { COLLECTION } = require('@omega.js/client/modules/abandoned-cart.js');
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
+const { answerSessions } = require('../lib/_deletion-lane.js');
 const { ownFirestore } = require('../lib/_own-firestore.js');
 const { ownMailer } = require('../lib/_own-omega.js');
 const { CONFIG, trialCandidate } = require('../lib/_webhook-harness.js');
@@ -56,6 +57,9 @@ const paypalPlan = (uid) => accountOf(uid, {
   },
 });
 
+/** Somebody who asked for the deletion of their account, its 14 days over. */
+const waitingDeletion = (uid) => accountOf(uid, { owner: uid, flags: { signupProcessed: true }, deletion: { asked: stamp(now() - (15 * DAY)), held: null } });
+
 // Each job, the records that have it do something for both, and how many mails that is
 const JOBS = {
   'two data requests, one whose copy is started and one that is over': { job: 'daily/data-requests', docs: { ...accountOf(ADA), ...dataRequest(ADA, 'pending', 15), ...dataRequest(GRACE, 'completed', 46) } },
@@ -63,10 +67,13 @@ const JOBS = {
   'two unfinished carts': { job: 'frequent/abandoned-carts', docs: { ...cart(ADA), ...cart(GRACE) }, mails: 2 },
   'two ended trials': { job: 'daily/trial-lapse-sweep', docs: { ...trial(ADA), ...trial(GRACE) } },
   'two ended PayPal plans': { job: 'daily/expire-paypal-cancellations', docs: { ...paypalPlan(ADA), ...paypalPlan(GRACE) }, mails: 2 },
+  'two accounts that have waited to be deleted': { job: 'daily/waiting-deletions', docs: { ...waitingDeletion(ADA), ...waitingDeletion(GRACE) }, mails: 2 },
 };
 
 /** One run of a job over `docs`, waited for until its mails are made: every line it wrote. */
 async function run(t, { job, docs, mails = 0 }) {
+  // An account that ends has its sessions ended by the run's own backend, which knows neither of the two
+  answerSessions(t);
   const { projectId, admin } = await ownFirestore({ docs, authUids: [ADA, GRACE] });
   const cloud = { provider: 'firebase', config: { projectId, storageBucket: admin.storage().bucket().name } };
   const { omega, ctx, calls, sent, statuses } = ownMailer({ config: { ...CONFIG, cloud }, admin });

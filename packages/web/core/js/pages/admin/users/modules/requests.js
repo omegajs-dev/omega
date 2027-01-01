@@ -40,7 +40,8 @@ export function requestCancel(uid) {
 /**
  * Delete somebody's account.
  * @param {string} uid
- * @returns {Promise<object>} settles once the account is gone
+ * @returns {Promise<{ waiting: boolean|undefined }>} settles once the account is gone. With
+ *   `waiting` it is the admin's own, which waits to be deleted as anybody's own does
  */
 export function requestDelete(uid) {
   return omega.request(`/omega/user`, {

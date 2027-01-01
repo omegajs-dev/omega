@@ -36,24 +36,19 @@ const logger = new Logger('deploy');
 // this lane writes the CNAME file the push publishes, and the two claiming
 // different domains for one site is the bug that pairing them prevents.
 const { pagesHost, pagesAddress, brandHost, repoMissing } = require('@omega.js/config');
+const { resolvedBrandHost, resolvedBrandPath } = require('@omega.js/config/brand-host');
 
 /**
- * The URL this deploy PUBLISHES to, split where the host ends. Parsed by hand,
- * not through `new URL()`: the value may arrive without a scheme.
+ * The address this deploy PUBLISHES to, as resolvedBrandHost and resolvedBrandPath take one.
  * The top-level `url` answers first because it is THIS target's own url, so a
  * `targets/admin` deploy never publishes over the main site; `brand.url` is the
  * fallback for a brand running one web target.
  *
  * @param {object} config - Composed omega config (brand + local layers).
- * @returns {{ host: string, path: string }} '' each when no URL is known.
+ * @returns {{ url: string|undefined }}
  */
-function brandUrlParts(config) {
-  const value = String(config.url || config.brand?.url || '').replace(/^https?:\/\//, '');
-  const slash = value.indexOf('/');
-
-  return slash === -1
-    ? { host: value, path: '' }
-    : { host: value.slice(0, slash), path: value.slice(slash) };
+function publishAddress(config) {
+  return { url: config.url || config.brand?.url };
 }
 
 /**
@@ -108,7 +103,7 @@ function deployPathPrefix(config, { env = process.env, cwd = process.cwd() } = {
   // IS the base path, so the Pages address the loader fills an unset brand.url
   // with mounts where the website repo does. A bare Pages host names no
   // project and falls through to the slug.
-  const fromBrandUrl = resolvePathPrefix(brandUrlParts(config).path);
+  const fromBrandUrl = resolvePathPrefix(resolvedBrandPath(publishAddress(config)));
   if (fromBrandUrl) return `${fromBrandUrl}/`;
 
   // ONE repo resolution with the direct plan: the address a plan publishes to
@@ -191,14 +186,13 @@ function buildDirectPlan(config, options) {
   }
 
   const { owner, slug: repo } = website;
-  const brandUrl = brandUrlParts(config);
   const cname = pagesHost(config, targetName(cwd));
   const pathPrefix = deployPathPrefix(config, { env, cwd });
   // A project site serves under the SAME base path the build mounts every URL
   // under, so the two can never drift apart (one derivation sets both). Its host comes
   // from brand.url when that names the Pages address, else from the Pages
   // address the loader fills an unset brand.url with, never a second spelling.
-  const projectHost = brandUrl.host || brandHost(pagesAddress(config, targetName(cwd)));
+  const projectHost = resolvedBrandHost(publishAddress(config)) || brandHost(pagesAddress(config, targetName(cwd)));
   const url = cname ? `https://${cname}` : `https://${projectHost}${pathPrefix}`;
 
   return {

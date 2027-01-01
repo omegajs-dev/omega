@@ -245,6 +245,7 @@ omega.auth;           // Firebase Auth wrapper (omega.auth.user is the current U
 omega.bindings;       // Data binding system
 omega.firestore;      // Firestore wrapper
 omega.jobs;           // Background jobs of the backend: watch(), writeOut(), follow()
+omega.payment;        // The brand's prices and plans: currency, products, product(), unitAmount(), formatPrice()
 omega.notifications;  // Push notifications
 omega.serviceWorker;  // Service worker management
 omega.sentry;         // Error tracking
@@ -882,6 +883,7 @@ import { Omega } from '@omega.js/client';
 - `@omega.js/client/modules/bindings.js` - Bindings class (constructed with the instance)
 - `@omega.js/client/modules/firestore.js` - Firestore class (constructed with the instance)
 - `@omega.js/client/modules/jobs.js` - Jobs class (constructed with the instance)
+- `@omega.js/client/modules/payment.js` - Payment class (constructed with the instance)
 - `@omega.js/client/modules/notifications.js` - Notifications class (constructed with the instance)
 - `@omega.js/client/modules/service-worker.js` - ServiceWorker class (constructed with the instance)
 - `@omega.js/client/modules/sentry.js` - Sentry class (constructed with the instance)

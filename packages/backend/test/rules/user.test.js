@@ -4,7 +4,7 @@
  * Rules being tested:
  * - Users can read, create and update their own document (non-protected fields only)
  * - Users cannot read/write other users' documents
- * - Protected fields (owner, auth, connections, roles, flags, subscription, affiliate, api, metadata, activity, usage, owns, consent, trackingConsent, attribution, verifications) cannot be written by users
+ * - Protected fields (owner, auth, connections, roles, flags, subscription, affiliate, api, metadata, activity, usage, owns, consent, trackingConsent, attribution, verifications, deletion) cannot be written by users
  * - Neither can a key that would shadow one of User's derived members (plan, profile, ...)
  * - An admin reads every document and changes a brand's own fields, but no protected field, and deletes no user document
  *
@@ -352,6 +352,24 @@ describe('Firestore security rules for user documents', () => {
     await rules.expectSuccess(doc.update({ 'personal.name.first': 'Rules' }));
   });
 
+  // Test 11.12: the backend alone has an account wait to be deleted, and ends that wait: asking does more
+  // than the mark, and a browser that took it out would keep an account whose deletion has begun
+  test('user-cannot-ask-for-a-deletion-by-writing-it-nor-take-one-back', async () => {
+    const { rules, firestore } = await emulator();
+    const uid = '_test-rules-deletion';
+    const own = { owner: uid, auth: { uid, email: '_test.rules-deletion@example.com' } };
+    const asked = { timestamp: '2026-01-05T12:00:00.000Z', timestampUNIX: 1767614400 };
+    const doc = rules.asUser(uid).doc(`users/${uid}`);
+
+    await firestore.set(`users/${uid}`, own);
+    await rules.expectFailure(doc.update({ deletion: { asked, held: null } }));
+
+    await firestore.set(`users/${uid}`, { ...own, deletion: { asked, held: null } });
+    await rules.expectFailure(doc.update({ 'deletion.asked.timestampUNIX': 0 }));
+    await rules.expectFailure(doc.set(own));
+    await rules.expectSuccess(doc.update({ 'personal.name.first': 'Rules' }));
+  });
+
   // Test 12: User cannot write to another user's document
   test('user-cannot-write-other-doc', async () => {
     const { accounts, rules } = await emulator();
@@ -436,7 +454,7 @@ describe('Firestore security rules for user documents', () => {
     const db = rules.asAccount('admin');
 
     for (const path of [await recordOf('fields'), `users/${accounts.admin.uid}`]) {
-      for (const field of ['roles', 'subscription', 'usage']) {
+      for (const field of ['roles', 'subscription', 'usage', 'deletion']) {
         await rules.expectFailure(db.doc(path).set({ [field]: { byTheRulesSuite: true } }, { merge: true }));
       }
     }

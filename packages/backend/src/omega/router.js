@@ -1,11 +1,11 @@
 /**
  * The router: an incoming request's URL to a route path, and a route path to
- * what serves it (the MCP endpoint, else a framework route). `omega_api` and
- * `/omega/*` are the framework's own: a consumer route rides its own Cloud
- * Function and hosting rewrite (`omega.routes.run()`), never this dispatch.
+ * what serves it (the MCP endpoint, a route of the brand's company under
+ * `/omega/company/*`, else a framework route). A consumer route rides its own
+ * Cloud Function and hosting rewrite (`omega.routes.run()`), never this dispatch.
  */
 const pipeline = require('./pipeline.js');
-const { FRAMEWORK_ROUTES_DIR, FRAMEWORK_SCHEMAS_DIR, resolveRoutePath } = require('./framework-dirs.js');
+const { FRAMEWORK_ROUTES_DIR, FRAMEWORK_SCHEMAS_DIR, resolveRoutePath, companyRouteOf } = require('./framework-dirs.js');
 const { sendJson } = require('../mcp/utils.js');
 
 /**
@@ -45,7 +45,8 @@ function resolveMcpRoutePath(routePath) {
 /**
  * Serve one `omega_api` request: the MCP endpoint bypasses the pipeline, all but
  * its check of the address, and speaks its protocol directly; everything else runs
- * the pipeline against the framework's route of that name.
+ * the pipeline, against the staged route a company's address names, else against the
+ * framework's route of that name.
  * @param {object} omega - the Omega instance.
  * @param {object} req - the request.
  * @param {object} res - the response.
@@ -84,6 +85,13 @@ function dispatch(omega, req, res) {
         sendJson(res, code, { jsonrpc: '2.0', error: { code: -32603, message: error.message } });
       }
     });
+  }
+
+  const companyRoute = companyRouteOf(routePath, omega.cwd);
+
+  // No options: the folders and the settings are those a brand's own route has by default
+  if (companyRoute) {
+    return pipeline.run(omega, companyRoute, req, res);
   }
 
   return pipeline.run(omega, routePath, req, res, {

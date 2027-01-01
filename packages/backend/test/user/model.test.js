@@ -356,7 +356,7 @@ describe('User() schema resolver', () => {
   test('all-top-level-keys-present', async () => {
     const user = createUser({});
     const expectedKeys = [
-      'owner', 'auth', 'subscription', 'roles', 'flags', 'affiliate',
+      'owner', 'auth', 'subscription', 'roles', 'flags', 'affiliate', 'deletion',
       'activity', 'api', 'owns', 'usage', 'personal', 'connections', 'attribution', 'trackingConsent', 'consent', 'metadata',
     ];
 
@@ -368,13 +368,19 @@ describe('User() schema resolver', () => {
   test('no-extra-top-level-keys', async () => {
     const user = createUser({});
     const expectedKeys = [
-      'owner', 'auth', 'subscription', 'roles', 'flags', 'affiliate',
+      'owner', 'auth', 'subscription', 'roles', 'flags', 'affiliate', 'deletion',
       'activity', 'api', 'owns', 'usage', 'personal', 'connections', 'attribution', 'trackingConsent', 'consent', 'metadata',
     ];
 
     for (const key of Object.keys(user)) {
       assert.ok(expectedKeys.includes(key), `Unexpected top-level key "${key}"`);
     }
+  });
+
+  test('an-account-that-asked-for-no-deletion-waits-for-none', async () => {
+    const { asked, held } = createUser({ auth: { uid: 'ada' } }).deletion;
+
+    assert.deepStrictEqual({ since: asked.timestampUNIX, held }, { since: 0, held: null });
   });
 
   // ─── Consent (legal + marketing) ───

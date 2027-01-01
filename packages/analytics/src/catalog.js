@@ -542,8 +542,9 @@ const CATALOG = {
     },
   },
 
-  // What a person did on /agree, counted once it is done: `agree`, `sign_out` or `delete`.
-  // Neither ad platform defines one of the three, and none is an ad signal.
+  // What a person did on /agree, counted once it is done: `agree`, `sign_out` or `delete`. A
+  // deletion counts as it is asked for: most accounts wait then. Neither ad platform defines
+  // one of the three, and none is an ad signal.
   user_terms_action: {
     params: ['action'],
     placement: 'client',

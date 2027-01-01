@@ -9,9 +9,9 @@
 
 ### The copy
 
-- **A person asks for it on the account page, under "Request your data".** It is ready after 14 days, and the page offers it for 30 days: one button, one JSON file, `my-data-<YYYY-MM-DD>.json`.
-- One request can wait at a time, and a new one can be made 30 days after the last. One that still waits can be withdrawn.
-- omega mails the person when a copy is asked for, withdrawn or fetched. It sends no mail when the copy is ready: the first mail and the page say to come back.
+- **A person asks for it on the account page, under "Request your data".** omega makes it after 14 days, and the page offers it for 30 days: one button, one JSON file, `my-data-<YYYY-MM-DD>.json`.
+- One request can wait at a time, and a new one can be made 30 days after the last. One that still waits can be withdrawn, and [asking for the deletion](#the-wait) of the account cancels it.
+- omega mails the person when a copy is asked for, ready, withdrawn or fetched. No mail holds the data or a link to the file.
 - The copy holds the data as it was when it was made, not as it is at the click.
 
 | In the file | What it is |
@@ -29,9 +29,9 @@
 
 ### The deletion
 
-- A person deletes their account on the account page or on `/agree`. An admin does it with `DELETE /omega/user` and a `uid`, and `npx omega auth:delete` sends the same request.
+- A person asks for it on the account page or on `/agree`, and **their account then [waits 14 days](#the-wait)**. An admin ends somebody else's at once with `DELETE /omega/user` and a `uid`, and `npx omega auth:delete` sends the same request.
 - **An account ends on the backend alone, and only when nobody can still charge its person** ([the checks](#when-an-account-may-end)).
-- **The sign-in goes at once, and the rest right after it.** For most accounts that takes seconds. About 65 minutes later omega [looks a second time](#its-two-looks). The mail, the account page and the privacy page say "up to two hours".
+- **Once it ends, the sign-in goes at once, and the rest right after it.** For most accounts that takes seconds. About 65 minutes later omega [looks a second time](#its-two-looks).
 
 | What | What becomes of it |
 |---|---|
@@ -42,14 +42,77 @@
 | The list of whoever brought the person | Their entry stays with its date, so the count does too. The id goes |
 | The logs of [the mailing list prune](marketing-campaigns.md#contact-pruning) | Their address goes |
 
-- **The confirmation mail follows the brand's own rules**: its line on payments stands only while a payment collection is kept, and its line on what somebody else needs only while another one is. The account page and the privacy page name both, whatever the config says.
+- **The mails of a deletion follow the brand's own rules**: their line on payments stands only while a payment collection is kept, and their line on what somebody else needs only while another one is. The account page and the privacy page name both, whatever the config says.
 - **What a deletion does not reach**:
   - a backup made before, and what a service outside the project holds;
   - a brand's own trees in the Realtime Database. Its [`on-delete` hook](auth-hooks.md) removes those;
   - an id in a free text or a map of a brand's own. The search looks in `owner`, `seller` and `members`;
   - a mail that went to several people at once, or that a brand sent to a bare address. Its record in `emails` belongs to nobody, so it stays;
   - a payment that comes in for the account afterwards and names no order. [Its record keeps the account's id](payment-system.md#a-payment-never-creates-a-user-doc) and an alarm goes out, since money came in and a person has to look at it.
-- **A [custom-server backend](index.md#custom-server-mode--projecttype-custom-584) deletes the sign-in alone, and makes no copy.** It has no triggers and no schedules.
+- **A [custom-server backend](index.md#custom-server-mode--projecttype-custom-584) deletes the sign-in alone, at once, and makes no copy.** It has no triggers and no schedules. The pages speak of a wait all the same.
+
+### The wait
+
+- **Whoever deletes their own account has 14 days to take it back.** The request stands on their record as `deletion`, and the account works as before.
+
+| Who deletes | What happens |
+|---|---|
+| A person their own account, an admin's own too: on the account page, on `/agree` or with their API key | It waits 14 days |
+| A person whose sign-up was never finished: on `/agree`, or after a sign-in with Google by accident | It goes at once, with no mail |
+| An admin somebody else's, the admin key, `npx omega auth:delete` | It goes at once |
+| Anybody whose sign-in is gone already | It goes at once, since nobody could keep it |
+
+- [The checks](#when-an-account-may-end) come first, so nobody who still pays begins to wait.
+
+#### Asking, and keeping the account
+
+- **`DELETE /omega/user` answers `{ success: true, waiting: true }` for an account that waits**, and `{ success: true }` for one that is gone. No answer says when.
+  - It writes when the person asked, cancels every data request of theirs that is still open, and mails them. The first two are one step: both are there, or neither is.
+  - Asking twice changes nothing: one mail, and the days count from the first time.
+  - A data request whose half-made file cannot be deleted refuses it with a 500, and nothing has changed.
+- A copy that is ready stays, and can be downloaded until the account goes. A new request is a 409 during the wait.
+- **`DELETE /omega/user/deletion` takes the request back.** That is the button "Keep my account".
+  - It works for the caller alone and ignores a `uid`, so an admin cannot keep somebody else's account with it.
+  - It is a success where nothing waited too, and a 409 once the account is being deleted. It sends no mail.
+  - It brings no data request back. The person can ask for a new one at once.
+- Somebody who is turned off meanwhile is deleted all the same.
+
+#### The night it runs
+
+- The nightly job at midnight UTC takes each account whose days are over, the oldest first, and asks the checks anew:
+
+| What it finds | What it does |
+|---|---|
+| Nothing stands in the way | [The account ends](#how-the-deletion-runs), and the person gets the mail |
+| A plan runs, or a checkout can still be paid | The account stays. `deletion.held` holds the sentence, and the page shows it. The first such night sends a mail |
+| It was held, and nothing stands in the way now | A new wait of 14 days begins, with the first mail again |
+| The payment service does not answer | Nothing changes, and the next night asks again. omega [reports](../shared/monitoring.md) the error, with what the service said |
+
+- So somebody whose plan held the deletion for a year is not deleted the night after they cancel it.
+- **"Keep my account" wins until the deletion starts**, during the night's checks too. The person stays signed in everywhere then.
+  - Somebody who keeps the account and asks once more during those checks begins a new wait.
+- One that fails stops no other. The night has five minutes for all of its jobs, so what is left goes the next night.
+- No page of the admin lists who waits. `brand.contact.email` gets a copy of the first mail, and `brand.contact.carbonCopy` too where it is set. It holds the reason the person gave.
+  - That mail's record in `emails` holds the reason too, and goes with the account. The person's own record does not hold it.
+
+#### What a person is told of it
+
+- **No page, no mail and no answer names the 14 days, or a day.** They say `This can take up to the longest time the law allows.` A named day is a promise, and a deletion that is held would break it. Write it so in a text of your own.
+- That holds for a data request and for a deletion. The 30 days a copy can be downloaded stay on the page.
+- The number stands once in the code, `REQUEST_WAIT_DAYS` in [each-due.js](../../packages/backend/src/omega/events/cron/helpers/each-due.js), for both nightly jobs.
+
+| Mail | When it goes out |
+|---|---|
+| `account/data-request` | A copy is asked for |
+| `account/data-request-ready` | The copy is ready. It leads to the account page |
+| `account/data-request-download` | The person asked for the link to it |
+| `account/data-request-cancelled` | The person withdrew the request by hand, never beside a deletion |
+| `account/delete-request` | The wait begins. It says how to keep the account, what goes and what stays, which data request is cancelled, and what to do if it was somebody else |
+| `account/delete-held` | The first night that something holds the deletion, with the sentence that says what |
+| `account/delete` | The account is gone. No copy of it is kept in `emails` |
+
+- A mail that fails stops nothing: the log says why. An account with no address gets none.
+- The privacy page also says that a person in Europe can lodge a complaint with their local data protection authority.
 
 ### When an account may end
 
@@ -78,12 +141,13 @@
 
 | Code | The person reads | An admin reads |
 |---|---|---|
-| `plan-running` | `Your plan <name> is still being charged. Cancel it on your billing page first, then delete the account. If it is not there, contact us.` | The payment service, the plan and its number there, and "Cancel plan" as the way out |
-| `checkout-open` | `A checkout you opened can still be paid until <time>. Try again after that.` | The same, with the payment service |
+| `plan-running` | `Your plan <name> is still being charged. Cancel it on your billing page, then your account can be deleted. If it is not there, contact us.` | The payment service, the plan and its number there, and "Cancel plan" as the way out |
+| `checkout-open` | `A checkout you opened can still be paid until <time>. Your account can be deleted after that.` | The time and the payment service, and to try again after it |
 
 | Who asks | Where | What is asked |
 |---|---|---|
 | The person, on the account page or `/agree` | `DELETE /omega/user` | The whole list |
+| The nightly job, for an account whose wait is over | [the night it runs](#the-night-it-runs) | The whole list |
 | An admin, or `npx omega auth:delete` | The same, with a `uid` | The whole list |
 | The page that takes back [an account made by accident](../web/libs.md#an-account-made-by-accident) | The same | The whole list |
 | An admin who turns somebody off | `PUT /omega/admin/users`, `disabled: true` | The plans alone |
@@ -91,7 +155,7 @@
 
 - **To end the plan of somebody else**, an admin presses "Cancel plan" on the users page, or calls [`POST /omega/payments/cancel`](payment-system.md#post-paymentscancel) with their `uid`. The account can end right after it.
   - The row reads `cancelled` when the plan ended at once. When it runs to its last day the row stays, and a message says so.
-- A paid plan younger than a day cannot be cancelled by its person, so their account waits that day too.
+- A paid plan younger than a day cannot be cancelled by its person, so they cannot ask for the deletion that day either.
 - **Google's own delete is off**, so no page can delete an account past the checks ([the switch](../manager/cloud.md#an-account-is-deleted-by-the-backend-alone)).
 - What still deletes with no check: Google's own console, and code of a brand's own with Google's Admin SDK.
 
@@ -135,9 +199,9 @@ targets: {
 
 ## How the deletion runs
 
-1. `DELETE /omega/user` asks [the checks](#when-an-account-may-end), before it writes anything. Then it ends the sessions, stores a job, `users-deletions/<uid>`, and deletes the sign-in.
+1. omega ends the account: in the night its [wait](#the-wait) is over, or in `DELETE /omega/user` for one that goes at once. [The checks](#when-an-account-may-end) come first. Then it ends the sessions, stores a job, `users-deletions/<uid>`, and deletes the sign-in.
    - Last it mails the person. An account that never finished its sign-up got no welcome mail, and gets none here.
-   - Somebody who asks twice is told twice that it is done, and gets one mail.
+   - An admin who asks twice is told twice that it is done, and the person gets one mail.
 2. `omega_authOnDelete` runs when Google tells of the deleted account, one deleted in Google's own console too. It says the goodbye while everything can still be read: the mailing lists, the referrer's list, the prune's logs, the conversion, the brand's `on-delete` hook. Then it starts the job.
 3. `omega_usersDeletionOnWrite` runs the job, for up to 540 seconds. It asks Firebase first whether the account is gone. An account that still exists loses nothing: the job removes itself, with a warning.
 4. It goes through the collections one after another, 50 documents at a time. First come the person's own documents, `users` before all others: with the record gone no request counts as signed in. Then the documents that name the person, the files and the sessions.
@@ -147,7 +211,7 @@ targets: {
 - An account made again under the same id later gets a deletion of its own.
 - **`onDelete: The deletion of <uid> could not be stored` in the log of `omega_authOnDelete` means that Firestore did not take the job.** The function tries once more after the goodbye.
   - With `onDelete: Completed for <uid>` after it the second try worked, and there is nothing to do.
-  - Without that line the function ended in this error. For an account deleted with `DELETE /omega/user` the job stands from before, and the sweep starts it.
+  - Without that line the function ended in this error. For an account that omega ended the job stands from before, and the sweep starts it.
   - For one deleted in Google's own console there is no job, so what the person owns stays. By hand: call `DELETE /omega/user` with their `uid` as an admin. It stores the job, and the sweep starts it about half an hour later.
   - That needs their record. One that had none, such as an anonymous visitor's, is a 404 once its sign-in is gone: take out by hand what it owns. While the sign-in is there, the same call deletes it as any other.
 - **It costs little**: about six reads for each collection of the project, and a few for each document of the person. Each look also reads every waiting mail and every campaign once, since an id may stand deep in them.
@@ -203,7 +267,7 @@ targets: {
 
 ### Making it
 
-- **The nightly job, at midnight UTC, starts a [background job](background-jobs.md) for each request that has waited 14 days**: omega's own `data-copy`. The request stays `pending` until the file is whole.
+- **The nightly job, at midnight UTC, starts a [background job](background-jobs.md) for each request that has waited 14 days**: omega's own `data-copy`. The request stays `pending` until the file is whole. Then it is `completed`, and the person gets one mail that says so.
 - It reads 50 documents at a time and writes them before it reads the next, straight into the file. So the memory it needs does not grow with the account, and a copy may be bigger than the 32 MB that one answer of a function can hold.
 - **A copy with a gap never goes out.** One that fails leaves the request `pending`, with an error in the log, and the next night makes it. The person does nothing.
   - It has the 530 seconds of every background job. An account that needs longer fails each night, with that error.
@@ -215,7 +279,7 @@ targets: {
 
 - The file is `owner/<uid>/data-requests/<request id>.json` in the project's storage. Nobody reads it there but the backend, unless your own `storage.rules` say otherwise. It goes with the account.
 - 30 days after it was ready the nightly job deletes the file, and the request is `expired`. A file that cannot be deleted leaves the request as it is, and the next night tries again.
-- **Withdrawing a request deletes whatever was written of its copy.** If that fails, the request stays and the person is told to try again.
+- **Withdrawing a request deletes whatever was written of its copy**, and so does [asking for the deletion](#the-wait). If that fails, the request stays and the person is told to try again.
 
 ### Handing it out
 

@@ -6,13 +6,14 @@
  * empty. The checkout state module's `FREQUENCIES` decides what may say
  * "subscription".
  *
- * The REAL state module reads no page and no client, so it runs here as it is;
- * the layout assertions run against the real build. What a receipt costs is read
- * off the whole page, at the end.
+ * The REAL state module reads no page, and of the client `omega.payment` alone,
+ * so it runs here over a real one; the layout assertions run against the real
+ * build. What a receipt costs is read off the whole page, at the end.
  */
 const assert = require('node:assert/strict');
 const { describe, test, loadModule, casePage, PAGE_CONFIG } = require('@omega.js/web/test');
 const path = require('node:path');
+const { default: Payment } = require('@omega.js/client/modules/payment.js');
 const { clientConfig } = require('../../../../dist/vendor/config/index.js');
 const { builtBody } = require('../../../lib/built-body.js');
 const { CONFETTI_ROUTE } = require('../../../lib/checkout-boot.js');
@@ -23,7 +24,8 @@ const PAGE_LIB = path.join(__dirname, '..', '..', '..', 'lib', 'page');
 
 /** The bindings state for one redirect, as the page would build it. */
 async function bindingsFor({ frequency, hasFreeTrial = false, status = 'confirmed' }) {
-  const modules = await loadModule(STATE_ENTRY);
+  const payment = new Payment({ config: { payment: { currency: 'USD' } } });
+  const modules = await loadModule(STATE_ENTRY, { omega: { payment } });
 
   Object.assign(modules.state, {
     orderId: 'ORD-282',

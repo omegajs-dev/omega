@@ -252,6 +252,29 @@ describe('edge', () => {
     }
   });
 
+  test('edge: a brand.url with a slash at its end asks Cloudflare for the zone of the bare domain', async (t) => {
+    const config = brandConfig(`https://${DOMAIN}/`);
+    const api = fakeApi({ zones: [ZONE], responses: convergedResponses(config) });
+    const lookup = t.mock.method(api, 'getZoneByName');
+
+    const result = await runService(config, api);
+
+    assert.deepStrictEqual(lookup.mock.calls.map((call) => call.arguments[0]), [DOMAIN]);
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(api.mutations(), [], 'the zone that is there is the one it works on');
+  });
+
+  test('edge: a brand.url in capitals is no subdomain project, so every step runs as for the same address in small letters', async () => {
+    const callsOf = async (url) => {
+      const config = brandConfig(url);
+      const api = fakeApi({ zones: [ZONE], responses: convergedResponses(config) });
+      await runService(config, api);
+      return api.calls.map(({ method, endpoint }) => `${method} ${endpoint}`);
+    };
+
+    assert.deepStrictEqual(await callsOf(`https://${DOMAIN.toUpperCase()}`), await callsOf(`https://${DOMAIN}`));
+  });
+
   // ─── Idempotency: the converged zone ─────────────────────────────────────────
   test('edge: fully converged zone is a zero-mutation no-op across all 13 operations', async () => {
     const config = brandConfig();
@@ -1301,6 +1324,28 @@ describe('edge', () => {
     const unwanted = brandConfig();
     unwanted.edge.providers.cloudflare.speedTest = false;
     assert.strictEqual((await ensureSpeed(handlerContext(unwanted, api))).status, 'skipped');
+  });
+
+  test('speed-scheduled-tests: the schedule of another page is not the home page\'s, which gets its own', async () => {
+    const config = brandConfig();
+    config.edge.providers.cloudflare.speedTest = { frequency: 'WEEKLY', region: 'us-central1' };
+    const scheduleOf = (page) => `/zones/zone-1/speed_api/schedule/${encodeURIComponent(page)}`;
+    const pricing = `https://${DOMAIN}/pricing`;
+    const api = fakeApi({
+      zones: [ZONE],
+      responses: {
+        'GET /zones/zone-1/speed_api/pages': [{ url: pricing }],
+        [`GET ${scheduleOf(pricing)}`]: { frequency: 'WEEKLY', region: 'us-central1' },
+        [`POST ${scheduleOf(`https://${DOMAIN}`)}`]: {},
+      },
+    });
+
+    const result = await runOnly('speed-scheduled-tests', config, api);
+
+    assert.strictEqual(result.status, 'success');
+    assert.deepStrictEqual(api.mutations().map(({ endpoint, body }) => [endpoint, body]), [
+      [scheduleOf(`https://${DOMAIN}`), { frequency: 'WEEKLY', region: 'us-central1' }],
+    ]);
   });
 
   test('zone: pending zone with a manual registrar opens its nameserver page and polls until active', async (t) => {

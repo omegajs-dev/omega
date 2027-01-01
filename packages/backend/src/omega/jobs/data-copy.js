@@ -2,12 +2,13 @@
  * Background job: `data-copy`, the copy of a person's data as one private file. The nightly job
  * starts it for a request that has waited (events/cron/daily/data-requests.js).
  *
- * The request is `completed` once its file is whole. A copy that fails leaves it `pending`, and
- * the next night tries again. docs/backend/personal-data.md
+ * The request is `completed` once its file is whole, and the person is mailed. A copy that fails
+ * leaves it `pending`, and the next night tries again. docs/backend/personal-data.md
  */
 import { stamp } from '@omega.js/client/modules/stamp.js';
 import { writeCopy } from '../libraries/person/copy.js';
 import { copyFile, dropCopy, writeFile } from '../libraries/person/files.js';
+import { accountButton, greetingOf, sendEmail } from '../libraries/person/send-email.js';
 
 export default async ({ ctx, omega, user, data: { requestId } }) => {
   const { uid } = user;
@@ -23,14 +24,21 @@ export default async ({ ctx, omega, user, data: { requestId } }) => {
   if (found?.status === 'pending') {
     const size = await writeFile(file, (stream) => writeCopy({ ctx, omega, uid, stream }));
 
-    if (await complete({ omega, ref, file: { path: file.name, size } })) {
+    const completed = await complete({ omega, ref, file: { path: file.name, size } });
+
+    if (completed) {
       ctx.log(`Data request ${requestId}: the copy is ready, ${size} bytes`);
+
+      // Of two jobs of one request the first one mails
+      if (completed.isFirst) {
+        await sendReadyEmail(ctx, user, requestId);
+      }
 
       return { size };
     }
   }
 
-  // Withdrawn, or gone with its account, while this run wrote the file or after one that was cut off
+  // Cancelled, or gone with its account, while this run wrote the file or after one that was cut off
   await dropCopy({ omega, uid, requestId });
   ctx.log(`Data request ${requestId} waits no more: no copy of it is kept`);
 
@@ -39,14 +47,16 @@ export default async ({ ctx, omega, user, data: { requestId } }) => {
 
 /**
  * Say that the file is ready.
- * @returns {Promise<boolean>} False for a request that is gone, or over
+ * @returns {Promise<{ isFirst: boolean }|null>} Whether this run completed the request, or one before
+ *   it had. Null for a request that is gone, or over
  */
 function complete({ omega, ref, file }) {
   return omega.firebase.admin.firestore().runTransaction(async (transaction) => {
     const status = (await transaction.get(ref)).data()?.status;
+    const isFirst = status === 'pending';
 
-    if (!['pending', 'completed'].includes(status)) {
-      return false;
+    if (!isFirst && status !== 'completed') {
+      return null;
     }
 
     const now = stamp();
@@ -55,9 +65,31 @@ function complete({ omega, ref, file }) {
     transaction.update(ref, {
       file,
       'metadata.updated': now,
-      ...(status === 'pending' && { status: 'completed', 'metadata.completed': now }),
+      ...(isFirst && { status: 'completed', 'metadata.completed': now }),
     });
 
-    return true;
+    return { isFirst };
+  });
+}
+
+/**
+ * Say to the person that their copy is ready. It never rejects: the copy is there without its mail.
+ */
+function sendReadyEmail(ctx, user, requestId) {
+  return sendEmail(ctx, 'sendReadyEmail', user, {
+    to: user,
+    categories: ['account/data-request-ready'],
+    subject: `Your data is ready #${requestId}`,
+    preview: 'The copy of your personal data can be downloaded now.',
+    title: 'Your data is ready',
+    message: `${greetingOf(user, 'the')} copy of your personal data is ready, and you can download it now.
+
+Open your **account page** to download it. We do not send the data via email for security reasons.
+
+- **Request reference:** #${requestId}
+- **Account UID:** ${user.auth.uid}
+
+If you did not make this request, please contact us immediately by replying to this email.`,
+    button: accountButton(ctx, '#data-request'),
   });
 }

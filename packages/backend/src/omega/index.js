@@ -252,7 +252,7 @@ class Omega extends EventEmitter {
       functions: options.projectType === 'firebase' ? functionsSdk() : null,
     };
 
-    // Config-DERIVED values: `config.resolved.github.repo` and the rest,
+    // Config-DERIVED values: `config.resolved.github.slug` and the rest,
     // computed once from @omega.js/config's private recipes
     this.config.resolved = resolvedConfigValues(this.config);
 

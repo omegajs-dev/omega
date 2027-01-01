@@ -10,7 +10,7 @@
 const { execFileSync } = require('node:child_process');
 const chalk = require('chalk').default;
 const { WebSocketServer } = require('ws');
-const { sourceRepo, apiAddress, runServiceName } = require('@omega.js/config');
+const { sourceRepo, apiAddress, runServiceName, resolvedBrandHost } = require('@omega.js/config');
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const { isInteractive } = require('@omega.js/devkit/prompt');
 const { resolveExtensionPort } = require('../../../lib/automation-client.js');
@@ -50,7 +50,7 @@ function generateLinks(brandConfig, targets = [], extras = {}) {
   const links = {};
 
   const brandUrl = brandConfig.brand?.url;
-  const domain = brandUrl?.replace(/^https?:\/\//, '');
+  const domain = resolvedBrandHost(brandConfig);
   const firebaseProjectId = brandConfig.cloud?.config?.projectId;
   const google = brandConfig.analytics?.providers?.google || {};
   const source = sourceRepo(brandConfig);

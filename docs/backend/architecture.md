@@ -66,7 +66,7 @@ config package's own function.
 - A brand may have one backend of each kind ([config.md](../shared/config.md#a-brand-with-both-kinds)).
 - **Firebase Functions** (`projectType: 'firebase'`, the default): Cloud Functions v2 with Firebase triggers. What omega sets for each: [routes.md](routes.md#what-omega-sets-for-every-function)
 - **Custom Server** (`projectType: 'custom'`): the same routes, schemas, request pipeline and
-  services (the framework's routes under `/omega/`, a consumer's at their own path), served by the Express app on the env's `PORT` (`src/omega/server.js`,
+  services (the framework's routes under `/omega/`, a company's under `/omega/company/`, a consumer's at their own path), served by the Express app on the env's `PORT` (`src/omega/server.js`,
   `omega.server`) for a container host. `firebase-functions` is never loaded
   (`omega.firebase.functions` is `null`); `firebase-admin` still is. The Firebase-only CLI verbs (`deploy`, `dev`, `serve`, `emulator`) refuse and
   name their replacement lane — `src/cli/utils/project-type.js` is the one home of that list.

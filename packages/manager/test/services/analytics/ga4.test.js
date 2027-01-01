@@ -494,6 +494,22 @@ describe('analytics', () => {
     assert.deepStrictEqual(Object.keys(measurementIds(brandRoot)), ['web', 'backend'], 'a desktop has no address on a Pages host');
   });
 
+  test('analytics: a brand.url with a path gives an app\'s stream its address on the bare domain', async () => {
+    const api = fakeAnalytics({
+      ...convergedResponses(),
+      createWebDataStream: (propertyId, { defaultUri, displayName }) => ({
+        name: `properties/${PROPERTY}/dataStreams/501`,
+        type: 'WEB_DATA_STREAM',
+        displayName,
+        webStreamData: { defaultUri, measurementId: 'G-NEW501' },
+      }),
+    });
+
+    await runService(brandConfig({ url: `https://${DOMAIN}/shop`, targets: { desktop: { type: 'desktop' } } }), { analytics: api });
+
+    assert.deepStrictEqual(api.callsTo('createWebDataStream').map(({ args }) => args[1].defaultUri), [`https://desktop.${DOMAIN}`]);
+  });
+
   // ─── Measurement id → config ──────────────────────────────────────────
   // A stream id lands in the config, not in .omega/state.json alone: each target's
   // `analytics.providers.google.id` is what its Measurement Protocol secret pairs

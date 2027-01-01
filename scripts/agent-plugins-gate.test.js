@@ -37,6 +37,14 @@ const markEnv = (extra = {}) => {
   return env;
 };
 
+// Two company brands, one whose company/ tree has a config of its own, the scaffold's shape, and one with none
+const companyBrands = () => {
+  const [scaffolded, plain] = [doneWhenBrand(), doneWhenBrand()];
+  fs.mkdirSync(path.join(scaffolded, 'company', 'config'), { recursive: true });
+  fs.writeFileSync(path.join(scaffolded, 'company', 'config', 'omega.json5'), '{}');
+  return { scaffolded, plain };
+};
+
 describe('agent-plugins-gate', () => {
   test('gate: a target edit is refused until that target\'s skill was invoked', () => {
     const dir = doneWhenBrand();
@@ -175,12 +183,8 @@ describe('agent-plugins-gate', () => {
     }
   });
 
-  // The company tree is asked for with a config of its own, the scaffold's shape, and with none
   test('gate: a theme at a brand root or in a company tree gates as a website target\'s does', () => {
-    const scaffolded = doneWhenBrand();
-    fs.mkdirSync(path.join(scaffolded, 'company', 'config'), { recursive: true });
-    fs.writeFileSync(path.join(scaffolded, 'company', 'config', 'omega.json5'), '{}');
-    const plain = doneWhenBrand();
+    const { scaffolded, plain } = companyBrands();
 
     const themes = [
       path.join(plain, 'themes', 'toy', 'css', 'main.scss'),
@@ -197,6 +201,21 @@ describe('agent-plugins-gate', () => {
       skillInvoked({ command: 'omega:web' }, session);
       skillInvoked({ command: 'omega:theme' }, session);
       assert.strictEqual(gate(file, session).status, 0);
+    }
+  });
+
+  test('gate: a company\'s backend code gates on the backend skill', () => {
+    for (const dir of Object.values(companyBrands())) {
+      const session = gateSession();
+      const file = path.join(dir, 'company', 'targets', 'backend', 'src', 'routes', 'articles', 'post.js');
+
+      const refused = gate(file, session);
+      assert.strictEqual(refused.status, 2, `${file} was not gated`);
+      assert.match(refused.stderr, /omega:backend/);
+
+      skillInvoked({ command: 'omega:backend' }, session);
+      const allowed = gate(file, session);
+      assert.strictEqual(allowed.status, 0, `${file} stayed refused: ${describeRun(allowed)}`);
     }
   });
 

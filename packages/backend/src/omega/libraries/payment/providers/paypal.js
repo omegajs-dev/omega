@@ -2,6 +2,7 @@ const { stamp } = require('@omega.js/client/modules/stamp.js');
 const { paypalIntervalFor, intervalFromPaypal, cadenceFor, addInterval } = require('@omega.js/config');
 const { toUnitAmount, moneyText } = require('@omega.js/config/amounts');
 const fetchFailure = require('../fetch-failure.js');
+const fetchService = require('../fetch-service.js');
 const assertRefundLinkage = require('../refund-linkage.js');
 const { toProduct, productById, unresolvedProduct, resolveCharge, resolveSubscriptionCharge } = require('../products.js');
 const { envReader, instanceEnv } = require('../../env.js');
@@ -67,7 +68,7 @@ const PayPal = {
         return keepToken(session, live || sandbox);
       }
 
-      throw new Error('PayPal auth failed on both live and sandbox — check your client ID and secret');
+      throw new Error('PayPal auth failed on both live and sandbox: check your client ID and secret, unless PayPal does not answer at all');
     }
 
     // Subsequent auths — use the resolved endpoint
@@ -90,7 +91,7 @@ const PayPal = {
   async request(endpoint, { env = process.env, ...options } = {}) {
     const token = await this.init({ env });
 
-    const response = await fetch(`${sessionOf(env).baseUrl}${endpoint}`, {
+    const response = await fetchService(`${sessionOf(env).baseUrl}${endpoint}`, {
       ...options,
       headers: {
         'Authorization': `Bearer ${token}`,
@@ -181,7 +182,7 @@ const PayPal = {
 
       if (resourceType === 'order') {
         // Capture the order to move funds, then return the captured state
-        return await this.request(`/v2/checkout/orders/${resourceId}/capture`, { env, method: 'POST' });
+        return await captureOrder(resourceId, env);
       }
 
       if (resourceType === 'capture') {
@@ -232,14 +233,14 @@ const PayPal = {
       throw new Error(`Unknown resource type: ${resourceType}`);
     } catch (e) {
       // A failure already classified (the subscription's plan) keeps its own verdict.
-      // An order fetch IS the capture, so its failure also means the money never moved
+      // An order fetch IS the capture, so its failure is about money, too
       throw typeof e.notFound === 'boolean' ? e : fetchFailure(e, {
         provider: 'paypal',
         fn: 'fetchResource',
         resourceType,
         resourceId,
         consequence: resourceType === 'order'
-          ? 'the order was NOT captured, so the funds have NOT moved'
+          ? 'the order counts as NOT captured until a next try'
           : null,
       });
     }
@@ -578,6 +579,31 @@ const PayPal = {
     return addInterval(start, planUnit(plan, cycle.frequency.interval_unit), cycle.frequency.interval_count || 1);
   },
 };
+
+/**
+ * Capture an order. PayPal takes one capture for each and refuses a second. An earlier try can
+ * have moved the money, its answer lost, so after a refusal the order itself is asked.
+ * @param {string} orderId - PayPal's own number of it
+ * @param {object} env
+ * @returns {Promise<object>} The captured order
+ * @throws {Error} What the capture failed with, for an order that is not captured
+ */
+async function captureOrder(orderId, env) {
+  const order = `/v2/checkout/orders/${orderId}`;
+
+  try {
+    // PayPal's short answer, the default, leaves out the order's custom_id: the buyer and the product
+    return await PayPal.request(`${order}/capture`, { env, method: 'POST', headers: { Prefer: 'return=representation' } });
+  } catch (e) {
+    const stored = await PayPal.request(order, { env }).catch(() => null);
+
+    if (stored?.status === 'COMPLETED') {
+      return stored;
+    }
+
+    throw e;
+  }
+}
 
 // The cycle a plan bills by once any trial is over
 function regularCycle(plan) {

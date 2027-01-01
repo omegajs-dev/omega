@@ -8,7 +8,7 @@
  * docs/manager/account.md.
  */
 const { relative } = require('node:path');
-const { hasTargetOfType, defaultAddressReason, apiAddress, heldFile } = require('@omega.js/config');
+const { hasTargetOfType, defaultAddressReason, apiAddress, heldFile, resolvedBrandHost } = require('@omega.js/config');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 
 const { createServiceRunner } = require('../../lib/service-runner.js');
@@ -32,7 +32,7 @@ module.exports.run = createServiceRunner({
       return { skip: true, reason: 'shared Firebase project' };
     }
 
-    const domain = (context.brandConfig.brand?.url || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
+    const domain = resolvedBrandHost(context.brandConfig);
     if (!domain) {
       return { skip: true, reason: 'no brand.url configured' };
     }
@@ -72,7 +72,6 @@ module.exports.run = createServiceRunner({
     const dryRun = context.options?.dryRun || false;
     const resolvePassword = createPasswordResolver({
       brandRoot: context.brandRoot,
-      domain,
       brand: context.brandConfig.brand,
       dryRun,
       env,

@@ -3,8 +3,9 @@
  * its build, each hashed to one string from stat walks alone.
  *
  * - `files`: the target's own tree, less what a build writes, plus what it reads
- *   off the levels ABOVE it (config, .env, themes, the brandmark): an edit there
- *   that left a target "converged" would serve stale output silently.
+ *   off the levels ABOVE it (config, .env, themes, the brandmark, a company's
+ *   backend code): an edit there that left a target "converged" would serve
+ *   stale output silently.
  * - `frameworks`: every declared `@omega.js/*` dependency's version, plus a sweep
  *   of its build output for a LOCAL LINK, whose version stands still.
  */

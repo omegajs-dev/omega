@@ -544,6 +544,33 @@ form.on('submit', async ({ data }) => {
 
 - **Read by** @omega.js/web, @omega.js/backend, @omega.js/manager, @omega.js/template-kit and this package. `@omega.js/devkit`'s argv parse keeps a twin of `camelCase`, since the bin dispatcher loads no client module, and its test pins the two equal.
 
+## Payment (`payment.js`)
+
+- **Class**: `Payment`, reached as `omega.payment`: the brand's prices and plans, read off the config the build hands the page. No call goes out.
+
+| Member | What it answers |
+|---|---|
+| `omega.payment.currency` | what the brand sells in, an ISO 4217 code: `USD` unless the brand names another |
+| `omega.payment.products` | everything it sells, hidden and archived products too, `[]` for a brand that sells nothing |
+| `omega.payment.product('pro')` | one of them, `null` for an id nobody sells |
+| `omega.payment.unitAmount(product, 'monthly')` | one price of it, a [whole number in the smallest unit](../shared/config.md#amounts-of-money), 0 included. The key is a cadence, or `once` for a one-time product |
+| `omega.payment.formatPrice(unitAmount, { currency, isShort })` | a price as a person reads it, `$9.99` |
+
+- **The one line that writes a price**, in either place:
+
+```
+In a page's code:  omega.payment.formatPrice(999)
+In a template:     {{ 999 | omega_money: resolved.config.payment.currency }}
+```
+
+- Both write `$9.99`. A template leaves the cents out of a whole amount, `$10`, and the call does so with `{ isShort: true }`.
+- **A past order, a refund and a plan somebody has name their own currency**: `omega.payment.formatPrice(999, { currency: 'EUR' })` is `€9.99`. In capital or small letters, and with none, or `null`, the brand's own.
+- An amount that is no number gives an empty text, and a part of a unit, `9.5` say, throws.
+- **`product(id)` can be `null`**, so write `omega.payment.product(id)?.features` where the id may be an old one.
+- **`unitAmount()` throws `Product "<id>" has no "<key>" price`** when there is none, so a missing price never reads as free.
+- **Before the page has started it throws** `omega.payment: this page has not started, so wait for omega.ready first`. A page's module runs after the start. Code that runs as its file loads awaits `omega.ready`.
+- Who has it: every page of a website, a desktop window, and an extension's popup, options page, side panel and other pages. An app's main process, an extension's background and its content scripts have none.
+
 ## Amounts of money (`amounts.js`)
 
 - A sum of money is a `unitAmount`, a whole number in the smallest unit of its currency ([the rule](../shared/config.md#amounts-of-money)). These four take one in, give one out, and take a code off one.
@@ -572,7 +599,7 @@ form.on('submit', async ({ data }) => {
 
 - `currency` is an ISO 4217 code, in capital or small letters. One that is no three-letter code throws, and so does a part of a unit, `9.5` say.
 - An amount that is no number gives an empty text.
-- **On a page, one of the brand's own prices goes through `brandMoney(unitAmount, options)`** of `__main_assets__/js/libs/payment-config.js`, which adds the brand's currency ([web/libs.md](../web/libs.md)). A plan somebody has, a past order and a refund name their own currency, so their amounts go to `moneyText()`.
+- **A page writes a price with [`omega.payment.formatPrice()`](#payment-paymentjs)**, which answers with `moneyText()` and knows the brand's currency. No page imports `moneyText()` itself.
 - **Read by** @omega.js/web's pages and its pricing composer, and by the filters [`omega_price`, `omega_money` and `omega_currency_sign`](../web/template-kit.md#prices).
 - What a price comes to per month is `pricePerMonth(unitAmount, cadence)` of `payment-cadences.js`, rounded up to the smallest unit. What a yearly price saves is `annualSavingsPercent(unitAmount)` beside it ([shared/config.md](../shared/config.md#the-price-of-a-product)).
 
@@ -710,7 +737,7 @@ Untrusted text as safe markup — an escape-first mini renderer for API answers 
 - **Why it exists**: the derivations live ONCE, in `@omega.js/account` — the same module @omega.js/backend's `consume` gate reads — so the number that refuses a request and the number a usage card draws can never be two different numbers. `@omega.js/account` is a private package a consumer's install never resolves by name, and this package's dist carries it vendored, so this module is the DOOR a frontend goes through. Same idiom as `analytics.js` fronting `@omega.js/analytics` ([#647](https://github.com/omegajs-dev/omega/issues/647))
 - **The catalog is config**, not a module export: `omega.config.features`, which the embedding framework's build bridges in beside `omega.config.payment`
 - **`resolveFeature(id, { catalog, product, account, now })`** returns everything a surface needs to speak about one feature: `{ id, name, icon, definition, counted, paced, mirror, value, limit, planLimit, override, used, left, total, day: { limit, used, left } }`. `-1` is the unlimited sentinel wherever a limit or a remainder can appear
-- **Callers**: @omega.js/web's `payment-config.js` (`getProductLimits` is the catalog-aware read) and the account page's billing panel (plan bullets and usage cards); `auth.js`'s `_resolveUsage` reaches the same functions directly
+- **Callers**: the account page's billing panel (plan bullets and usage cards); `auth.js`'s `_resolveUsage` reaches the same functions directly
 
 ## Subscription (`subscription.js`)
 

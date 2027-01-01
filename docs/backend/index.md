@@ -222,8 +222,8 @@ A route's schema file exports a function of the request, `({ user, body, query, 
 | `index.js` | The `Omega` class and the one instance: `initialize()`, the function wiring, the environment and URL helpers |
 | `context.js`, `context/` | The `Context` class; its logging, response, authentication, parsing and client-info concerns |
 | `pipeline.js` | The request pipeline's steps |
-| `router.js` | `omega_api`'s dispatch: the MCP endpoint, else the framework's route (a consumer route rides its own function) |
-| `framework-dirs.js` | The framework's own `routes/`, `schemas/` and `jobs/` paths, `resolveRoutePath()` (a request's route path in them) and `schemasDirOf()` (the schemas folder of a served path, the framework's or the brand's), a leaf the router, the custom server and the MCP tools load |
+| `router.js` | `omega_api`'s dispatch: the MCP endpoint, a company's route under `/omega/company/`, else the framework's route (a consumer route rides its own function) |
+| `framework-dirs.js` | The framework's own `routes/`, `schemas/` and `jobs/` paths, `resolveRoutePath()` (a request's route path in them), `companyRouteOf()` (the company's route it names) and `schemasDirOf()` (the schemas folder of a served path). A leaf the pipeline, the router, the custom server, the MCP tools, the background jobs and the build load |
 | `events.js` | The event dispatcher behind every trigger and `omega.events.run()` |
 | `cron.js` | The cron runner: the framework's jobs, then the consumer's `hooks/cron/<schedule>/` |
 | `server.js` | Custom-server mode: the same routes on an express app |
@@ -244,13 +244,13 @@ The frontend half is `omega.request(WAKEUP_ROUTE, { wakeup: true })` ([docs/clie
 - **The brand's config is the switch**, not an init flag: the target's own `projectType` in `config/omega.json5`, `'firebase'` (the default) or `'custom'`. [A brand may have one of each](../shared/config.md#a-brand-with-both-kinds).
 - `initialize()` resolves it off the loaded config, so a consumer's `src/index.js` stays the same two lines in both modes. An explicit `initialize({ projectType })` wins for a caller that means to override it.
 
-Custom mode serves the SAME routes, with the same schemas, request pipeline, services and `.env`, on an Express app on the env's `PORT` (the framework's routes mount under `/omega/`, a consumer's at their own path, the URL shape Firebase mode serves) (`src/omega/server.js`, exposed as `omega.server`) for a container host (Render and the like) instead of as Cloud Functions. `firebase-functions` is not even loaded (`omega.firebase.functions` is `null`); `firebase-admin` still is, so Firestore, Auth and the rest of the Admin SDK work exactly as before.
+Custom mode serves the SAME routes, with the same schemas, request pipeline, services and `.env`, on an Express app on the env's `PORT` (the framework's routes mount under `/omega/`, [a company's](../manager/company.md#the-address) under `/omega/company/`, a consumer's at their own path, the URL shape Firebase mode serves) (`src/omega/server.js`, exposed as `omega.server`) for a container host (Render and the like) instead of as Cloud Functions. `firebase-functions` is not even loaded (`omega.firebase.functions` is `null`); `firebase-admin` still is, so Firestore, Auth and the rest of the Admin SDK work exactly as before.
 
 - **It has no triggers and no schedules.** Those are Cloud Functions, and this mode exports none: no auth, Firestore or cron handler runs, a hook of your own included.
   - A sign-up ends with its record. `POST /omega/user/activity` writes the job of [the slow work](auth-hooks.md#the-steps-of-a-sign-up) and nothing runs it: no welcome mail, no referral, no mailing list, no `on-signup` hook.
   - A payment webhook is saved to `payments-webhooks/{eventId}` and nothing reads it, so no order or plan changes.
   - A [background job](background-jobs.md) cannot be started: `ctx.jobs.start()` throws and says why.
-  - A deleted account loses its sign-in alone, and a data request stays `pending`: nothing runs what [the two](personal-data.md) need.
+  - A deleted account loses its sign-in alone and at once, with [no wait](personal-data.md#the-wait), and a data request stays `pending`: nothing runs what [the two](personal-data.md) need.
 
 What it takes away is the **Firebase lane**, and `src/cli/utils/project-type.js` is the ONE home of that list. Each verb refuses loudly, names the mode, names the lane that replaces it, and exits 1 — a refusal that read green would look like a deploy that happened:
 
@@ -325,7 +325,7 @@ The key inventory (owner, targets, generated-or-third-party, required, descripti
 - **`deliverAs` renames on delivery, one file at a time**: the brand's `GOOGLE_ANALYTICS_SECRET_BACKEND` arrives as `GOOGLE_ANALYTICS_SECRET`, the one name the runtime reads, and is judged at its own level like every other key, so a target `.env` holding either name beats the brand's.
 - **The backend's process loads name no target.** A load from `dist/` (the emulator, `omega test`, the runtime) reads the composed `dist/.env` as its target level, so the brand and company files above it add only keys the artifact leaves out, such as the developer-tooling `CLAUDE_CODE_OAUTH_TOKEN`, and never change a value the artifact holds.
 - **The dev server restages** on a change to the target, brand-root, or company `.env`: the watcher resolves all three through the chain (`envWatchInputs`), never a hard-coded path.
-  - An edit in the `config/` folder of the target, the brand or its company restages too, and the log names which: `Re-staged dist/ (company config changed)`.
+  - An edit in the `config/` folder of the target, the brand or its company restages too, and the log names which: `Re-staged dist/ (company config changed)`. So does an edit of [the company's backend code](../manager/company.md#backend-code), `company src changed`.
   - A file saved while the first stage runs is staged once that one has ended ([the one watcher](../devkit/index.md#the-one-file-watcher)).
 - **Each lane stages for ONE environment** (#586): `omega build` and `omega deploy` compose base + `.env.production`, the emulator base + `.env.development`, `omega test` base + `.env.testing` — `stageFunctions({ environment })`, and the stage WATCH keeps the boot's own environment, so a hot reload can never swap the artifact's overlay mid-run. No other environment's file ever rides the upload.
 - Delivered key NAMES and the layer each came from are logged; a value never is.

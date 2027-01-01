@@ -213,6 +213,18 @@ describe('search', () => {
     assert.strictEqual(result.state.propertyUrl, PROPERTY_URL);
   });
 
+  test('search: a brand.url with a path works on the property of the bare domain', async () => {
+    const gsc = fakeGsc({
+      listSites: [{ siteUrl: PROPERTY_URL, permissionLevel: 'siteOwner' }],
+      listSitemaps: [{ path: SITEMAP_URL }],
+    });
+
+    await runService(brandConfig({ url: `https://${DOMAIN}/shop`, gaLinked: true }), { gsc });
+
+    assert.deepStrictEqual(gsc.callsTo('listSitemaps').map(({ args }) => args), [[PROPERTY_URL]]);
+    assert.deepStrictEqual(gsc.mutations(), [], 'the property and the sitemap that are there are the brand\'s');
+  });
+
   // ─── What Google and Cloudflare refuse ───────────────────────────────────────
   for (const [what, { answers, refuse, reason, unsent }] of Object.entries(REFUSALS)) {
     test(`property: ${what} refused fails the step with its reason, and nothing that builds on it is sent`, async (t) => {

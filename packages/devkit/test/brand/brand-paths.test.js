@@ -25,6 +25,7 @@ const ROOTS = new Set(['brandRoot', 'companyRoot', 'companyDir']);
 // Per reason, the paths it holds for: the file under packages/, then the path as `spell` writes it.
 const ONE_LEVEL = {
   'a name or a folder handed to the lookup, or the config and `.env` chain reading every level itself': [
+    'backend/src/cli/utils/company-code.js {companyCodeDir()}',
     'config/src/env.js {ENV_FILE}',
     'config/src/load.js config/{FILE_NAME}',
   ],
@@ -112,9 +113,10 @@ const ONE_LEVEL = {
     'manager/src/lib/gitignore.js .omega/',
     'manager/src/services/update/lib/fingerprint.js .omega',
   ],
-  'a dev session watches each level\'s own files': [
+  'a dev session watches, and a build\'s fingerprint reads, each level\'s own files': [
     'backend/src/cli/utils/stage-functions.js config',
     'backend/src/cli/utils/stage-functions.js {heldFolder()}',
+    'manager/src/services/update/write/targets.js targets',
   ],
   'the machine\'s own folder, above every level': [
     'devkit/src/omega-home.js .omega',

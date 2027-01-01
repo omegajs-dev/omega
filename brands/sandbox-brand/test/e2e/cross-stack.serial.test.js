@@ -304,9 +304,28 @@ describe('Sandbox brand cross-stack e2e', { skip: e2eSkipReason(process.env) }, 
     }
   });
 
-  flow('delete account (allowed post-refund) → signin fails', async () => {
+  flow('delete account (allowed post-refund) → it waits, the person signs in and keeps it', async () => {
     const { page } = state;
-    const deleted = await callPage(page, () => window.__omega.api('DELETE', 'user'));
+    const asked = await callPage(page, () => window.__omega.api('DELETE', 'user'));
+    if (!asked.ok || !asked.json || asked.json.waiting !== true) {
+      throw new Error(`delete did not wait (${asked.status}): ${asked.text}`);
+    }
+    await callPage(page, () => window.__omega.signOut());
+    const uid = await callPage(page, (email, password) => window.__omega.signIn(email, password), EMAIL, PASSWORD);
+    if (uid !== state.uid) {
+      throw new Error(`signin uid mismatch: ${uid} !== ${state.uid}`);
+    }
+    const kept = await callPage(page, () => window.__omega.api('DELETE', 'user/deletion'));
+    if (!kept.ok || !kept.json || kept.json.success !== true) {
+      throw new Error(`keeping the account failed (${kept.status}): ${kept.text}`);
+    }
+  });
+
+  flow('an admin deletes the account → signin fails', async () => {
+    const { page, uid } = state;
+    await callPage(page, () => window.__omega.signOut());
+    await callPage(page, (email, password) => window.__omega.signIn(email, password), ADMIN_EMAIL, PERSONA_PASSWORD);
+    const deleted = await callPage(page, (target) => window.__omega.api('DELETE', 'user', { uid: target }), uid);
     if (!deleted.ok || !deleted.json || deleted.json.success !== true) {
       throw new Error(`delete failed (${deleted.status}): ${deleted.text}`);
     }

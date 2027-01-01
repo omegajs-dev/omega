@@ -125,7 +125,7 @@ function removeEmptyValues(obj) {
 // The origins the framework default lets message this extension: the BRAND's own,
 // or the live site could not reach the published extension, and the dev origin
 // in dev only. A consumer that DECLARES `externally_connectable` wins outright.
-function externallyConnectableOrigins() {
+function externallyConnectableOrigins(written, target) {
   const origins = [];
 
   let brandOrigin = null;
@@ -133,8 +133,12 @@ function externallyConnectableOrigins() {
 
   if (brandOrigin) {
     origins.push(`${brandOrigin}/*`);
-  } else if (build.isBuildMode()) {
-    logger.warn('externally_connectable: no brand.url in config/omega.json5, so the packaged extension declares no messaging origin — your site will not be able to message it');
+  }
+
+  // Chrome alone reads the key, so its turn alone says so
+  if (target === 'chrome' && build.isBuildMode() && (written === null || (!brandOrigin && !isPlainObject(written)))) {
+    const cause = written === null ? 'src/manifest.json sets it to null' : 'config/omega.json5 has no brand.url and src/manifest.json names no origin';
+    logger.warn(`externally_connectable: ${cause}, so the packaged extension declares none: your site will not be able to message it, and in Chrome every other extension will`);
   }
 
   // The dev-website origin is BUILD-TIME-BAKED by design (a shipped
@@ -195,8 +199,11 @@ async function compileManifest(outputDir, target) {
       throw new Error(`Cannot build the manifest: src/manifest.json carries illegal match pattern(s): ${illegal.join(', ')}`);
     }
 
+    // What the brand itself wrote in the key, before the defaults fill it in
+    const { externally_connectable: writtenConnectable } = withoutNulls(manifest);
+
     const defaultConfig = JSON5.parse(template(jetpack.read(configPath), {
-      externallyConnectableOrigins: externallyConnectableOrigins()
+      externallyConnectableOrigins: externallyConnectableOrigins(manifest.externally_connectable, target)
         .map((origin) => `'${origin}'`)
         .join(', '),
     }, {
@@ -279,6 +286,12 @@ async function compileManifest(outputDir, target) {
 
     // Remove null keys, then empty arrays and objects, from the manifest
     const cleanedManifest = removeEmptyValues(withoutNulls(manifest));
+
+    // Chrome reads a missing `externally_connectable` as open to every other extension, so
+    // the empty lists, or the empty object, a brand wrote there ship. Firefox does not know the key.
+    if (target === 'chrome' && isPlainObject(writtenConnectable)) {
+      cleanedManifest.externally_connectable = { ...cleanedManifest.externally_connectable, ...writtenConnectable };
+    }
 
     // Save as regular JSON
     writeJson(outputPath, cleanedManifest);

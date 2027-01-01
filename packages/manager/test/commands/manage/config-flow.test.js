@@ -102,6 +102,15 @@ describe('config-flow', () => {
     assert.strictEqual(defaultValue, '3'); // select()'s cursor lands on the default item
   });
 
+  test('config-flow: an item named as the bare address of a brand.url with a slash at its end is offered among the brand\'s own', () => {
+    // The id and the name match no item, so the address alone can
+    const brand = { id: 'acme', name: 'Acme', url: 'https://example.com/' };
+
+    const { choices } = sortChoicesForBrand(['Alpha', 'example.com', 'Zeta Corp'], brand);
+
+    assert.deepStrictEqual(choices.map(({ name }) => name), ['example.com', 'Alpha', 'Zeta Corp']);
+  });
+
   test('config-flow: without an explicit default the cursor lands on the best real item, never create-new', (t) => {
     t.after(afterEachHook);
     const items = [{ name: 'Zeta Corp', id: '1' }, { name: 'Fixture Brand Site', id: '2' }];

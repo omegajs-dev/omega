@@ -85,6 +85,8 @@
   // authoritative — an empty array ships NO origins at all, including the
   // framework default that lets the local website talk to the extension.
   // Leave it out to keep the default.
+  // A `matches` you write, an empty one too, keeps every other extension out in
+  // Chrome, but for those you name in `ids`.
   // externally_connectable: {
   //   matches: [
   //     'https://example.com/*',

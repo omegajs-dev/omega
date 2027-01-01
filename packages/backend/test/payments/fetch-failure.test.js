@@ -81,9 +81,8 @@ describe('Provider fetchResource() failure classification', () => {
     assert.strictEqual(error.provider, 'paypal', 'the failure names the provider that was asked');
   });
 
-  test('paypal-says-an-uncaptured-order-never-moved-the-funds', async () => {
-    // An order fetch IS the capture, so the caller has to be told the money
-    // did not move
+  test('paypal-says-that-an-order-without-an-answer-counts-as-not-captured', async () => {
+    // An order fetch IS the capture, so the caller has to be told where the money stands
     const unavailable = async () => {
       throw new Error('PayPal API 503: Service unavailable');
     };
@@ -92,6 +91,40 @@ describe('Provider fetchResource() failure classification', () => {
 
     assert.strictEqual(error.notFound, false, 'a 503 is transient');
     assert.match(error.message, /NOT captured/, 'the consequence of the failed capture rides on the failure');
+  });
+
+  test('paypal-answers-a-capture-with-the-whole-order', async () => {
+    // Without being asked for it, PayPal leaves the buyer's `custom_id` out of its answer
+    const custom_id = 'uid:u1,orderId:1111-2222-3333,productId:credits';
+    const request = async (endpoint, { headers } = {}) => ({
+      id: RESOURCE_ID, status: 'COMPLETED', purchase_units: [headers?.Prefer === 'return=representation' ? { custom_id } : {}],
+    });
+
+    const order = await withPayPalRequest(request, () => PayPal.fetchResource('order', RESOURCE_ID, {}));
+
+    assert.strictEqual(PayPal.getUid(order), 'u1');
+  });
+
+  /** What becomes of an order whose capture PayPal refuses, while it stands there as `status` */
+  const refusedCapture = (status) => {
+    const order = `/v2/checkout/orders/${RESOURCE_ID}`;
+
+    return withPayPalRequest(requestReturning({
+      [`${order}/capture`]: () => { throw new Error('PayPal API 422: The requested action could not be performed.'); },
+      [order]: { id: RESOURCE_ID, status },
+    }, []), () => PayPal.fetchResource('order', RESOURCE_ID, {}));
+  };
+
+  test('paypal-finds-the-order-that-an-earlier-try-captured', async () => {
+    // The answer of the first try was lost, and PayPal takes no second capture
+    assert.deepStrictEqual(await refusedCapture('COMPLETED'), { id: RESOURCE_ID, status: 'COMPLETED' });
+  });
+
+  test('paypal-says-why-an-order-that-is-not-captured-was-refused', async () => {
+    const error = await throwsFrom(() => refusedCapture('APPROVED'));
+
+    assert.strictEqual(error.notFound, false, 'the order is there');
+    assert.match(error.cause.message, /PayPal API 422/, 'the refusal of the capture itself rides along');
   });
 
   test('stripe-classifies-a-missing-resource-as-not-found', async () => {

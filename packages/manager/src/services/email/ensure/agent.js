@@ -12,14 +12,10 @@
 const { join } = require('node:path');
 const fs = require('node:fs');
 const chalk = require('chalk').default;
-const { levelFile } = require('@omega.js/config');
+const { levelFile, resolvedBrandHost } = require('@omega.js/config');
 const { ensureDoc } = require('../../../lib/ensure-doc.js');
 const { getBaselineKnowledge, getBaselineFilter } = require('../lib/baseline.js');
 const { parseKnowledgeFile } = require('../lib/knowledge-file.js');
-
-function extractDomain(websiteUrl) {
-  return websiteUrl.replace(/^https?:\/\//, '').replace(/\/.*$/, '');
-}
 
 /**
  * The default Gmail filter query: everything addressed to the brand's domain
@@ -33,7 +29,9 @@ module.exports = async function ensureAgent(context) {
 
   const brandName = brandConfig.brand.name;
   const websiteUrl = brandConfig.brand.url;
-  const domain = extractDomain(websiteUrl);
+  const domain = resolvedBrandHost(brandConfig);
+  // With no domain the filter would be a bare `@`, and the agent would answer all mail
+  if (!domain) throw new Error("no brand.url configured: the agent's mail filter is made from its domain");
 
   // The filter + knowledge file: the brand's own, else its company's, never the two mixed
   const knowledgeFile = levelFile(join('config', 'replyify.md'), { brandRoot, companyRoot, env: options?.env });

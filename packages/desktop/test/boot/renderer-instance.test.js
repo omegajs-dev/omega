@@ -30,6 +30,12 @@ describe('the renderer instance in its built view', { skip: fixtureOnly() }, () 
       methods: ['enableFontAwesome', 'getWebsiteUrl', 'getVersion'],
       account: { onOmega: [], onAuth: ['getUser', 'signIn', 'signOut'] },
     }));
+
+    test('a window that has started writes a price in the brand\'s euros and finds a plan, both through omega.payment', async () => {
+      const omega = await waitFor(() => window.__omegaInstance);
+      await omega.ready;
+      return { price: omega.payment.formatPrice(999), plan: omega.payment.product('pro').name };
+    }, (value) => assert.deepStrictEqual(value, { price: '€9.99', plan: 'Pro' }));
   });
 
   // A view of its own: the case boots a second instance in the page.

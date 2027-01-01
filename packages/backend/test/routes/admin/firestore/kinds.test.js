@@ -11,6 +11,7 @@ const { createRequire } = require('node:module');
 const { isDeepStrictEqual } = require('node:util');
 const { describe, test } = require('@omega.js/backend/test');
 const { ADMIN, ownBackend, assertNoneHolds } = require('../../../lib/_request-lines.js');
+const withoutTag = require('../../../lib/_without-tag.js');
 
 const ROUTE = '/omega/admin/firestore';
 const SOUP = 'recipes/soup';
@@ -30,7 +31,7 @@ async function backendOf(t, docs = {}) {
   const asked = async (request) => {
     const { status, text } = await own.ask({ key: ADMIN.key, ...request });
 
-    return [status, status === 200 ? JSON.parse(text) : text.replace(/ \([^()]*\)$/, '')];
+    return [status, status === 200 ? JSON.parse(text) : withoutTag(text)];
   };
 
   return {
@@ -241,7 +242,7 @@ describe('Who sends what was read, and what is written down of it', () => {
       for (const before of [STORED, { body: 'a guess' }]) {
         const { status, text } = await ask({ path: ROUTE, method: 'POST', body: { path: SOUP, document: { note: 'mine' }, merge: false, before }, key });
 
-        assert.deepStrictEqual([status, text.replace(/ \([^()]*\)$/, '')], refused);
+        assert.deepStrictEqual([status, withoutTag(text)], refused);
       }
 
       assert.deepStrictEqual(await changed(), []);

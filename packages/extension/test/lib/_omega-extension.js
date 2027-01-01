@@ -42,14 +42,15 @@ ${stagedSession}
 Object.assign(globalThis, { omega, Omega, stagedSession });
 ${origin ? `globalThis.OMEGA_BUILD_JSON.config.dev = { ...globalThis.OMEGA_BUILD_JSON.config.dev, origin: ${JSON.stringify(origin)} };\n` : ''}`;
 
-// A `brand.url` and a `cloud` only when one is asked for: with no `cloud` no session is restored.
+// A `brand.url`, a `cloud` and a `payment` only when asked for: with no `cloud` no session is restored.
 // Background starts itself, or runs `top`, what a brand's own file does in its place, and listens
 // for a reload on the suite's own port, never to a watcher the developer has running. A page never
 // initializes itself: its boot pings the local API, which the suite names first.
-const scratchFiles = ({ url, origin, cloud, ports, manifest = {}, top = 'omega.initialize();' }) => ({
+const scratchFiles = ({ url, origin, cloud, payment, ports, manifest = {}, top = 'omega.initialize();' }) => ({
   'config/omega.json5': JSON.stringify({
     brand: { id: 'scratch', name: 'Scratch', url },
     cloud,
+    payment,
     targets: { extension: { type: 'extension' }, api: { type: 'backend' } },
   }),
   'src/assets/js/components/background/index.js': `${entry('background', origin)}
@@ -77,8 +78,8 @@ ${top}
 /**
  * A scratch target whose strict-JSON `dist/` holds the extension the real `bundle` task built, and,
  * when `files` holds a view, the pages the real `html` task made of its views.
- * @param {{url?: string, origin?: string, cloud?: object, ports?: object, top?: string, manifest?: object, environment?: string, isShipped?: boolean, files?: object}} [options] -
- *   The brand's `brand.url` and `cloud`, the local website's address, the `dev.ports` its background talks to, what that
+ * @param {{url?: string, origin?: string, cloud?: object, payment?: object, ports?: object, top?: string, manifest?: object, environment?: string, isShipped?: boolean, files?: object}} [options] -
+ *   The brand's `brand.url`, `cloud` and `payment`, the local website's address, the `dev.ports` its background talks to, what that
  *   background runs in place of `omega.initialize()`, manifest keys laid over the scratch ones, the environment the build
  *   bakes (`testing` by default), whether its bundles are what a person is sent, each `@dev-only` block cut out (a
  *   production build's always are), and more `{ relativePath: content }` files of the target
@@ -105,7 +106,7 @@ async function bundledTarget({ environment = 'testing', isShipped = false, files
 
 /**
  * Bundle and load the scratch extension as a testing build, for one suite file's `before`.
- * @param {{url?: string, origin?: string, cloud?: object, ports?: object, top?: string, built?: string}} [options] - What bundledTarget takes,
+ * @param {{url?: string, origin?: string, cloud?: object, payment?: object, ports?: object, top?: string, built?: string}} [options] - What bundledTarget takes,
  *   none by default, or `built`, a folder it answered, for a Chrome of a case's own on a build its suite shares
  * @returns {Promise<object>} `inWorker(fn, ...args)` answers what `fn` answers in the live worker, and
  *   `workerLines()` what that worker printed since it started, as `{ type, text }`, `workerConsole()` the same lines with

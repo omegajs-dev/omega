@@ -64,13 +64,17 @@ function levelEntries(label, root) {
 
 /**
  * The files OUTSIDE the target tree that its build still reads: the brand's, and
- * its company's when there is a company tree. An edit to one must dirty every
- * target's fingerprint, or the converged skip serves stale output.
+ * its company's when there is a company tree, with the backend code that one shares.
+ * An edit to one must dirty every target's fingerprint, or the converged skip serves
+ * stale output.
  */
 function chainFiles({ brandRoot, companyRoot }) {
   return [
     ...levelEntries('brand', brandRoot),
-    ...(companyRoot ? levelEntries('company', companyRoot) : []),
+    ...(companyRoot ? [
+      ...levelEntries('company', companyRoot),
+      { label: 'company-targets', file: path.join(companyRoot, 'targets') },
+    ] : []),
   ];
 }
 

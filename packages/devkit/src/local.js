@@ -24,6 +24,7 @@ const { writeJson } = require('./write-json');
 const { readableTargets, specFlip } = require('./spec-flip');
 const { isMonorepoRoot } = require('./monorepo-root');
 const { resolvePackageDir, resolvePackageRealDir } = require('./installed-package');
+const { readLogHeader } = require('./attach-log-file');
 
 // Constants
 const SCOPE = '@omega.js/';
@@ -37,7 +38,6 @@ const VENDOR_PROPAGATION_LOCK = path.join('.omega', 'vendor-propagation.lock');
 // the watch reads its state from here — the file is truncated per launch and
 // its header names the pid that owns it.
 const WATCH_LOG = path.join('.temp', 'logs', 'watch-all.log');
-const WATCH_LOG_HEADER = /^# omega log — \S+ — pid=(\d+)$/;
 const WATCH_LOG_POLL_MS = 200;
 
 /**
@@ -619,9 +619,9 @@ function awaitRunningWatchReady(options) {
     const lines = carry.split('\n');
     carry = lines.pop();
     for (const line of lines) {
-      const header = WATCH_LOG_HEADER.exec(line.trim());
+      const header = readLogHeader(line);
       if (header) {
-        headerPid = Number(header[1]);
+        headerPid = header.pid;
       }
       tracker.push(line);
     }

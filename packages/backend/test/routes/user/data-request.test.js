@@ -1,9 +1,9 @@
 /**
- * Test: /user/data-request and its download. A new request stamps its record with one whole
- * second, so its `created` never reads later than its `updated`. The download answers a short
- * link to the file the nightly job has made, to the person it belongs to alone. Each of the three
- * calls that mail answers once its mail is out, a mail that fails refuses none of them, and no text
- * the person wrote is a link in it: the mail goes to an address nobody has proved to be theirs.
+ * Test: /user/data-request and its download. The download answers a short link to the file the
+ * nightly job has made, to the person it belongs to alone. No request stands beside a deletion of
+ * the account that waits. Each of the three calls that mail answers once its mail is out, a mail
+ * that fails refuses none of them, and no text the person wrote is a link in it: the mail goes to
+ * an address nobody has proved to be theirs.
  *
  * The real routes on a real instance, over a project and a bucket of the case's own on the
  * emulators. Each mail runs the real mailer up to the capture every testing send ends at.
@@ -19,9 +19,11 @@ const { describe, test, emulator, withEnv } = require('@omega.js/backend/test');
 const { loadHandler } = require('../../../dist/omega/libraries/load-handler.js');
 const [post, get, remove, download] = ['post', 'get', 'delete', 'download/get'].map((file) => loadHandler(require.resolve(`../../../dist/omega/routes/user/data-request/${file}.js`)));
 const { stamp } = require('@omega.js/client/modules/stamp.js');
+const { deletionLane, answerSessions, recordOf, DELETE_USER } = require('../../lib/_deletion-lane.js');
 const { ownFirestore } = require('../../lib/_own-firestore.js');
 const { ownMailer, ownOmega } = require('../../lib/_own-omega.js');
 const { recordingResponse } = require('../../lib/_route-harness.js');
+const withoutTag = require('../../lib/_without-tag.js');
 
 const UID = '_test-data-request';
 const NOON = Date.parse('2026-03-05T12:00:00.000Z');
@@ -116,6 +118,89 @@ describe('POST /user/data-request', () => {
     assert.deepStrictEqual(addresses.filter((address) => address.includes('evil')), []);
     assert.strictEqual((await own.read(`data-requests/${sent.body.request.id}`)).reason, reason);
   });
+
+  test('its mail says that another one comes when the copy is ready, and what ends the request before that, and names no day for either', async () => {
+    const { mails } = await ask(REQUESTS['a new request']);
+    const { text } = read((await mails())[0]);
+
+    for (const words of [
+      'This can take up to the longest time the law allows. We mail you when your copy is ready.',
+      'If you ask to delete your account before that, this request is cancelled.',
+    ]) {
+      assert.ok(text.includes(words), `"${words}": ${text}`);
+    }
+    // How soon a new one can be asked for is no promise, and a person has to know it
+    assert.deepStrictEqual([...new Set(text.match(/\d+ (?:business |calendar )?days?\b/g))], ['30 days']);
+  });
+
+  test('a person whose account waits to be deleted is told to keep it first: nothing is stored, and no mail goes out', async () => {
+    const waits = { ...person(), deletion: { asked: stamp(stamp().timestampUNIX - (3 * 86400)), held: null } };
+
+    const { own, sent, out } = await ask(REQUESTS['a new request'], waits);
+
+    assert.deepStrictEqual([sent.code, withoutTag(sent.body)], [409, 'Your account waits to be deleted, and a new copy would not be ready before that. Press "Keep my account" first, then ask for your copy.']);
+    assert.deepStrictEqual([await own.changed(), out], [[], []]);
+  });
+});
+
+// Whole requests to a backend that is booted in full, each as Ada
+describe('a data request of a person who asks for the deletion of their account', () => {
+  const ASKS_DELETION = ['ada', DELETE_USER];
+  const KEEPS = ['ada', { route: 'omega/user/deletion', method: 'DELETE', body: {} }];
+  const ASKS_DATA = ['ada', { route: 'omega/user/data-request', method: 'POST', body: { confirmed: true } }];
+  const READS = ['ada', { route: 'omega/user/data-request', method: 'GET' }];
+
+  /** Ada's account, her sign-up finished, beside these documents. It answers `send(request)`, one request's answer, too. */
+  async function laneOf(t, docs = {}) {
+    answerSessions(t);
+    const lane = await deletionLane(t, { docs: { 'users/ada': recordOf('ada', { flags: { signupProcessed: true } }), ...docs } });
+
+    return Object.assign(lane, { send: async (request) => (await lane.requests([request]))[0] });
+  }
+
+  test('ends with it, and does not come back when they keep the account. A new one is taken at once, and waits from then on', async (t) => {
+    const { timestampUNIX: now } = stamp();
+    const [open] = Object.values(stored('pending', stamp(now - (10 * 86400))));
+    const lane = await laneOf(t, { 'data-requests/open': { ...open, owner: 'ada' } });
+
+    const answers = [await lane.send(ASKS_DELETION), await lane.send(KEEPS), await lane.send(READS)];
+    const { status, body } = await lane.send(ASKS_DATA);
+
+    assert.deepStrictEqual(answers, [{ success: true, waiting: true }, { success: true }, { request: null }].map((answer) => ({ status: 200, body: answer })));
+    assert.strictEqual(status, 200, JSON.stringify(body));
+    const { metadata, ...request } = await lane.read(`data-requests/${body.request.id}`);
+    assert.strictEqual(request.status, 'pending');
+    assert.ok(metadata.created.timestampUNIX >= now, 'its wait counts from this request');
+  });
+
+  // No input lands one of the two between what the other has looked up and what it stores, so the case does
+  for (const [what, first, second] of [
+    ['the deletion lands right before the data request is stored', ASKS_DATA, ASKS_DELETION],
+    ['the data request lands right before the deletion is stored', ASKS_DELETION, ASKS_DATA],
+  ]) {
+    test(`sent at the same moment, where ${what}, never waits on an account that does`, async (t) => {
+      const lane = await laneOf(t);
+      const db = lane.admin.firestore();
+      const { runTransaction } = db;
+      let landing = null;
+      db.runTransaction = async (...work) => {
+        // The transactions of the second one pass: it is on its way by then
+        if (!landing) {
+          landing = lane.send(second);
+          await landing;
+        }
+
+        return runTransaction.apply(db, work);
+      };
+
+      await lane.send(first);
+
+      assert.strictEqual((await landing)?.status, 200, 'the premise: it was taken in between');
+      assert.ok((await lane.record('ada')).deletion?.asked.timestampUNIX > 0, 'the account waits');
+      const open = [...await lane.all()].filter(([docPath, { status }]) => docPath.startsWith('data-requests/') && status === 'pending');
+      assert.deepStrictEqual(open, []);
+    });
+  }
 });
 
 describe('GET /user/data-request', () => {

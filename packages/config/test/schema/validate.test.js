@@ -737,6 +737,21 @@ describe('validate', () => {
     }
   });
 
+  // ─── validateConfig: every address can be read ───
+  test('an address nobody can read is refused where it is typed, and one with a path passes', () => {
+    const errorsFor = (brandUrl, webUrl) => validateConfig({
+      ...VALID,
+      brand: { ...VALID.brand, url: brandUrl },
+      targets: { web: { type: 'web', url: webUrl } },
+    }).errors;
+
+    assert.deepStrictEqual(errorsFor('https://exa mple.com', 'https://'), [
+      'config.brand.url "https://exa mple.com" is no web address: write it whole, such as https://example.com',
+      'config.targets.web.url "https://" is no web address: write it whole, such as https://example.com',
+    ]);
+    assert.deepStrictEqual(errorsFor('https://example.com', 'https://www.example.com/shop'), []);
+  });
+
   // ─── validateConfig: authDomain is the brand's own host ───
   test('an authDomain equal to the brand host passes (the playground shape)', () => {
     const { errors } = validateConfig({
@@ -746,6 +761,20 @@ describe('validate', () => {
     });
 
     assert.deepStrictEqual(errors, []);
+  });
+
+  test('an authDomain typed as the brand\'s whole address passes, and one with a port is refused', () => {
+    const errorsFor = (authDomain) => validateConfig({
+      ...VALID,
+      brand: { ...VALID.brand, url: 'https://example.com' },
+      cloud: { provider: 'firebase', config: { projectId: 'acme-app', authDomain } },
+    }).errors;
+
+    assert.deepStrictEqual(errorsFor('https://example.com/'), []);
+
+    const refused = errorsFor('example.com:8080');
+    assert.strictEqual(refused.length, 1);
+    assert.ok(refused[0].startsWith('config.cloud.config.authDomain "example.com:8080" is not this brand\'s host "example.com"'), refused[0]);
   });
 
   test('a firebaseapp.com authDomain hard-fails, naming the self-hosted requirement', () => {

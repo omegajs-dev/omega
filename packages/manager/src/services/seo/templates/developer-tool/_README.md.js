@@ -3,6 +3,7 @@
  * platform download buttons, features, star-history chart, contributing.
  */
 
+const { resolvedBrandHost } = require('@omega.js/config');
 const { repoUrl } = require('@omega.js/devkit/git-remote');
 
 // Windows brand icon as a base64 SVG — shields.io renders macOS/Linux from
@@ -23,7 +24,8 @@ module.exports = function generateReadme(data) {
   const downloadUrl = cta?.url || brand?.url || '';
   const brandUrl = brand?.url || '';
   const brandDescription = brand?.description || '';
-  const domain = brandUrl.replace(/^https?:\/\//, '').replace(/\/$/, '');
+  // The badge service reads a single dash as the end of a part, and two as one dash
+  const badgeDomain = resolvedBrandHost({ brand }).replaceAll('-', '--');
   const encodedUrl = encodeURIComponent(brandUrl);
 
   const lines = [];
@@ -40,7 +42,7 @@ module.exports = function generateReadme(data) {
   lines.push('<p>');
   lines.push(`<a href="${downloadUrl}"><img src="https://img.shields.io/badge/Download-Free-28a745?style=for-the-badge" alt="Download Free"></a>`);
   lines.push('&nbsp;');
-  lines.push(`<a href="${platformUrl}"><img src="https://img.shields.io/badge/Website-${domain}-blue?style=for-the-badge" alt="Visit Website"></a>`);
+  lines.push(`<a href="${platformUrl}"><img src="https://img.shields.io/badge/Website-${badgeDomain}-blue?style=for-the-badge" alt="Visit Website"></a>`);
   lines.push('</p>');
   lines.push('');
   lines.push('<p>');

@@ -7,6 +7,7 @@
 const assert = require('node:assert/strict');
 const { describe, test, emulator, assertSuccess, assertError } = require('@omega.js/backend/test');
 const { ADMIN, ownBackend, assertNoneHolds, assertOneHolds } = require('../../../lib/_request-lines.js');
+const withoutTag = require('../../../lib/_without-tag.js');
 const TEST_PATH = '_test/firestore-test-doc';
 
 describe('Admin Firestore read/write operations', () => {
@@ -170,7 +171,7 @@ describe('DELETE /admin/firestore', () => {
     const remove = async (path) => {
       const { status, text } = await ask({ path: '/omega/admin/firestore', method: 'DELETE', body: { path }, key: ADMIN.key });
 
-      return [status, status === 200 ? JSON.parse(text) : text.replace(/ \([^()]*\)$/, '')];
+      return [status, status === 200 ? JSON.parse(text) : withoutTag(text)];
     };
 
     return { remove, changed };

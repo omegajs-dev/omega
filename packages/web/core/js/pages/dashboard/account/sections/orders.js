@@ -9,7 +9,6 @@
 
 // Libraries
 import omega from '@omega.js/web/runtime';
-import { moneyText } from '@omega.js/client/modules/price-text.js';
 import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
 import { fetchOrders, requestRefundFor } from '../modules/orders.js';
 
@@ -114,7 +113,7 @@ function row(order) {
           </div>
         </div>
         <div class="text-end">
-          <div>${escape(moneyText(order.unitAmount, order.currency))}</div>
+          <div>${escape(omega.payment.formatPrice(order.unitAmount, { currency: order.currency }))}</div>
           <span class="${status.badgeClass}"><span class="${status.dotClass}"></span>${escape(status.label)}</span>
         </div>
       </div>

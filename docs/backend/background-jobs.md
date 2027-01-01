@@ -48,6 +48,7 @@ form.on('submit', ({ data }) => essay.start({ topic: data.topic }));
 
 - `src/jobs/<name>.js`, an ES module whose default export is an async function receiving one object. The name is lowercase letters, digits and hyphens.
 - **omega's own job is `data-copy`**, [the copy of a person's data](personal-data.md#making-it). A brand's file takes the place of one of omega's own with the same name, so leave that name free.
+- **A company can share a job with its brands** ([where its file goes](../manager/company.md#backend-code)). A brand's file of the same name takes its place.
 
 | Key | What it is |
 |---|---|

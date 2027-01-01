@@ -104,6 +104,13 @@ const USER_SCHEMA = {
     $passthrough: true,
     signupProcessed: { type: 'boolean', default: false },
   },
+  // The person asked for their account to be deleted, and it waits. `asked` is when they did, at
+  // epoch while nobody has, and `held` the sentence that says what keeps it from going.
+  // Server-written: a page that could write it could end the wait, or an account that is open.
+  deletion: {
+    asked: '$timestamp',
+    held: { type: 'string', default: null, nullable: true },
+  },
   affiliate: {
     code: { type: 'string', default: '$randomId' },
     referrals: { type: 'array', default: [] },

@@ -3,13 +3,16 @@
  */
 
 // Libraries
-import { setupDeleteForm } from '__main_assets__/js/libs/auth/delete-account.js';
+import { setupDeleteForm, setupKeepForm } from '__main_assets__/js/libs/auth/delete-account.js';
 
-// Initialize delete section
+// Initialize delete section, and the notice above all of them that keeps the account
 export async function init() {
   if (document.getElementById('delete-account-form')) {
     setupDeleteForm('#delete-account-form');
   }
+
+  // The page's own title takes the focus: the notice goes with its button, whichever section is open
+  setupKeepForm({ $next: document.getElementById('account-title') });
 }
 
 // Load delete section data (if needed)

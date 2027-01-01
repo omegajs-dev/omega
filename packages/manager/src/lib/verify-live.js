@@ -8,7 +8,7 @@
  */
 const dns = require('node:dns').promises;
 
-const { isDemoProject, defaultAddressReason, targetType } = require('@omega.js/config');
+const { isDemoProject, defaultAddressReason, resolvedBrandHost, targetType } = require('@omega.js/config');
 const { getApexDomain } = require('@omega.js/config/apex-domain');
 
 // A live page is bigger than this; a 200 carrying less is an empty shell
@@ -34,14 +34,14 @@ function resolveVerifySurface(brandConfig) {
   }
 
   const url = (brandConfig?.brand?.url || '').replace(/\/$/, '');
-  if (!url) {
+  const hostname = resolvedBrandHost({ url });
+  if (!hostname) {
     return { url: null, hostnames: [], gated: 'no brand.url configured' };
   }
 
   const pagesReason = defaultAddressReason(url);
   if (pagesReason) return { url: null, hostnames: [], gated: pagesReason };
 
-  const hostname = new URL(url).hostname;
   // www is a platform DNS record on the apex only — a subdomain brand's www
   // belongs to the parent brand, so it is not this brand's to verify.
   const hostnames = getApexDomain(hostname) === hostname ? [hostname, `www.${hostname}`] : [hostname];

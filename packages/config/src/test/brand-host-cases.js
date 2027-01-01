@@ -21,6 +21,31 @@ module.exports = [
     host: 'switchboard.streamforge.app',
   },
   {
+    name: 'a slash at the end is no part of the host',
+    config: { brand: { url: 'https://example.com/' } },
+    host: 'example.com',
+  },
+  {
+    name: 'a path is no part of the host',
+    config: { brand: { url: 'https://example.com/shop' } },
+    host: 'example.com',
+  },
+  {
+    name: 'a port is no part of the host',
+    config: { brand: { url: 'https://example.com:8080' } },
+    host: 'example.com',
+  },
+  {
+    name: 'capitals become small letters',
+    config: { brand: { url: 'https://EXAMPLE.com' } },
+    host: 'example.com',
+  },
+  {
+    name: 'a www. label stays',
+    config: { brand: { url: 'https://www.example.com' } },
+    host: 'www.example.com',
+  },
+  {
     name: 'an unparseable brand.url gives the empty host',
     config: { brand: { url: 'https://exa mple.com' } },
     host: '',

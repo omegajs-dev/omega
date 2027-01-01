@@ -37,6 +37,7 @@ marketing lanes (`campaigns`, `newsletter`).
 2. **Dashboard**: an interactive run opens replyify.app and takes the pasted agent id, with a
    Disable option. Other runs skip, naming `REPLYIFY_SERVICE_ACCOUNT`.
 
-## Gotcha
+## Gotchas
 
-A wrong `agentId` is a visible error, never a silently created orphan document.
+- A wrong `agentId` is a visible error, never a silently created orphan document.
+- A brand with no `brand.url` that can be read stops the agent's step with "no brand.url configured", since the mail filter is made from its domain.

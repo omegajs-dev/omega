@@ -1,10 +1,12 @@
 /**
  * The deletion of a person, each step run by itself, over a project of the case's own on the
- * emulators: Google's word of the deleted account, the job it starts, and the sweep that starts
- * the job once more later. It stands on _signup-lane.js, whose steps it has too.
- * `_`-prefixed: a helper, never a suite.
+ * emulators: the night that ends an account that has waited, Google's word of the deleted account,
+ * the job it starts, and the sweep that starts the job once more later. It stands on
+ * _signup-lane.js, whose steps it has too. `_`-prefixed: a helper, never a suite.
  */
 const { captureConsole } = require('@omega.js/backend/test');
+const Context = require('../../dist/omega/context.js');
+const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const { deepMerge } = require('../../dist/vendor/config/merge.js');
 const { MINUTE } = require('./_jobs-lane.js');
 const { render } = require('./_own-omega.js');
@@ -58,6 +60,13 @@ async function deletionLane(t, { records = {}, people = [person('ada'), person('
       if (isClockMoved) t.mock.timers.setTime(now);
       else t.mock.timers.enable({ apis: ['Date'], now });
       isClockMoved = true;
+    },
+
+    /** The nightly job of the accounts that wait, alone, this many days after the last thing the case did. */
+    async nightIn(days = 0) {
+      if (days) lane.later(days * 24 * 60);
+      const nightly = loadHandler(require.resolve('../../dist/omega/events/cron/daily/waiting-deletions.js'));
+      await nightly({ ctx: new Context(omega), omega, context: {} });
     },
 
     /** The sweep comes by this many minutes later, and the job it starts runs. */

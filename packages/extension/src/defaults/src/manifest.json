@@ -65,6 +65,8 @@
   // in a dev build, so the live site can message the published extension.
   // DECLARING the key is authoritative: it REPLACES that default outright, and
   // an empty array ships NO origins at all. Leave it out to keep the default.
+  // A `matches` you write, an empty one too, keeps every other extension out in
+  // Chrome, but for those you name in `ids`.
   // externally_connectable: {
   //   matches: [
   //     'https://example.com/*',

@@ -33,6 +33,7 @@ class PayPalAPI {
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: 'grant_type=client_credentials',
+      signal: AbortSignal.timeout(30000),
     });
 
     if (!response.ok) {

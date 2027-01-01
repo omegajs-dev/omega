@@ -1,5 +1,6 @@
 import pushid from 'pushid';
 import powertools from 'node-powertools';
+import { resolvedBrandHost } from '@omega.js/config/brand-host';
 import { onUnlessOff } from '@omega.js/config/env-when';
 
 const reviewsOn = onUnlessOff('reviews.enabled');
@@ -43,12 +44,11 @@ export default async ({ ctx, omega, user, data }) => {
 
   // If reviews are enabled and there are review sites, build the full review URL. A review
   // site files a brand under its web address, so a brand with none asks for no review.
-  const brandUrl = omega.config.brand.url;
-  if (decision.promptReview && reviews.enabled && reviews.sites.length > 0 && brandUrl) {
+  const host = resolvedBrandHost(omega.config);
+  if (decision.promptReview && reviews.enabled && reviews.sites.length > 0 && host) {
     const site = powertools.random(reviews.sites);
-    const brandDomain = new URL(brandUrl).hostname;
 
-    decision.reviewURL = `https://www.${site}/review/${brandDomain}`;
+    decision.reviewURL = `https://www.${site}/review/${host}`;
   } else {
     decision.promptReview = false;
   }

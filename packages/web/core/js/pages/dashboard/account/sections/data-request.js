@@ -55,7 +55,7 @@ function setupDataRequestForm() {
       throw new Error(response.message || 'Failed to submit data request. Please try again later.');
     }
 
-    formManager.showSuccess('Your data request has been submitted. Please check back in up to 14 business days.');
+    formManager.showSuccess(waitsText(response.request));
 
     // Somebody else can have come to the page since: the request is not theirs to see
     if (await isStillHere(uid)) {
@@ -136,10 +136,15 @@ function setupCancelButton() {
   });
 }
 
-// The status is asked for as the section opens (onShow), and at once when somebody else has
-// come to the page: the section may be open, and it shows the request of the person before
+// The status is asked for as the section opens (onShow). The section may be open, so also at once
+// when somebody else has come to the page, and when a deletion is asked for, which cancels the request
 export async function loadData(account, last) {
-  if (!account.authenticated || !last || last.user.uid === account.uid) {
+  if (!account.authenticated || !last) {
+    return;
+  }
+
+  const { uid, deletion } = last.user;
+  if (uid === account.uid && deletion.asked.timestampUNIX === account.deletion.asked.timestampUNIX) {
     return;
   }
 
@@ -178,6 +183,16 @@ async function checkRequestStatus() {
   }
 }
 
+// The day a request was sent
+function dayOf({ metadata }) {
+  return new Date(metadata.created.timestamp).toLocaleDateString();
+}
+
+// What a request that waits says, as it is sent and each time the section opens
+function waitsText(request) {
+  return `Your data request was submitted on ${dayOf(request)}. This can take up to the longest time the law allows. We mail you when your copy is ready.`;
+}
+
 // Show request status UI
 function showRequestStatus(request) {
   const $status = document.getElementById('data-request-status');
@@ -203,11 +218,9 @@ function showRequestStatus(request) {
     $formTrigger.classList.add('d-none');
   }
 
-  const createdDate = new Date(request.metadata.created.timestamp).toLocaleDateString();
-
   if (request.status === 'completed') {
     $statusTitle.textContent = 'Your data is ready';
-    $statusMessage.textContent = `Your data request from ${createdDate} has been processed. Click below to download your data package. This download will expire 30 days after your data became available.`;
+    $statusMessage.textContent = `Your data request from ${dayOf(request)} has been processed. Click below to download your data package. This download will expire 30 days after your data became available.`;
     $download.classList.remove('d-none');
     if (downloadFormManager) {
       downloadFormManager.reset();
@@ -217,7 +230,7 @@ function showRequestStatus(request) {
     trackDataRequest('download_available');
   } else {
     $statusTitle.textContent = 'Request pending';
-    $statusMessage.textContent = `Your data request was submitted on ${createdDate}. Processing may take up to 14 business days. Please check back later.`;
+    $statusMessage.textContent = waitsText(request);
     $download.classList.add('d-none');
     $cancel.classList.remove('d-none');
     if (cancelFormManager) {
@@ -240,6 +253,11 @@ function showRequestForm() {
   $formContainer.classList.remove('d-none');
   if ($formTrigger) {
     $formTrigger.classList.remove('d-none');
+  }
+
+  // The request it sent is over, by a withdrawal or a deletion that was asked for: it takes a new one
+  if (formManager?.state === 'submitted') {
+    formManager.reset();
   }
 }
 

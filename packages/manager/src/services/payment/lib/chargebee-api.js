@@ -43,7 +43,7 @@ class ChargebeeAPI {
       options.body = new URLSearchParams(flat).toString();
     }
 
-    const response = await fetch(url, options);
+    const response = await fetch(url, { ...options, signal: AbortSignal.timeout(30000) });
 
     if (!response.ok) {
       const text = await response.text();

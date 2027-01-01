@@ -18,6 +18,7 @@ const { EDGE_KEY, WRONG_ADDRESS, canHaveEdgeKey } = require('@omega.js/config/ed
 const { deepMerge, isPlainObject } = require('@omega.js/config/merge');
 const Context = require('./context.js');
 const { edgeKeyOf } = require('./context/client-info.js');
+const { METHOD_FILES } = require('./framework-dirs.js');
 const Settings = require('./services/settings.js');
 const { loadRoute } = require('./libraries/load-handler.js');
 const { projectUserForLog, redactHeadersForLog, redactDataForLog, describeBodyForLog } = require('./helpers/log-redaction.js');
@@ -29,9 +30,6 @@ const cors = require('cors')({ origin: true });
 // framework, and nothing in it belongs at a production URL. There are no
 // exceptions: a production host is probed through a real route, `routes/health`.
 const DEV_ONLY_ROUTE_FOLDER = 'test';
-
-// The HTTP method files a route directory may carry (index.js serves every method)
-const METHOD_FILES = ['get', 'post', 'put', 'delete', 'patch', 'options', 'head'];
 
 /**
  * The route path's segments, normalized the SAME way the loader's
@@ -485,5 +483,4 @@ module.exports = {
   isDevOnlyRouteBlocked,
   isRouteOutsideRoutesDir,
   DEV_ONLY_ROUTE_FOLDER,
-  METHOD_FILES,
 };

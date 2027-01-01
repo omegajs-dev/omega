@@ -18,6 +18,7 @@ const { DOWN_ARROW } = require('@omega.js/devkit/test/prompt-streams');
 const { SERVICE_ORDER, OPERATIONS, DEFAULTS } = require('../../../src/config.js');
 const { getBaselineKnowledge, getBaselineFilter } = require('../../../src/services/email/lib/baseline.js');
 const { parseKnowledgeFile } = require('../../../src/services/email/lib/knowledge-file.js');
+const ensureAgent = require('../../../src/services/email/ensure/agent.js');
 const service = require('../../../src/services/email/index.js');
 const { operationsOf, ended, assertRefusedAlone, unsaid } = require('../../lib/changes.js');
 const { makeBrandRoot, readConfigSource } = require('../../lib/config-fixture.js');
@@ -176,6 +177,10 @@ describe('email', () => {
   });
 
   // ─── Setup / skip semantics ──────────────────────────────────────────────────
+  test('email: a brand with no address stops the agent step, whose filter would take in all mail', async () => {
+    await assert.rejects(ensureAgent({ brandConfig: { brand: { name: 'Acme' } } }), { message: "no brand.url configured: the agent's mail filter is made from its domain" });
+  });
+
   test('email: replyify.enabled = false skips the service', async () => {
     const result = await runService(brandConfig({ replyify: { enabled: false } }));
     assert.strictEqual(result.status, 'skipped');

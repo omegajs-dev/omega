@@ -5,7 +5,7 @@ import { WAKEUP_ROUTE } from '@omega.js/client/modules/request.js';
 import { parseCountTarget, formatCount, prefersReducedMotion } from '@omega.js/client/modules/motion.js';
 import { event } from '__main_assets__/js/libs/analytics.js';
 import { toDecimal } from '@omega.js/client/modules/amounts.js';
-import { brandMoney, getCurrency, getProductById, isBrandCurrency, productAmount } from '__main_assets__/js/libs/payment-config.js';
+import { isBrandCurrency } from '__main_assets__/js/libs/payment-config.js';
 import { ONE_TIME_FREQUENCY, resolveFrequency } from '../payment/checkout/modules/state.js';
 
 // Module
@@ -196,10 +196,10 @@ function setupPlanButtons() {
 // Never the card's text, which shows a monthly share. A choice the config does not sell
 // is 0: its visitor still goes on to the checkout.
 function listPrice(planId, cadence) {
-  const product = getProductById(planId);
+  const product = omega.payment.product(planId);
   const frequency = resolveFrequency(product, cadence);
 
-  return frequency in (product?.unitAmount || {}) ? productAmount(product, frequency) : 0;
+  return frequency in (product?.unitAmount || {}) ? omega.payment.unitAmount(product, frequency) : 0;
 }
 
 // Handle plan selection
@@ -239,7 +239,7 @@ function handlePlanSelection(button) {
   trackAddToCart(planId, planName, unitAmount, cadence, planType);
 
   // Log for debugging
-  console.log(`Added to cart: ${planId} (${planType}, ${cadence} frequency) - ${brandMoney(unitAmount)}`);
+  console.log(`Added to cart: ${planId} (${planType}, ${cadence} frequency) - ${omega.payment.formatPrice(unitAmount)}`);
 
   // Special handling for enterprise plan
   if (planId === 'enterprise') {
@@ -272,7 +272,7 @@ function trackPricingToggle(billingType) {
 function trackAddToCart(planId, planName, unitAmount, billingType, planType) {
   const isSubscription = planType === 'subscription';
   // The services read a decimal beside its currency
-  const price = Number(toDecimal(unitAmount, getCurrency()));
+  const price = Number(toDecimal(unitAmount, omega.payment.currency));
 
   const items = [{
     item_id: planId,
@@ -286,7 +286,7 @@ function trackAddToCart(planId, planName, unitAmount, billingType, planType) {
   }];
 
   event('add_to_cart', {
-    currency: getCurrency(),
+    currency: omega.payment.currency,
     value: price,
     items: items
   });

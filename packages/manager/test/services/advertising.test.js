@@ -218,6 +218,12 @@ describe('advertising', () => {
     assert.strictEqual(api.calls.length, 1);
   });
 
+  test('advertising: a brand.url with a path asks for the site of the bare domain', async () => {
+    const result = await runService(brandConfig({ url: `https://${DOMAIN}/shop` }), { adsense: fakeAdsense() });
+
+    assert.deepStrictEqual(result.output.sites, { domain: DOMAIN, state: null, addUrl: SITES_URL });
+  });
+
   // ─── Dry-run ─────────────────────────────────────────────────────────────────
   test('advertising: dry-run behaves identically — the API has no writes at all', async () => {
     const ready = fakeAdsense({ sites: [{ domain: DOMAIN, state: 'READY', autoAdsEnabled: true }] });

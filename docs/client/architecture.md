@@ -45,6 +45,7 @@ export default async ({ omega, options }) => {
 │       ├── identity-paint.js  # The web's early script, which draws the saved copy of the signed-in person
 │       ├── jobs.js            # omega.jobs: starts and follows the backend's background jobs
 │       ├── notifications.js   # FCM push notifications, and when a person is asked about them
+│       ├── payment.js         # omega.payment: the brand's prices and plans
 │       ├── request.js         # omega.request() and createRequest()
 │       ├── sentry.js          # Error tracking integration
 │       ├── service-worker.js  # SW registration and messaging
@@ -77,6 +78,7 @@ Omega (index.js)
 ├── Firestore → Omega (loadFirebaseFirestore)
 ├── Jobs → Omega (firestore, auth, storage, request)
 ├── Notifications → Omega (storage, firestore, serviceWorker, loadFirebaseMessaging)
+├── Payment → Omega (config)
 ├── ServiceWorker → Omega
 ├── Sentry → Omega (dynamic import once the page is idle), @omega.js/monitoring/browser
 ├── Triggers, Icons, Motion (standalone services, built once)

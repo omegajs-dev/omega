@@ -70,7 +70,7 @@
     "puppeteer": "^24.43.1",
     "sharp": "^0.35.3",
     "stripe": "^22.3.0",
-    "workkit-core": "^0.129.0",
+    "workkit-core": "^0.130.3",
     "ws": "^8.21.0"
   },
   "peerDependencies": {

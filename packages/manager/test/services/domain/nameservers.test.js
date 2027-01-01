@@ -282,6 +282,14 @@ describe('domain', () => {
     assert.strictEqual(namecheap.mutations().length, 0);
   });
 
+  test('domain: a brand.url with a slash at its end works on the zone of the bare domain', async () => {
+    const cloudflare = fakeCloudflare({ id: 'zone-1', name: DOMAIN, status: 'active', name_servers: CF_NS });
+
+    await runService(brandConfig({ url: `https://${DOMAIN}/` }), { cloudflare, namecheap: fakeNamecheap({ current: CF_NS }) });
+
+    assert.deepStrictEqual([...new Set(cloudflare.lookups)], [DOMAIN]);
+  });
+
   test('domain: subdomain project manages the PARENT domain\'s nameservers', async () => {
     // playground.omegajs.dev-style brand: the zone AND the registrar entry are
     // the registrable parent — never the subdomain.

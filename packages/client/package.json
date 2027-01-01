@@ -62,6 +62,6 @@
     "@omega.js/monitoring": "*",
     "esbuild": "^0.28.2",
     "prepare-package": "^2.3.0",
-    "workkit-core": "^0.129.0"
+    "workkit-core": "^0.130.3"
   }
 }

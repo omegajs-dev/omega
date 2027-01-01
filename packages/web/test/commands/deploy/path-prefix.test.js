@@ -64,6 +64,18 @@ describe('deploy-path-prefix', () => {
     assert.strictEqual(prefixOf({ brand: { url: 'https://owner.github.io/workkit' } }, { OMEGA_PATH_PREFIX: '/other' }), '/other', 'an explicit export still wins');
   });
 
+  test('a website\'s own url counts ahead of another brand.url, for the base path and for the address it publishes to', () => {
+    const own = 'https://acme.github.io/shop';
+    const plan = buildDirectPlan({
+      url: own,
+      brand: { id: 'acme', url: 'https://acme.test' },
+      repo: { owner: 'Acme' },
+      targets: { web: { type: 'web', url: own } },
+    }, { env: envOf(), cwd: STANDALONE });
+
+    assert.deepStrictEqual([plan.pathPrefix, plan.url], ['/shop/', 'https://acme.github.io/shop/']);
+  });
+
   // GITHUB_REPOSITORY names the repo the RUN checked out (the source monorepo),
   // never the website repo this site is published to, so it never names the
   // mount: a run that read it would mount the build under the source repo's

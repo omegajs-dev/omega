@@ -16,6 +16,8 @@
 | Test | `npx omega test` | Auto-stages first, runs suites against the emulator |
 | Ship | `npx omega deploy` | Auto-stages first, then `firebase deploy` on the staged tree |
 
+- Local dev also watches the backend code of [the brand's company](../manager/company.md#backend-code).
+
 Environment behavior is governed by emulator vs production, not a build flag. See [environment-detection.md](environment-detection.md).
 
 ## Consumer project layout
@@ -42,6 +44,9 @@ targets/<brand>/targets/backend/
 ### Staged dist/ output
 
 - `src/**` → `dist/**` (1:1 copy, no transforms — CJS as-is; `src/public/` handled separately)
+- The company's `targets/<name>/src/`, four folders of it → the same paths of `dist/`, each file the brand has none of ([the backend code a company shares](../manager/company.md#backend-code)).
+  - `dist/company-routes.json` lists the company's routes, for `/omega/company/<path>`. With no company file there is no list.
+  - `dist/brand-routes.json` is there only when the brand and its company have a route of one name. A custom server reads it to keep the brand's own address.
 - `dist/public/` → hosting boilerplate (default `index.html` + `404.html` from templates; consumer `src/public/*` overrides win file-by-file)
 - `package.json` → derived manifest (name/engines/deps only; relative `file:` deps respelled one level deeper for stage-local-packages)
   - `engines.node` is the config's `node.runtime` (default 24), the Node version Google runs the functions on. The target's own `package.json` is never read for it.
@@ -56,7 +61,7 @@ targets/<brand>/targets/backend/
 > **Credentials at runtime.** The key itself is for LOCAL scripts that talk to the real project. On any managed runtime (deployed Cloud Functions / Cloud Run (`K_SERVICE`/`FUNCTION_TARGET`), the emulator, or an explicit `GOOGLE_APPLICATION_CREDENTIALS`), `initialize()` calls `admin.initializeApp()` with NO arguments and authenticates as the runtime's own service identity. When it does fall back to the staged cert, a `project_id` that doesn't match the resolved Firebase `projectId` **throws at boot** rather than warning: a mismatched key authenticates every Firestore call as the wrong identity and surfaces far away as gRPC `UNAUTHENTICATED (16)` on the first read.
 - `node_modules/` preserved across stages (runtime artifacts, never authored)
 - `*.log` at the top of `dist/` preserved
-- **A stage writes only what differs.** It builds the whole tree in `.temp/`, then makes `dist/` equal to it: a file deleted from `src/` goes, and one that is the same is not written.
+- **A stage writes only what differs.** It builds the whole tree in `.temp/`, then makes `dist/` equal to it: a file deleted from `src/` or from the company's code goes, and one that is the same is not written.
   - So a running emulator loads its functions again on a real change alone, and two runs of the same code never disturb each other. A stage that fails leaves `dist/` as it was.
 - A link in `src/` lands in `dist/` as a copy of what it leads to. A program keeps its executable bit, and an empty folder is not staged.
 

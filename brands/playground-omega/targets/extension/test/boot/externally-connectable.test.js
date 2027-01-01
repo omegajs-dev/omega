@@ -5,7 +5,8 @@
  * local dev origin in a dev build). This asserts the real, built manifest of the
  * extension Chromium just loaded, and skips on a target not built yet.
  * Declaring `externally_connectable` in `src/manifest.json` replaces the default
- * outright: if you do that deliberately, edit this test to match the origins you declared.
+ * outright: edit this test to match the origins you declared. With an empty `matches`
+ * no site may message the extension, and this asserts nothing.
  */
 
 const assert = require('node:assert/strict');
@@ -20,7 +21,12 @@ describe('the packaged manifest lets the brand site message the extension', () =
     // Nothing to assert until the brand declares its own site
     if (!brandUrl) return;
 
-    const matches = manifest.externally_connectable?.matches || [];
+    const connectable = manifest.externally_connectable;
+    const matches = connectable?.matches || [];
+
+    // The build ships the key with no origin only where `src/manifest.json` wrote it so
+    if (connectable && matches.length === 0) return;
+
     const origin = `${new URL(brandUrl).origin}/*`;
     assert.ok(matches.includes(origin), `expected ${JSON.stringify(matches)} to include ${JSON.stringify(origin)}`);
   });

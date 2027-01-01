@@ -67,7 +67,6 @@ async function resolveLogoAuth(context) {
       email,
       resolvePassword: createPasswordResolver({
         brandRoot,
-        domain: new URL(brand.url || 'https://invalid.test').hostname,
         brand,
         dryRun: false,
         env,

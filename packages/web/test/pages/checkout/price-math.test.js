@@ -1,9 +1,7 @@
 /**
  * Checkout client pricing: calculatePrices() is the order summary's money
- * math (subtotal/discount/trial/total/recurring), and productAmount() the one
- * reader of a catalog price, which fails naming the product when the price is
- * not there instead of reading it as free. Both are browser modules, so each
- * case runs them in a page of its own; a flat code and a plan selling one
+ * math (subtotal/discount/trial/total/recurring). It is a browser module, so
+ * each case runs it in a page of its own; a flat code and a plan selling one
  * cadence go through the page's own state.
  */
 const assert = require('node:assert/strict');
@@ -18,17 +16,15 @@ const { afterDiscount } = require('../../../dist/vendor/config/amounts.js');
 
 const MODULES = {
   pricing: path.join(CORE_DIR, 'js', 'pages', 'payment', 'checkout', 'modules', 'pricing.js'),
-  config: path.join(CORE_DIR, 'js', 'libs', 'payment-config.js'),
 };
 
-/** The two price modules in the case's own page, each call answered from there. */
-async function priceModules() {
+/** The price module in the case's own page, each call answered from there. */
+async function priceModule() {
   const { call } = await brandPage({ modules: MODULES });
 
   return {
     call,
     calculatePrices: (input) => call(({ pricing }, given) => pricing.calculatePrices(given), input),
-    productAmount: (product, key) => call(({ config }, given, asked) => config.productAmount(given, asked), product, key),
   };
 }
 
@@ -43,7 +39,7 @@ async function receiptWith(product, code) {
 
 describe('checkout-pricing', () => {
   test('one-time product: unitAmount.once drives subtotal and total', async () => {
-    const { calculatePrices } = await priceModules();
+    const { calculatePrices } = await priceModule();
     const { subtotal, total, recurring } = await calculatePrices({
       product: { id: 'launch-kit', type: 'one-time', trial: { days: 14 }, unitAmount: { once: 999 } },
       frequency: 'annually', // URL default: must be ignored for one-time
@@ -54,23 +50,8 @@ describe('checkout-pricing', () => {
     assert.deepStrictEqual({ subtotal, total, recurring }, { subtotal: 999, total: 999, recurring: 999 });
   });
 
-  test('productAmount: a real 0 price answers 0, never a missing price', async () => {
-    const { productAmount } = await priceModules();
-
-    assert.strictEqual(await productAmount({ id: 'starter', type: 'subscription', unitAmount: { monthly: 0 } }, 'monthly'), 0);
-  });
-
-  test('productAmount: a price the product does not name fails, naming the product and the key', async () => {
-    const { productAmount } = await priceModules();
-
-    await assert.rejects(
-      productAmount({ id: 'starter', type: 'subscription', unitAmount: { monthly: 500 } }, 'annually'),
-      { message: 'Product "starter" has no "annually" price' },
-    );
-  });
-
   test('the total of every price from 1 to 5,000 with every code from 1% to 100% is the number the backend charges', async () => {
-    const { call } = await priceModules();
+    const { call } = await priceModule();
     const totals = await call(({ pricing }) => {
       const found = [];
       for (let once = 1; once <= 5000; once += 1) {
@@ -115,7 +96,7 @@ describe('checkout-pricing', () => {
   });
 
   test('subscription: frequency price + free trial zeroes today, recurring stays', async () => {
-    const { calculatePrices } = await priceModules();
+    const { calculatePrices } = await priceModule();
     const product = { id: 'premium', type: 'subscription', trial: { days: 14 }, unitAmount: { monthly: 999, annually: 9999 } };
 
     const annual = await calculatePrices({ product, frequency: 'annually', discountPercent: 0, trialEligible: true });
@@ -132,7 +113,7 @@ describe('checkout-pricing', () => {
     // renewal for a `duration: 'once'` code (a once Stripe coupon, "first payment
     // only" in the terms line). Due-today carries the discount; recurring is
     // list price.
-    const { calculatePrices } = await priceModules();
+    const { calculatePrices } = await priceModule();
     const product = { id: 'premium', type: 'subscription', unitAmount: { monthly: 1000 } };
     const prices = await calculatePrices({ product, frequency: 'monthly', discountPercent: 20, discountDuration: 'once', trialEligible: false });
 
@@ -153,7 +134,7 @@ describe('checkout-pricing', () => {
   test('an absent duration is read as `once`: the receipt never promises an unhonored renewal', async () => {
     // A code that reaches the page without a duration gets the conservative read
     // in BOTH shapes: discount today, list price at renewal.
-    const { calculatePrices } = await priceModules();
+    const { calculatePrices } = await priceModule();
     const product = { id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { monthly: 1000 } };
 
     const percent = await calculatePrices({ product, frequency: 'monthly', discountPercent: 20, trialEligible: false });
@@ -167,7 +148,7 @@ describe('checkout-pricing', () => {
 
   test('a recurring-duration code does ride every cycle: duration is read, not assumed', async () => {
     // Proves the rule is the code's own `duration`, not a hardcoded "never".
-    const { calculatePrices } = await priceModules();
+    const { calculatePrices } = await priceModule();
     const product = { id: 'premium', name: 'Premium', type: 'subscription', unitAmount: { monthly: 1000 } };
 
     const forever = await calculatePrices({ product, frequency: 'monthly', discountPercent: 20, discountDuration: 'forever', trialEligible: false });

@@ -53,7 +53,7 @@ async function runningPlan({ ctx, omega, uid, record, isOwn }) {
       return {
         code: 'plan-running',
         message: isOwn
-          ? `Your plan ${name} is still being charged. Cancel it on your billing page first, then delete the account. If it is not there, contact us.`
+          ? `Your plan ${name} is still being charged. Cancel it on your billing page, then your account can be deleted. If it is not there, contact us.`
           : `${service} still charges this account for ${name} (${resourceId}). Cancel that plan first: "Cancel plan" on the users page, or at ${service} itself.`,
       };
     }
@@ -88,7 +88,7 @@ function openCheckout({ ctx, omega, uid, isOwn }) {
     return {
       code: 'checkout-open',
       message: isOwn
-        ? `A checkout you opened can still be paid until ${time}. Try again after that.`
+        ? `A checkout you opened can still be paid until ${time}. Your account can be deleted after that.`
         : `A checkout of this account at ${paymentProvider(last.provider).name} can still be paid until ${time}. Try again after that.`,
     };
   });

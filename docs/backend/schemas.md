@@ -214,7 +214,7 @@ const edits = sentFields(data, ctx.request.data);
   - `of` becomes `items`, and `fields` nested `properties`. A `required: true` field joins its level's `required`.
   - A `value` or `path` field is left out, since the caller cannot set it through the body; so are `clean`, `trim` and `sanitize`.
 - `routeInputSchema(tool, { cwd })` in `src/mcp/utils.js` takes a tool's `method` (`GET`) and served `path` (`/omega/admin/firestore`), and names the schema with the router's own `resolveRoutePath()` (`framework-dirs.js`), unless the tool's `schema` names it.
-  - `schemasDirOf(path, cwd)`, beside it, picks the folder: the framework's schemas under `/omega` or `/omega_api`, else the brand's `<cwd>/schemas`.
+  - `schemasDirOf(path, cwd)`, beside it, picks the folder: the framework's schemas under `/omega` or `/omega_api`, else the brand's `<cwd>/schemas`. Under `/omega/company/` it is the brand's too, where the build puts [the company's schemas](../manager/company.md#backend-code).
   - It reads the schema through `Settings.declarationOf()`, the loader `Settings.resolve()` uses (`<method>.js`, else `index.js`), with a signed-out user and empty request parts, and converts it.
   - A route with no schema file throws (`No schema for GET request`).
 - `withRouteInputs(tools, { cwd, label })`, beside it, gives every tool with a `path` its `inputSchema`, in a new object. A route tool that types its own `inputSchema`, or also has a `handler`, throws there, naming the tool.

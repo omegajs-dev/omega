@@ -6,9 +6,14 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const { describe, test, mkTmp } = require('@omega.js/web/test');
+const { describe, test, mkTmp, writeTree } = require('@omega.js/web/test');
 const { migrateTarget } = require('../../../dist/migrate/index.js');
 const { stageLegacyConsumer } = require('../../lib/migrate-fixtures.js');
+
+const CONFIG = "{ brand: { id: 'acme', name: 'Acme', url: 'https://acme.test' }, targets: { web: { type: 'web' } } }\n";
+
+/** The due lines of a report run on a converted website that holds these files alone. */
+const dueWith = (files) => migrateTarget(writeTree({ 'config/omega.json5': CONFIG, ...files }, 'omega-migrate-target-')).due;
 
 describe('migrate-target', () => {
   test('migrateTarget: report mode lists every pending legacy shape as a due line and writes nothing', () => {
@@ -52,7 +57,7 @@ describe('migrate-target', () => {
     fs.mkdirSync(path.join(root, 'src', 'assets', 'js', 'lib'), { recursive: true });
     fs.writeFileSync(path.join(root, 'src', 'assets', 'js', 'lib', 'prompt.js'), "function build() {\n  const jetpack = require('fs-jetpack');\n  return jetpack;\n}\n");
     fs.mkdirSync(path.join(root, 'test', 'build'), { recursive: true });
-    fs.writeFileSync(path.join(root, 'test', 'build', 'xp-curve.js'), 'module.exports = {};\n');
+    fs.writeFileSync(path.join(root, 'test', 'build', 'xp-curve.js'), "module.exports = { layer: 'build', description: 'xp curve', run: async (ctx) => ctx.expect(1).toBe(1) };\n");
     fs.mkdirSync(path.join(root, 'src', 'pages', 'dashboard'), { recursive: true });
     fs.writeFileSync(path.join(root, 'src', 'pages', 'dashboard', 'new.md'), '---\nlayout: page\nasset_path: dashboard/edit\n---\n');
 
@@ -90,6 +95,45 @@ describe('migrate-target', () => {
       const due = dueFor();
       assert.ok(!due.some((line) => line.includes('node.test.js')), due.join('\n'));
     });
+
+    test('a helper that holds no test is never due: a function, a `run` that is a number, a `run` above its export, by itself or named there', () => {
+      assert.deepStrictEqual(dueWith({
+        'test/lib/shell.js': "const { execFileSync } = require('node:child_process');\n\nconst run = (command) => execFileSync(command);\n\nmodule.exports = { run };\n",
+        'test/lib/dist.js': "const path = require('node:path');\n\nmodule.exports = function distFile(name) {\n  return path.join('dist', name);\n};\n",
+        'test/lib/speeds.js': 'const SPEED = 4;\n\nmodule.exports = { walk: 1, run: SPEED };\n',
+        'test/lib/browser.js': 'class Browser {\n  run(page) {\n    return page.title();\n  }\n}\n\nmodule.exports = { Browser };\n',
+      }), []);
+    });
+
+    test('each shape the old runner ran is due: a `tests` list, written out or in shorthand, a `run` in its three spellings and an `inspect`', () => {
+      const due = dueWith({
+        'test/boot/chat-shell.js': "module.exports = {\n  layer: 'boot',\n  inspect: async ({ page }) => page.title(),\n};\n",
+        'test/build/brand.js': "const { brandId, brandName } = require('./_cases.js');\n\nmodule.exports = {\n  type: 'suite',\n  tests: [brandId, brandName],\n};\n",
+        'test/build/theme.js': "const tests = require('./_cases.js').theme;\n\nmodule.exports = { type: 'suite', tests };\n",
+        'test/build/tokens.js': "module.exports = {\n  layer: 'build',\n  run: (ctx) => ctx.expect(1).toBe(1),\n};\n",
+        'test/build/xp-curve.js': "module.exports = {\n  layer: 'build',\n  run: async (ctx) => ctx.expect(1).toBe(1),\n};\n",
+        'test/page/nav.js': "module.exports = {\n  layer: 'page',\n  async run(ctx) {\n    ctx.expect(1).toBe(1);\n  },\n};\n",
+      });
+
+      assert.deepStrictEqual(due.map((line) => line.split(': a legacy harness file;')[0]), [
+        path.join('test', 'boot', 'chat-shell.js'),
+        path.join('test', 'build', 'brand.js'),
+        path.join('test', 'build', 'theme.js'),
+        path.join('test', 'build', 'tokens.js'),
+        path.join('test', 'build', 'xp-curve.js'),
+        path.join('test', 'page', 'nav.js'),
+      ]);
+    });
+  });
+
+  test('migrateTarget: a script under src/data/, handed out as it stands, is not read for packages', () => {
+    const due = dueWith({
+      'package.json': JSON.stringify({ name: 'acme-website' }),
+      'src/data/widget.js': "const points = require('widget-points');\n\npoints.draw();\n",
+      'src/assets/js/libs/prompt.js': "const prompt = require('prompt-kit');\n\nprompt.ask();\n",
+    });
+
+    assert.deepStrictEqual(due.map((line) => line.split(' is not declared')[0]), [`${path.join('src', 'assets', 'js', 'libs', 'prompt.js')}:1: \`prompt-kit\``]);
   });
 
   test('migrateTarget: a tree with nothing to convert from is an error line, never a clean report', () => {

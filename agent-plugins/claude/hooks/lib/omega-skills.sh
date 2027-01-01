@@ -130,14 +130,14 @@ omega_theme_surface() {
 
 # omega_skill_for_file <file_path>
 # The skill(s) that OWN an editable surface, one per line, omega:theme last. Only a
-# brand's targets/<t>/**, shared themes/** (a company tree's too) and config file, and
-# the monorepo's packages/<pkg>/** answer; the rest is free.
+# brand's targets/<t>/**, shared themes/** (a company tree's too) and config file, a
+# company's shared backend code, and the monorepo's packages/<pkg>/** answer; the rest is free.
 omega_skill_for_file() {
   local file_path="$1"
   [ -n "$file_path" ] || return 0
   command -v jq >/dev/null 2>&1 || return 0
 
-  local brand rest target manifest skill
+  local brand code rest target manifest skill
 
   # The monorepo's own packages, ASKED FIRST, so a brand-shaped fixture inside one
   # is never a brand of its own. The FIRST packages/ segment names the package, and
@@ -161,7 +161,15 @@ omega_skill_for_file() {
 
   brand=$(omega_brand_root "$(dirname "$file_path")")
   if [ -n "$brand" ]; then
+    # Where a company tree keeps code, whether the walk answered the tree or the repo it is in
+    code="${brand%/company}/company/targets"
     case "$file_path" in
+      # Backend code every brand of a company runs. No manifest there names a framework,
+      # and a backend alone reads these four folders.
+      "$code"/*/src/routes/*|"$code"/*/src/schemas/*|"$code"/*/src/hooks/*|"$code"/*/src/jobs/*)
+        echo 'omega:backend'
+        return 0
+        ;;
       "$brand"/config/omega.json5)
         echo 'omega:manager'
         return 0

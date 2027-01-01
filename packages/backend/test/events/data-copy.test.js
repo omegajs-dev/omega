@@ -1,7 +1,8 @@
 /**
  * Test: the copy of a person's data, from their request to its end. The nightly job starts a
  * background job for a request that is 14 days old, which writes everything of the person's into
- * one private file, page by page. 30 days after that the nightly job removes the file.
+ * one private file, page by page, and mails them that it is ready. 30 days after that the nightly
+ * job removes the file.
  *
  * The real nightly job and omega's own `data-copy`, over a project and a bucket of each case's
  * own on the emulators (_jobs-lane.js). No function of the run answers its documents, so a case
@@ -13,14 +14,19 @@ const { finished } = require('node:stream/promises');
 const { describe, test, captureConsole, happensWithin } = require('@omega.js/backend/test');
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 const Context = require('../../dist/omega/context.js');
+const Email = require('../../dist/omega/libraries/email/index.js');
 const { loadHandler } = require('../../dist/omega/libraries/load-handler.js');
 const { writeCopy } = require('../../dist/omega/libraries/person/copy.js');
 const { erasePerson } = require('../../dist/omega/libraries/person/erase.js');
+const capture = require('../../dist/test/utils/email-capture.js');
 const { failWrites } = require('../lib/_firestore-faults.js');
 const { jobsLane, personOf, MINUTE } = require('../lib/_jobs-lane.js');
-const { render } = require('../lib/_own-omega.js');
+const { hrefOf } = require('../lib/_mail-links.js');
+const { render, ownContext } = require('../lib/_own-omega.js');
+const { recordingResponse } = require('../lib/_route-harness.js');
 
 const nightly = loadHandler(require.resolve('../../dist/omega/events/cron/daily/data-requests.js'));
+const deleteAccount = loadHandler(require.resolve('../../dist/omega/routes/user/delete.js'));
 
 const DAY = 24 * 60 * MINUTE;
 const REQUEST = 'data-requests/r';
@@ -48,7 +54,7 @@ const idsOf = (documents) => documents.map(({ id }) => id).sort();
  * @returns {Promise<object>} jobsLane's answer, and the calls documented on each below
  */
 async function copyLane(t, { docs = {}, people = ['ada'], ...options } = {}) {
-  const records = Object.fromEntries(people.map((uid) => [`users/${uid}`, personOf(uid, { owner: uid })]));
+  const records = Object.fromEntries(people.map((uid) => [`users/${uid}`, personOf(uid, { owner: uid, flags: { signupProcessed: true } })]));
   const lane = await jobsLane(t, { bucket: true, files: {}, people, docs: { ...records, ...docs }, ...options });
   const written = captureConsole(t, ['log', 'warn', 'error'], { raw: true });
 
@@ -77,6 +83,9 @@ async function copyLane(t, { docs = {}, people = ['ada'], ...options } = {}) {
 
     /** The error lines so far, as one text. */
     errors: () => written.error.map((args) => args.map(render).join(' ')).join('\n'),
+
+    /** The subject of each mail so far that calls a copy ready. */
+    toldReady: () => capture.readCaptured(lane.omega).map(({ subject }) => subject).filter((subject) => subject.startsWith('Your data is ready')),
   });
 }
 
@@ -295,10 +304,14 @@ describe('a copy nobody waits for any more', () => {
       await admin.auth().deleteUser('ada');
       await erasePerson({ ctx: new Context(omega), omega, uid: 'ada' });
     },
+    'its person asked for the deletion of their account': async ({ omega, read }) => {
+      const { ctx } = ownContext(omega, { req: { method: 'DELETE', headers: {}, query: {}, body: {} }, res: recordingResponse() }, { user: await read('users/ada') });
+      await deleteAccount({ ctx, omega, user: ctx.user, data: { uid: 'ada', reason: '' } });
+    },
   };
 
   for (const [what, end] of Object.entries(ENDS)) {
-    test(`leaves no file when ${what} while it was written`, async (t) => {
+    test(`leaves no file when ${what} while it was written, and nobody is told that it is ready, nor does a later night make one`, async (t) => {
       const lane = await copyLane(t, { docs: { [REQUEST]: waiting(15), 'chats/a': { owner: 'ada' }, 'essays/a': { owner: 'ada' } } });
       let ended = null;
       onEssays(lane.admin, async () => {
@@ -312,8 +325,48 @@ describe('a copy nobody waits for any more', () => {
 
       assert.strictEqual(ended, 'half way', 'the premise');
       assert.deepStrictEqual([await lane.kept(), await lane.request()], [[], undefined]);
+      await lane.night();
+      assert.deepStrictEqual([await lane.kept(), lane.toldReady()], [[], []]);
     });
   }
+});
+
+describe('the mail that a copy is ready', () => {
+  test('goes out once, though two jobs of the request end at the same moment. It leads to the account page, and holds none of the data and no link to the file', async (t) => {
+    const { send } = Email.prototype;
+    const mails = [];
+    // Heard on its way: the capture keeps the first words of a mail, and no address of a link
+    t.mock.method(Email.prototype, 'send', async function (settings) {
+      const result = await send.call(this, settings);
+      mails.push(result.options);
+
+      return result;
+    });
+    const lane = await copyLane(t, { docs: { [REQUEST]: waiting(15), 'essays/a': { owner: 'ada', title: 'Of bees and wasps' } } });
+    await lane.nightly();
+    await lane.nightly();
+    const jobs = await lane.waiting();
+
+    await Promise.all(jobs.map((id) => lane.deliver(id)));
+
+    assert.strictEqual(jobs.length, 2, 'the premise');
+    assert.strictEqual((await lane.request()).status, 'completed');
+    assert.deepStrictEqual(mails.map(({ to, subject }) => ({ to: to.map(({ email }) => email), subject })), [{ to: ['ada@example.com'], subject: 'Your data is ready #r' }]);
+    const [{ content: [{ value: html }] }] = mails;
+    const { pathname, hash } = new URL(hrefOf(html, 'Open my account'));
+    assert.deepStrictEqual({ pathname, hash }, { pathname: '/dashboard/account', hash: '#data-request' });
+    assert.deepStrictEqual(['Of bees and wasps', 'owner/ada', 'owner%2Fada', lane.bucket().name].filter((words) => html.includes(words)), []);
+  });
+
+  test('that fails takes nothing back: the copy is there to be fetched, and the log says why no mail went out', async (t) => {
+    t.mock.method(Email.prototype, 'send', async () => { throw new Error('the mail service is down'); });
+    const lane = await copyLane(t, { docs: { [REQUEST]: waiting(15) } });
+
+    await lane.night();
+
+    assert.deepStrictEqual([(await lane.request()).status, await lane.kept()], ['completed', [FILE]]);
+    assert.ok(lane.errors().includes('the mail service is down'), lane.errors());
+  });
 });
 
 describe('the 30 days of a copy', () => {

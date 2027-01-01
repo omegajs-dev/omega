@@ -239,7 +239,7 @@ function composePricing(payment, features) {
   // renders cards with no bullets rather than inventing copy for them.
   const catalog = isPlainObject(features) ? features : {};
 
-  // The one currency of every price a card shows, `getCurrency()` in the browser
+  // The one currency of every price a card shows, `omega.payment.currency` in the browser
   const currency = payment.currency || 'USD';
 
   // The enterprise tier is a product like any other, marked `enterprise: true`

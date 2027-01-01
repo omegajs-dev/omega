@@ -5,7 +5,6 @@ import { triggerCelebration } from './modules/celebration.js';
 import { verifyPurchase, initialStatus } from './modules/verify.js';
 import omega from '@omega.js/web/runtime';
 import { createLogger } from '__main_assets__/js/libs/logger.js';
-import { getCurrency } from '__main_assets__/js/libs/payment-config.js';
 
 const logger = createLogger('confirmation');
 
@@ -69,7 +68,7 @@ async function initializeConfirmation() {
 function currencyOf(urlParams) {
   const currency = urlParams.get('currency') || '';
 
-  return /^[a-z]{3}$/i.test(currency) ? currency : getCurrency();
+  return /^[a-z]{3}$/i.test(currency) ? currency : omega.payment.currency;
 }
 
 // The sum of the sale, a whole number in the smallest unit. An address somebody typed

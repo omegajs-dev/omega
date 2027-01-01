@@ -1,7 +1,7 @@
 // Pure pricing calculation -- no side effects, no state mutation
 
 import { afterDiscount } from '@omega.js/client/modules/amounts.js';
-import { productAmount } from '__main_assets__/js/libs/payment-config.js';
+import omega from '@omega.js/web/runtime';
 
 // Every sum in and out is a whole number in the smallest unit of the brand's currency.
 // The server returns a code in ONE of two shapes, `discountPercent` or a flat
@@ -16,7 +16,7 @@ export function calculatePrices({ product, frequency, discountPercent, discountA
   const hasFreeTrial = isSubscription && trialEligible && (product.trial?.days > 0);
 
   // `once` is the only one-time key, the one every backend reader takes
-  const subtotal = productAmount(product, isSubscription ? frequency : 'once');
+  const subtotal = omega.payment.unitAmount(product, isSubscription ? frequency : 'once');
 
   // The backend's own sum, so the page names what the provider is asked for, and what
   // came off is the rest

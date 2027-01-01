@@ -63,7 +63,7 @@ npx omega logs:read --since 7d --search "<request id>"  # one request, from its 
 
 | Function name | Type | Description |
 |---------------|------|-------------|
-| `omega_api` | HTTPS | Main API router: the framework's routes (GET/POST/PUT/DELETE) and the MCP endpoint; a consumer route rides its own function |
+| `omega_api` | HTTPS | Main API router: the framework's routes (GET/POST/PUT/DELETE), those of the brand's company and the MCP endpoint; a consumer route rides its own function |
 | `omega_authBeforeCreate` | Auth blocking | Before user creation: disposable email blocking, IP rate limiting, consumer hooks |
 | `omega_authBeforeSignIn` | Auth blocking | Before sign-in: the consumer hook and nothing else |
 | `omega_authOnCreate` | Auth event | After user creation: the account's base record |
@@ -88,5 +88,6 @@ npx omega logs:read --since 7d --search "<request id>"  # one request, from its 
 - A deleted account that left something → `--fn omega_usersDeletionOnWrite`, with `--search <uid>` ([its lines](personal-data.md#what-the-log-says))
 - A background job that failed or never ended → `--fn omega_backgroundJobOnWrite`, with `--search <the job's id>`
 - A data request that stays pending → `--fn omega_cronDaily` for its start, `--fn omega_backgroundJobOnWrite` for the copy, each with `--search <uid>`
+- An account that still waits to be deleted → `--fn omega_cronDaily`, with `--search <uid>` ([what the night does](personal-data.md#the-night-it-runs))
 - Payment not processing → `--fn omega_paymentsWebhookOnWrite`
 - Cron job issues → `--fn omega_cronDaily` or `--fn omega_cronFrequent`

@@ -16,10 +16,22 @@ const { isCI } = require('./ci');
 // Variables
 const logger = new Logger('attach-log-file');
 const ANSI_PATTERN = /\x1B\[[0-9;]*[a-zA-Z]/g;
+// The line attach() opens every log with: when the run started, and the process that writes it
+const HEADER_PATTERN = /^# omega log - (\S+) - pid=(\d+)$/;
 const NOOP_DETACH = function () {};
 
 function stripAnsi(value) {
   return String(value).replace(ANSI_PATTERN, '');
+}
+
+/**
+ * Read the line a log opens with.
+ * @param {string} line - One line of a log
+ * @returns {{ startedAt: string, pid: number }|null} The start as an ISO time and the process, or null for any other line
+ */
+function readLogHeader(line) {
+  const header = HEADER_PATTERN.exec(line.trim());
+  return header && { startedAt: header[1], pid: Number(header[2]) };
 }
 
 // Factory — each call returns an independent tee with its own closure state.
@@ -47,7 +59,7 @@ function createTee() {
     try {
       fs.mkdirSync(path.dirname(abs), { recursive: true });
       fd = fs.openSync(abs, options && options.append ? 'a' : 'w');
-      fs.writeSync(fd, `# omega log — ${new Date().toISOString()} — pid=${process.pid}\n`);
+      fs.writeSync(fd, `# omega log - ${new Date().toISOString()} - pid=${process.pid}\n`);
     } catch (e) {
       // A log file we cannot open is a lost log, never a lost process — the tee exists to
       // observe the run, so it declines and the run continues untouched.
@@ -233,5 +245,6 @@ module.exports = attachLogFile;
 module.exports.detach         = singleton.detach;
 module.exports.mark           = singleton.mark;
 module.exports.stripAnsi      = stripAnsi;
+module.exports.readLogHeader  = readLogHeader;
 module.exports.createTee      = createTee;
 module.exports.createChildLog = createChildLog;

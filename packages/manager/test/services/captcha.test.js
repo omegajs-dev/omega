@@ -202,6 +202,12 @@ describe('captcha', () => {
     assert.strictEqual(api.calls[0].method, 'verify');
   });
 
+  test('captcha: a brand.url with a slash at its end names the bare domain for the key\'s list', async () => {
+    const result = await runService(brandConfig({ url: `https://${DOMAIN}/` }), { recaptcha: fakeRecaptcha() });
+
+    assert.deepStrictEqual(result.output.siteKey.domains, [DOMAIN]);
+  });
+
   test('captcha: invalid secret fails the service with .env guidance', async () => {
     const api = fakeRecaptcha({ errorCodes: ['invalid-input-secret'] });
 

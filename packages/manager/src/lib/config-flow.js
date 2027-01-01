@@ -9,7 +9,7 @@
  * and any other value means USE IT (docs/manager/index.md § The setup contract).
  */
 const chalk = require('chalk').default;
-const { setAtPath, getAtPath } = require('@omega.js/config');
+const { setAtPath, getAtPath, resolvedBrandHost } = require('@omega.js/config');
 const { onUnlessOff } = require('@omega.js/config/env-when');
 const { input, select, isInteractive, openOrPrint } = require('@omega.js/devkit/prompt');
 const { writeBrandConfig, configHome, writtenConfig } = require('./config-write.js');
@@ -57,22 +57,25 @@ function isAuthored(context, path) {
 
 /**
  * Whether an item's display name fuzzily matches the brand (id, name, or
- * domain, ignoring case/spaces/hyphens) — those sort to the top of lists.
+ * domain, ignoring case/spaces/hyphens, and dots for the domain): those sort
+ * to the top of lists.
  */
 function matchesBrand(itemName, brand) {
   if (!brand) {
     return false;
   }
 
+  const joined = (domain) => domain.replace(/[.-]/g, '');
+
   const brandId = (brand.id || '').toLowerCase().replace(/-/g, '');
   const brandName = (brand.name || '').toLowerCase().replace(/\s+/g, '');
-  const brandUrl = (brand.url || '').toLowerCase().replace(/^https?:\/\//, '').replace(/\./g, '');
+  const brandHost = joined(resolvedBrandHost({ brand }));
   const name = itemName.toLowerCase().replace(/[\s-]/g, '');
 
   return Boolean(
     (brandId && (name.includes(brandId) || brandId.includes(name)))
     || (brandName && (name.includes(brandName) || brandName.includes(name)))
-    || (brandUrl && name.includes(brandUrl)),
+    || (brandHost && joined(name).includes(brandHost)),
   );
 }
 

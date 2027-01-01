@@ -15,16 +15,21 @@ export const DELETION_TIMEOUT_MS = 90000;
 /**
  * Have the backend delete a person's account.
  * @param {string} uid - whose; with somebody else signed in by now nothing is sent
- * @param {string} [reason] - why, in the person's own words
- * @returns {Promise<void>} settles once the account is gone; rejects with the backend's refusal,
- *   or with why nothing was sent
+ * @param {object} [options]
+ * @param {string} [options.reason] - why, in the person's own words
+ * @param {boolean} [options.isFinished] - whether their sign-up is finished, so that the account waits
+ * @returns {Promise<{ waiting: boolean|undefined }>} the backend's answer. With `waiting` the account
+ *   is there and waits to be deleted, else it is gone. It rejects with the backend's refusal, or
+ *   with why nothing was sent
  */
-export async function requestDeletion(uid, reason) {
+export async function requestDeletion(uid, { reason, isFinished = false } = {}) {
   const response = await omega.request('/omega/user', {
     method: 'DELETE',
     uid,
     timeout: DELETION_TIMEOUT_MS,
-    tries: 2,
+    // "Keep my account" can land before a first try has its answer, and a second one would begin the
+    // wait again. The page hears from the record that the account waits, whatever becomes of the answer
+    tries: isFinished ? 1 : 2,
     body: {
       reason: reason || '',
       confirmed: true,
@@ -36,4 +41,6 @@ export async function requestDeletion(uid, reason) {
   if (!response.success) {
     throw new Error(response.message || 'Failed to delete account');
   }
+
+  return response;
 }

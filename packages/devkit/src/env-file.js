@@ -14,4 +14,15 @@
  */
 const ENV_FILE = '.env';
 
-module.exports = { ENV_FILE };
+/**
+ * Whether a name is an env file's, the base file or an overlay (`.env.production`), as every
+ * brand's `.gitignore` names them: what holds secrets and never travels with shared files.
+ *
+ * @param {string} name - A file's or a folder's own name, without the path to it.
+ * @returns {boolean}
+ */
+function isEnvFile(name) {
+  return name === ENV_FILE || name.startsWith(`${ENV_FILE}.`);
+}
+
+module.exports = { ENV_FILE, isEnvFile };

@@ -69,7 +69,7 @@ describe('attach-log-file', () => {
 
     // File side: same lines, no escape codes.
     const contents = fs.readFileSync(logPath, 'utf8');
-    assert.match(contents, /^# omega log — /);
+    assert.match(contents, /^# omega log - /);
     assert.match(contents, /^red out$/m);
     assert.match(contents, /^green err$/m);
     assert.ok(!contents.includes('\x1B['), 'file must not contain ANSI escapes');
@@ -374,6 +374,21 @@ describe('attach-log-file', () => {
     const fresh = fs.readFileSync(logPath, 'utf8');
     assert.strictEqual(fresh.includes('first run'), false, 'the default still opens truncated');
     assert.match(fresh, /third run/);
+  });
+
+  test('readLogHeader answers when a log was opened and by which process, and null for a line that is no header', (t) => {
+    const logPath = scratchFile('header.log');
+    t.after(() => fs.rmSync(logPath, { force: true }));
+
+    const before = Date.now();
+    attachLogFile.createTee().attach(logPath, NO_CI)();
+    const after = Date.now();
+
+    const { startedAt, pid } = attachLogFile.readLogHeader(fs.readFileSync(logPath, 'utf8').split('\n')[0]);
+    const opened = new Date(startedAt).getTime();
+    assert.ok(opened >= before && opened <= after, `${startedAt} is when the log was opened`);
+    assert.strictEqual(pid, process.pid);
+    assert.strictEqual(attachLogFile.readLogHeader('Watching 6 packages (src→dist): backend, client'), null);
   });
 
   test('a falsy path is a no-op that returns a no-op detach', (t) => {

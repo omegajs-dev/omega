@@ -10,7 +10,7 @@
  */
 const { googleTokenStorePath } = require('../../lib/google-auth.js');
 const { ensureProjectAccess } = require('./lib/access-heal.js');
-const { isDemoProject, defaultAddressReason } = require('@omega.js/config');
+const { isDemoProject, defaultAddressReason, resolvedBrandHost } = require('@omega.js/config');
 const { getApexDomain } = require('@omega.js/config/apex-domain');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const chalk = require('chalk').default;
@@ -31,16 +31,13 @@ module.exports.run = createServiceRunner({
   setup: async (context) => {
     const cloud = context.brandConfig.cloud || {};
 
-    // Hostname-only: this value feeds authDomain + api.{domain}: a
-    // brand.url carrying a path or port must never leak them into either.
-    // Read before the credential ask: a brand with no domain has no use for one.
-    const brandUrl = context.brandConfig.brand?.url;
-    const domain = brandUrl ? new URL(brandUrl).hostname : '';
+    // Read before the credential ask: a brand with no domain has no use for one
+    const domain = resolvedBrandHost(context.brandConfig);
     if (!domain) {
       return { skip: true, reason: 'no brand.url configured' };
     }
 
-    const pagesReason = defaultAddressReason(brandUrl);
+    const pagesReason = defaultAddressReason(domain);
     if (pagesReason) return { skip: true, reason: pagesReason };
 
     // The shared setup contract: an interactive run asks for the

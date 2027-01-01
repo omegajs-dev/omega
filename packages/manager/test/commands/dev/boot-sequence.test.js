@@ -274,7 +274,7 @@ function reportWatchReady(child, packages) {
 function stageWatchLog(monorepo, { pid, packages, reported }) {
   const logPath = path.join(monorepo, '.temp', 'logs', 'watch-all.log');
   jetpack.write(logPath, `${[
-    `# omega log — ${new Date().toISOString()} — pid=${pid}`,
+    `# omega log - ${new Date().toISOString()} - pid=${pid}`,
     `Watching ${packages.length} packages (src→dist): ${packages.join(', ')}`,
     ...reported.map((name) => `[${name}] [02:00:00] 'prepare-package': Ready for changes!`),
   ].join('\n')}\n`);

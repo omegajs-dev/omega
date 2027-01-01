@@ -20,7 +20,7 @@ const METHODS = ['get', 'post', 'put', 'delete'];
 
 // What there is one of, for the brand, for the caller or for a test run, and what has no plural
 const ONE_OF = [
-  'activity', 'brand', 'content', 'data-request', 'database', 'feedback', 'firestore', 'health', 'lab', 'portal',
+  'activity', 'brand', 'content', 'data-request', 'database', 'deletion', 'feedback', 'firestore', 'health', 'lab', 'portal',
   'roster', 'schema', 'subscription', 'token', 'trial-eligibility', 'usage', 'user', 'webhook',
 ];
 
@@ -113,6 +113,13 @@ describe('How a route is named', () => {
 
   test('an action answers its one method, and no other route but the root and the test echo answers every method', () => {
     assert.deepStrictEqual(faultsUnder(ROUTES_DIR, faultOfMethods), []);
+  });
+
+  // The routes a company shares with its brands answer there, so one of omega's would hide behind them
+  test('no route stands under /company', () => {
+    const addresses = routesUnder(ROUTES_DIR).map(({ address }) => address);
+
+    assert.deepStrictEqual(addresses.filter((address) => address.split('/')[1] === 'company'), []);
   });
 
   test('no route takes an action field but the unsubscribe of every mail', () => {

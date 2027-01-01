@@ -12,7 +12,7 @@ const { isUtf8 } = require('node:buffer');
 const { createHash } = require('node:crypto');
 const jetpack = require('fs-jetpack');
 const { findBrandRoot, localContentDir } = require('@omega.js/config');
-const { ENV_FILE } = require('@omega.js/devkit/env-file');
+const { isEnvFile } = require('@omega.js/devkit/env-file');
 const { isInside, realPath } = require('@omega.js/devkit/typed-path');
 const { errorWithCode } = require('@omega.js/client/modules/error-with-code.js');
 const { assertUnchanged } = require('./changed-meanwhile.js');
@@ -20,7 +20,7 @@ const { assertUnchanged } = require('./changed-meanwhile.js');
 // What a website's folder holds and its repo never does: the secrets of a `.env`, and omega's
 // own two folders, `.temp/` with the key of the local HTTPS certificate in it. A deployed
 // backend could not read them, so a local one does not. The name comes in small letters
-const isOutOfRepo = (name) => ['.omega', '.temp', ENV_FILE].includes(name) || name.startsWith(`${ENV_FILE}.`);
+const isOutOfRepo = (name) => ['.omega', '.temp'].includes(name) || isEnvFile(name);
 
 // The sha git gives a file, as GitHub answers it
 function shaOf(bytes) {

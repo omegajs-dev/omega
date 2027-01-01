@@ -46,7 +46,7 @@ Id `omega`, name "OMEGA", url omegajs.dev (LIVE: GitHub Pages + Cloudflare), cla
 
 **REMAINING GATES**: that first `npm run manage`; the npm publish; one CI-dispatch exercise.
 
-- After each commit of omega, the real brand and every other one on the computer is searched for old names: [local-dev.md](local-dev.md#the-brands-on-this-computer-after-a-commit). The four in-repo brands change in the same commit.
+- After each commit of omega, the real brand and every other one on the computer is looked at for all it changed, and built: [local-dev.md](local-dev.md#the-brands-on-this-computer-after-a-commit). The four in-repo brands change in the same commit.
 
 ## The local era
 

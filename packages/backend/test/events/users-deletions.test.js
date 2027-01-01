@@ -458,16 +458,16 @@ describe('a deletion that does not end at once', () => {
     assert.deepStrictEqual([await lane.left(), await lane.deletion()], [Object.keys(DOCS).sort(), undefined]);
   });
 
-  // By the account's API key, which counts until its record goes: a page that lost the connection asks once more
+  // A page that lost the connection asks once more. A finished account ends at once on an admin's word alone
   for (const [when, ask] of [
     ['one after the other', async (lane, request) => [...await lane.requests([request]), ...await lane.requests([request])]],
     ['at the same moment', (lane, request) => lane.requests([request, request])],
   ]) {
-    test(`a person who asks twice, ${when}, is told twice that it is done, gets one mail, and all of theirs goes`, async (t) => {
-      const lane = await deletionLane(t, { docs: { ...DOCS, 'users/ada': recordOf('ada', { api: { privateKey: 'key-of-ada' }, flags: { signupProcessed: true } }) } });
+    test(`an admin who asks twice for somebody's finished account, ${when}, is told twice that it is done, its person gets one mail, and all of theirs goes`, async (t) => {
+      const lane = await deletionLane(t, { docs: { ...DOCS, 'users/ada': recordOf('ada', { flags: { signupProcessed: true } }), 'users/ben': recordOf('ben', { roles: { admin: true } }) } });
       answerSessions(t);
 
-      const answers = await ask(lane, ['ada', { ...DELETE_USER, headers: { authorization: 'Bearer key-of-ada' } }]);
+      const answers = await ask(lane, ['ben', { ...DELETE_USER, body: { uid: 'ada' } }]);
       const mails = await lane.mails('ada');
       const held = await lane.deletion();
       await lane.sweepIn(31);
@@ -475,7 +475,7 @@ describe('a deletion that does not end at once', () => {
       assert.deepStrictEqual(answers.map(({ status, body }) => [status, body]), [[200, { success: true }], [200, { success: true }]]);
       assert.strictEqual(mails.length, 1, mails.join(', '));
       assert.strictEqual(held?.owner, 'ada', 'the job the first request stored stays');
-      assert.deepStrictEqual(await lane.left(), []);
+      assert.deepStrictEqual(await lane.left(), ['users/ben']);
     });
   }
 

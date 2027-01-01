@@ -1,10 +1,15 @@
 /**
  * frontmatter-rules.js: the codemod rules that rewrite a legacy page's
- * frontmatter keys, each the `{ id, title, apply(text) }` shape of rules.js,
+ * frontmatter keys, each the `{ id, title, apply(text, ctx) }` shape of rules.js,
  * whose RULES table orders them. Frontmatter-scoped and TOP-LEVEL only: an
  * indented key belongs to some other block's data.
  */
 
+const path = require('node:path');
+const { isPlainObject } = require('@omega.js/config/merge');
+const { CONFIG_SECTIONS } = require('../config-sections.js');
+const { parseFrontmatter } = require('../customize.js');
+const { pageTranslationError } = require('../translate/route-include.js');
 const { toLines, fromLines } = require('./lines.js');
 
 const NO_CHANGE = (text) => ({ text, edits: [], findings: [] });
@@ -157,4 +162,145 @@ const sitemapIndex = {
   },
 };
 
-module.exports = { appendFlag, sitemapIndex };
+/**
+ * Split a head into its top-level blocks, each opened by an unindented `key:`. A comment above
+ * a key belongs to that key: a block moved without it would leave the note over another one.
+ * @param {string[]} lines
+ * @param {number} fenceEnd
+ * @returns {Array<{ key: string|null, line: number, keyLine: number, body: string[] }>} `line` is the block's
+ *   first, a comment's included. `key` is null for lines that belong to none
+ */
+function headBlocks(lines, fenceEnd) {
+  const blocks = [];
+  let current = null;
+  let lead = [];
+  for (let i = 1; i < fenceEnd; i++) {
+    const line = lines[i];
+    const opener = line.match(/^([\w-]+):/);
+    if (opener) {
+      current = { key: opener[1], line: i + 1 - lead.length, keyLine: i + 1, body: [...lead, line] };
+      lead = [];
+      blocks.push(current);
+      continue;
+    }
+    if (/^#/.test(line)) {
+      lead.push(line); // a note waiting for the key it describes
+      continue;
+    }
+    if (lead.length) { blocks.push({ key: null, body: lead }); lead = []; } // the key never came
+    if (current && (line.trim() === '' || /^\s/.test(line))) {
+      current.body.push(line);
+      continue;
+    }
+    blocks.push({ key: null, body: [line] }); // a fence-level line of some other shape
+    current = null;
+  }
+  if (lead.length) blocks.push({ key: null, body: lead });
+  return blocks;
+}
+
+/** What the lines of a head say, `{}` when they do not parse. */
+const headData = (lines) => parseFrontmatter(['---', ...lines, '---'].join('\n')).data;
+
+/**
+ * Whether a page's data under a name is its own answer to the site's `translation.include`: the
+ * one config section the build takes bare, so it is right where it stands.
+ * @param {string|null} key
+ * @param {*} value
+ * @returns {boolean}
+ */
+function isPageTranslation(key, value) {
+  return key === 'translation' && pageTranslationError(value) === null;
+}
+
+/**
+ * A head's lines with some of its blocks under the `config:` parent, at the indent that one has.
+ * @param {object[]} blocks - headBlocks' answer
+ * @param {object[]} moved - the ones that go there
+ * @returns {string[]|null} null when the build would refuse that head: its `config:` holds one of
+ *   them already, or one of the two is no plain block
+ */
+function underConfig(blocks, moved) {
+  const config = blocks.find((block) => block.key === 'config');
+  const indent = config?.body.find((line) => /^\s+[^\s#]/.test(line))?.match(/^\s+/)[0] ?? '  ';
+  // Trailing blank lines belong BETWEEN blocks, not inside the moved one
+  const indented = moved.flatMap(({ body }) => body.slice(0, body.findLastIndex((line) => line.trim() !== '') + 1))
+    .map((line) => (line.trim() === '' ? line : `${indent}${line}`));
+  const kept = blocks.filter((block) => !moved.includes(block))
+    .flatMap((block) => (block === config ? [...block.body, ...indented] : block.body));
+  const lines = config ? kept : [...kept, 'config:', ...indented];
+
+  const held = headData(lines).config;
+  return isPlainObject(held) && moved.every((block) => Object.hasOwn(held, block.key)) ? lines : null;
+}
+
+const PAGE_FILE = /^src[\\/]pages[\\/]/;
+
+/**
+ * The line for a config section's name that stays in a head as data of the page's own: where the
+ * build refuses it, or where nothing reads it. None where it is fine as it is.
+ * @param {{ key: string, keyLine: number }} block
+ * @param {string} filePath
+ * @param {function(string, string): boolean} isUnread
+ * @returns {object[]} findings, one at most
+ */
+function keptBlock({ key, keyLine }, filePath, isUnread) {
+  if (PAGE_FILE.test(filePath)) {
+    return [{
+      check: 'config-parent', line: keyLine, severity: 'error',
+      message: `\`${key}\` stays, and the build takes no config section's name in a page's head: put it under \`config:\` `
+        + `if the config was meant, else move it to \`${path.parse(filePath).name}.11tydata.json\` as this page's own data`,
+    }];
+  }
+  if (!isUnread(filePath, key)) return [];
+  return [{
+    check: 'config-parent', line: keyLine, severity: 'warning',
+    message: `\`${key}\` stays this document's own. Put it under \`config:\` if it was meant for the config`,
+  }];
+}
+
+/** The line for a config section that cannot go under this head's `config:` as the two are written. */
+const stuckBlock = ({ key, keyLine }) => ({
+  check: 'config-parent', line: keyLine, severity: 'error',
+  message: `\`${key}\` belongs under \`config:\`, and stays: this head's \`config:\` holds it already, or one of the two is not `
+    + `written as an indented block. Put \`${key}\` under \`config:\` by hand`,
+});
+
+// A bare config section goes under a `config:` parent, since the build refuses it bare on a page.
+// Page machinery (`meta:`, `schema:`) is no config and stays, and so does a name the pages set
+// themselves. It re-indents whole blocks, so it runs with the inserting rules, after the others.
+const configParent = {
+  id: 'config-parent',
+  title: 'bare config sections in frontmatter → under `config:`',
+  apply(text, { filePath, ownerOf = () => 'config', isUnread = () => false } = {}) {
+    const { lines, trailingNewline } = toLines(text);
+    const fenceEnd = fenceEndOf(lines);
+    if (fenceEnd < 0) return NO_CHANGE(text);
+
+    const blocks = headBlocks(lines, fenceEnd);
+    const sections = blocks.filter(({ key, body }) => CONFIG_SECTIONS.has(key) && !isPageTranslation(key, headData(body)[key]));
+    const moved = [];
+    const findings = [];
+    for (const block of sections) {
+      if (ownerOf(filePath, block.key) !== 'config') findings.push(...keptBlock(block, filePath, isUnread));
+      else if (underConfig(blocks, [...moved, block])) moved.push(block);
+      else findings.push(stuckBlock(block));
+    }
+    if (!moved.length) return { text, edits: [], findings }; // already migrated: idempotent
+
+    return {
+      text: fromLines([lines[0], ...underConfig(blocks, moved), ...lines.slice(fenceEnd)], trailingNewline),
+      edits: moved.map((block) => ({
+        rule: 'config-parent', line: block.line,
+        before: `${block.key}:`, after: `config: ${block.key}:`,
+      })),
+      findings: [...findings, {
+        check: 'config-parent', line: moved[0].line, severity: 'warning',
+        message: `moved ${moved.map((block) => `\`${block.key}\``).join(', ')} under \`config:\`: a page overrides omega.json5 there now, `
+          + 'and no config section keeps a bare spelling. Check the merged result renders what the page meant',
+      }],
+    };
+  },
+};
+
+module.exports = { appendFlag, sitemapIndex, configParent, isPageTranslation };

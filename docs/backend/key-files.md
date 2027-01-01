@@ -5,7 +5,8 @@
 | The `Omega` class and its one instance | `src/omega/index.js` |
 | `Context` (the `ctx` every handler receives) | `src/omega/context.js`, `src/omega/context/` |
 | Request pipeline (the ordered steps) | `src/omega/pipeline.js` |
-| `omega_api` dispatch (MCP, framework route) | `src/omega/router.js` |
+| `omega_api` dispatch (MCP, a company's route, framework route) | `src/omega/router.js` |
+| The build of `dist/`, and the company's code in it | `src/cli/utils/stage-functions.js`, `src/cli/utils/company-code.js` |
 | Event dispatcher (`omega.events.run()`) | `src/omega/events.js` |
 | Cron runner | `src/omega/cron.js` |
 | Custom-server mode | `src/omega/server.js` |
@@ -27,9 +28,12 @@
 | Background jobs: their start (`ctx.jobs`), their run and their end | `src/omega/services/jobs.js`, `src/omega/libraries/background-job.js`, run by `src/omega/events/firestore/background-jobs/on-write.js` |
 | The search for a person's documents | `src/omega/libraries/person/records.js` |
 | Whether an account may end, the one list of checks | `src/omega/libraries/person/may-end.js` |
+| A deletion that waits: asking, holding and keeping | `src/omega/libraries/person/deletion-request.js`, run each night by `src/omega/events/cron/daily/waiting-deletions.js`. Its mails: `deletion-mails.js` beside it |
+| The end of an account: sessions, job, sign-in, mail | `src/omega/libraries/person/end-account.js` |
 | How a plan stands at its payment service now | `src/omega/libraries/payment/live-subscription.js` |
 | The deletion of what a gone account left | `src/omega/libraries/person/erase.js`, run by `src/omega/events/firestore/users-deletions/on-write.js`. Its job and the goodbye: `deletion-job.js` and `goodbye.js` beside it |
-| The copy of a person's data | `src/omega/libraries/person/copy.js`, run by `src/omega/jobs/data-copy.js`. Its nightly start and its end: `src/omega/events/cron/daily/data-requests.js` |
+| The copy of a person's data | `src/omega/libraries/person/copy.js`, run by `src/omega/jobs/data-copy.js`. Its nightly start and its end: `src/omega/events/cron/daily/data-requests.js`. How an open request is cancelled: `src/omega/libraries/person/data-request.js` |
+| How many days a request waits, and the walk over those whose days are over | `src/omega/events/cron/helpers/each-due.js` |
 | A person's files, and the link to one | `src/omega/libraries/person/files.js` |
 | The project's storage bucket | `src/omega/libraries/bucket.js` |
 | A write that brings no deleted document back | `src/omega/libraries/existing-doc.js` |

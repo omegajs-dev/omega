@@ -564,6 +564,22 @@ describe('forms', () => {
       assert.strictEqual((await project.read('users/uid_off')).auth.disabled, true);
     });
 
+    test('forms 2b: the account of a brand with no address is made with the password its seed has always given it', async () => {
+      const project = await projectWithDonor();
+      const config = createConfig();
+      delete config.brand.url;
+
+      const result = await runService(config, {
+        project,
+        brandRoot: rootWith('{ enabled: true, templateFormId: "tmplForm1" }'),
+        vars: { OMEGA_ACCOUNT_PASSWORD__SUPPORT_FIXTURE_BRAND_TEST: undefined, ACCOUNT_PASSWORD_SEED: 'fixture-seed' },
+      });
+
+      assert.strictEqual(result.status, 'success');
+      // A literal: worked out from the code under test, it would follow a change that locks a brand out
+      assert.ok(await project.signIn(CONTACT, 'A1!1OHZ1y65Ia7G32-nMITC'), 'it signs in with that password');
+    });
+
     test('forms 2b: a missing template doc fails loud instead of minting garbage', async () => {
       const project = google.project(); // no template
 

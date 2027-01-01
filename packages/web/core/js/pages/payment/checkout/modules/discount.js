@@ -2,7 +2,7 @@
 import { discountText } from '@omega.js/client/modules/price-text.js';
 import { state } from './state.js';
 import { validateDiscountCode } from './api.js';
-import { getCurrency } from '__main_assets__/js/libs/payment-config.js';
+import omega from '@omega.js/web/runtime';
 
 /** Put the receipt back on full price, in both discount shapes. */
 function clearDiscount() {
@@ -43,7 +43,7 @@ export async function applyDiscountCode(code, updateUI) {
       // The server's own term for the code: the receipt prices the renewal
       // off it rather than assuming the discount rides forever
       state.discountDuration = result.duration || null;
-      state.discountUI = { loading: false, success: true, error: false, message: `Discount applied: ${discountText(result, getCurrency())} off` };
+      state.discountUI = { loading: false, success: true, error: false, message: `Discount applied: ${discountText(result, omega.payment.currency)} off` };
     } else {
       clearDiscount();
       state.discountUI = { loading: false, success: false, error: true, message: 'Invalid discount code' };

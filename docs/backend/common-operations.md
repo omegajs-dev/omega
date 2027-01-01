@@ -130,7 +130,8 @@ const { uid } = await omega.createAccount({ kind: 'person', email: 'ann@example.
 
 ## Delete an account
 
-- `DELETE /omega/user` deletes the caller's own account, or for an admin the one whose `uid` it gets, an anonymous visitor's sign-in too. A uid nobody has is a 404.
+- `DELETE /omega/user` acts on the caller's own account, or for an admin on the one whose `uid` it gets, an anonymous visitor's sign-in too. A uid nobody has is a 404.
+- **A person's own account waits 14 days first**: the answer holds `waiting: true`, and `DELETE /omega/user/deletion` keeps the account ([the wait](personal-data.md#the-wait)). **To end one at once**, ask as an admin with its `uid`.
 - **An account that somebody can still be charged for is a 400**, with the code `plan-running` or `checkout-open` and what to do ([the checks](personal-data.md#when-an-account-may-end)).
 - It is the one way: `npx omega auth:delete` and omega's own pages send this request, and Google's own delete is off.
 - Everything stored for the person goes with it, in a brand's own collections too. What stays, how it runs and how to start it again: [personal-data.md](personal-data.md#the-deletion).

@@ -6,9 +6,9 @@
  * stop the rest: the run exits 1.
  *
  * Nothing here spawns anything: both commands take their runner as a seam
- * (custom-target.test.js's pattern), over a real fixture brand on disk.
+ * (../lib/fanout-walk.js), over a real fixture brand on disk.
  */
-const { describe, test, mkTmp, ownEnv, captureConsole } = require('@omega.js/devkit/test');
+const { describe, test, mkTmp, ownEnv } = require('@omega.js/devkit/test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -19,6 +19,8 @@ require('../lib/machine-floor.js');
 
 const buildCommand = require('../../src/commands/build.js');
 const cleanCommand = require('../../src/commands/clean.js');
+const { readFanout } = require('../../src/lib/verb-fanout.js');
+const { stageTargets, runFanout } = require('../lib/fanout-walk.js');
 
 /**
  * A brand monorepo on disk: a web target, a backend target, an extension
@@ -28,53 +30,14 @@ const cleanCommand = require('../../src/commands/clean.js');
  */
 function stageBrand({ scripts = { build: 'tsc', clean: 'rm -rf dist' }, extension = false } = {}) {
   const root = mkTmp('mgr-build-cmd-');
+  jetpack.write(path.join(root, 'package.json'), { name: 'fixture-brand', private: true, workspaces: ['targets/*'] });
 
-  jetpack.write(path.join(root, 'package.json'), JSON.stringify({ name: 'fixture-brand', private: true, workspaces: ['targets/*'] }));
-  jetpack.write(path.join(root, 'config', 'omega.json5'), `{
-  brand: { id: 'fixture-brand', name: 'Fixture Brand', url: 'https://fixture-brand.test' },
-  targets: { web: { type: 'web' }, backend: { type: 'backend' }${extension ? ", extension: { type: 'extension' }" : ''}, api: { type: 'custom' } },
-}
-`);
-
-  const verbScripts = { build: 'omega build', clean: 'omega clean' };
-  jetpack.write(path.join(root, 'targets', 'web', 'package.json'), JSON.stringify({ name: 'web', private: true, devDependencies: { '@omega.js/web': '*' }, scripts: verbScripts }));
-  jetpack.write(path.join(root, 'targets', 'backend', 'package.json'), JSON.stringify({ name: 'backend', private: true, dependencies: { '@omega.js/backend': '*' }, scripts: verbScripts }));
-  jetpack.write(path.join(root, 'targets', 'api', 'package.json'), JSON.stringify({ name: 'api', private: true, scripts }));
-  if (extension) {
-    jetpack.write(path.join(root, 'targets', 'extension', 'package.json'), JSON.stringify({
-      name: 'extension', private: true, dependencies: { '@omega.js/extension': '*' }, scripts: { build: 'gulp build' },
-    }));
-  }
-
-  return root;
-}
-
-/**
- * Run a fan-out command from the brand root with its runner stubbed, capturing
- * the case <t>'s console output and the exit code the command returns.
- */
-async function runFanout(t, command, root, options = {}, { fail = [] } = {}) {
-  const calls = [];
-  const cwd0 = process.cwd();
-  const restoreTee = require('@omega.js/devkit/attach-log-file').mark();
-
-  const lines = captureConsole(t, ['log', 'error']);
-  process.chdir(root);
-
-  try {
-    const code = await command(options, {
-      run: async (cmd, args, cwd, extraEnv, { env }) => {
-        calls.push({ command: cmd, args, cwd, name: path.basename(cwd), probe: env.BUILD_FOLD_PROBE });
-        return fail.includes(path.basename(cwd)) ? { success: false, error: 'exit code 1' } : { success: true };
-      },
-    });
-    return { calls, output: lines.join('\n'), code };
-  } finally {
-    // The fan-out tees to <brandRoot>/logs/<verb>.log: release the writers, or
-    // the tee keeps this process' stdout pointed at the fixture's log.
-    restoreTee();
-    process.chdir(cwd0);
-  }
+  return stageTargets(root, {
+    web: { type: 'web' },
+    backend: { type: 'backend' },
+    ...(extension && { extension: { type: 'extension', scripts: { build: 'gulp build' } } }),
+    api: { type: 'custom', scripts },
+  });
 }
 
 describe('build-clean-command', () => {
@@ -168,6 +131,30 @@ describe('build-clean-command', () => {
     assert.match(output, /would run npm run build in targets\/web/);
     assert.match(output, /would run npm run build in targets\/api/);
     assert.strictEqual(code, undefined, 'a dry run is not a failure');
+  });
+
+  // ─── the log of a build, read back ───────────────────────────────────────────
+  const logged = (root) => readFanout(fs.readFileSync(path.join(root, 'logs', 'build.log'), 'utf8'));
+
+  test('readFanout: the log of a walk over two targets, one of them failing, answers both as they ended', async (t) => {
+    const root = stageBrand();
+    await runFanout(t, buildCommand, root, { target: 'backend,web' }, { fail: ['backend'] });
+
+    assert.deepStrictEqual(logged(root), { dryRun: false, targets: { backend: false, web: true } });
+  });
+
+  test('readFanout: the log of a walk that was stopped names no target, though one had ended', async (t) => {
+    const root = stageBrand();
+    await runFanout(t, buildCommand, root, {}, { stop: ['web'] });
+
+    assert.deepStrictEqual(logged(root), { dryRun: false, targets: null });
+  });
+
+  test('readFanout: the log of a dry run says that it was one', async (t) => {
+    const root = stageBrand();
+    await runFanout(t, buildCommand, root, { 'dry-run': true, dryRun: true });
+
+    assert.strictEqual(logged(root).dryRun, true);
   });
 
   // ─── the clean fan-out ───────────────────────────────────────────────────────

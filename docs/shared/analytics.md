@@ -263,7 +263,7 @@ BOTH.**
 | Placement | Why | Examples |
 |---|---|---|
 | `server` | The browser cannot be trusted for revenue, and the outcome is only known where it happened | `refund`, `trial_convert`, `trial_lapse`, `subscription_cancel`, `subscription_uncancel`, `subscription_plan_change`, `subscription_renew`, `payment_recovered`, `user_delete` |
-| `client` | The event IS the interaction: nothing server-side ever sees it | `view_item`, `add_to_cart`, `begin_checkout`, `add_payment_info`, `page_view`, `file_download`, `user_terms_action` (on `/agree`: `agree`, `sign_out` or `delete`, once it is done; a sign-out in another tab counts too), the exit-popup, consent, notification-permission and account-navigation events |
+| `client` | The event IS the interaction: nothing server-side ever sees it | `view_item`, `add_to_cart`, `begin_checkout`, `add_payment_info`, `page_view`, `file_download`, `user_terms_action` (on `/agree`: `agree`, `sign_out`, in another tab too, or `delete`, as it is asked for), the exit-popup, consent, notification-permission and account-navigation events |
 | `both` | Ad platforms need the browser signal for retargeting AND the server signal for truth | `sign_up`, `purchase`, `trial_start` |
 
 - **`notification_permission_request` counts a question somebody could see**, and no other. One the browser was answered before is none, and neither is one outside a click in Firefox or Safari, which show nothing then.

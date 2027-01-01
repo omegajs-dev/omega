@@ -9,7 +9,7 @@
  * (docs/manager/domain.md). With `domain.enabled` false, or no registrar, the mail alone runs.
  */
 const chalk = require('chalk').default;
-const { serviceAskedKeys, envSchemaEntry, chosenProvider, defaultAddressReason } = require('@omega.js/config');
+const { serviceAskedKeys, envSchemaEntry, chosenProvider, defaultAddressReason, resolvedBrandHost } = require('@omega.js/config');
 const { getApexDomain } = require('@omega.js/config/apex-domain');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const { serviceInputSpec } = require('../../config.js');
@@ -27,12 +27,12 @@ module.exports.run = createServiceRunner({
     const isOn = () => SERVICE_SWITCHES.domain(brandConfig);
 
     // Read before the registrar ask: a brand with no domain has no registrar
-    const url = (brandConfig.brand?.url || '').replace(/^https?:\/\//, '');
-    if (!url) {
+    const host = resolvedBrandHost(brandConfig);
+    if (!host) {
       return { skip: true, reason: 'no brand.url configured' };
     }
 
-    const pagesReason = defaultAddressReason(url);
+    const pagesReason = defaultAddressReason(host);
     if (pagesReason) return { skip: true, reason: pagesReason };
 
     if (isOn()) {
@@ -48,8 +48,8 @@ module.exports.run = createServiceRunner({
     const provider = isOn() ? resolveRegistrar(brandConfig) : null;
 
     // The mail of a subdomain project is its parent brand's, and a zone the edge service leaves alone stays alone
-    const domain = getApexDomain(url);
-    const routesMail = url === domain && SERVICE_SWITCHES.edge(brandConfig)
+    const domain = getApexDomain(host);
+    const routesMail = host === domain && SERVICE_SWITCHES.edge(brandConfig)
       && DOMAIN_PROVIDERS.mailbox[resolveEmailProvider(brandConfig)]?.routing === true;
 
     if (!provider && !routesMail) {

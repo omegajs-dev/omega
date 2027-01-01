@@ -11,7 +11,7 @@
  * dns-records and rules-request-headers; zone-level settings belong to the parent brand.
  */
 const chalk = require('chalk').default;
-const { defaultAddressReason } = require('@omega.js/config');
+const { defaultAddressReason, resolvedBrandHost } = require('@omega.js/config');
 const { getApexDomain } = require('@omega.js/config/apex-domain');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 const { serviceInputSpec } = require('../../config.js');
@@ -30,7 +30,7 @@ module.exports.run = createServiceRunner({
   enabled: SERVICE_SWITCHES.edge,
   setup: async (context) => {
     // Read before the token ask: a brand with no domain has no use for one
-    const domain = (context.brandConfig.brand?.url || '').replace(/^https?:\/\//, '');
+    const domain = resolvedBrandHost(context.brandConfig);
     if (!domain) {
       return { skip: true, reason: 'no brand.url configured' };
     }

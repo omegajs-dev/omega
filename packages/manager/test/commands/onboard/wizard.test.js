@@ -80,6 +80,11 @@ describe('onboard', () => {
     assert.strictEqual(deriveEmail('https://ian.github.io'), '');
   });
 
+  test('deriveEmail: a typed url gives the address on its bare host, and one that holds no host gives none', () => {
+    assert.strictEqual(deriveEmail('https://Acme.io/shop'), 'support@acme.io');
+    assert.strictEqual(deriveEmail('https://exa mple.com'), '');
+  });
+
   test('scaffold: a brand with no derived email writes no brand.contact block at all', () => {
     const plan = buildScaffoldPlan({
       id: 'pages-brand',

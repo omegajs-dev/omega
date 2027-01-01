@@ -180,6 +180,7 @@ A route tool's `path` is the HTTP path AS SERVED, and the client prefixes nothin
 - **A route tool's inputs are its route schema's**, read when the file loads, the same on both transports ([schemas.md](schemas.md#as-an-mcp-tools-inputs)).
 - The schema's name is the path less its leading slash: `/notes` reads `notes`, `/agents/chat` reads `agents/chat`. The file is `src/schemas/<name>/<method>.js`, else `src/schemas/<name>/index.js`.
 - A path under `/omega/` or `/omega_api/` is a framework route and reads the framework's schemas, whatever your own folder holds.
+  - `/omega/company/<path>` is the one exception: it is [a route of your company](../manager/company.md#the-address), reads the company's schema `<path>`, and needs no function or rewrite of yours.
 - A route served at another address than its schema's name says so with `schema`, the pipeline option's own name: `path: '/items/export', schema: 'items'`.
 - The tool offers what a signed-out caller with an empty request is asked for. Put each field's `description` in the schema file. A field read from the path (`path: true`) or forced (`value`) is never offered.
 - The stdio server never boots the backend. A schema may call `omega.utilities.randomId()` there, but one that reads `omega.config` outside a function default is refused.
@@ -274,6 +275,6 @@ Add to `.claude/settings.json`:
 ### Consumer tools (in a consumer project)
 
 - Add an entry to `src/mcp.js`: `path` + `method` for route delegation (works on both transports), or `handler` for direct execution (HTTP only).
-- The `path` is the route as served (`/notes`), and the route behind it needs its own function and hosting rewrite, since `omega_api` serves only the framework's routes.
+- The `path` is the route as served (`/notes`), and the route behind it needs its own function and hosting rewrite. `omega_api` serves only the framework's routes and those of [the brand's company](../manager/company.md#the-address).
 - A route tool types no `inputSchema`: it offers its route schema's fields, so each field's `description` goes in `src/schemas/`. A handler tool types its own ([above](#consumer-mcp-tools)).
 - The other MCP fields (`annotations`, `outputSchema`) are passed through automatically.

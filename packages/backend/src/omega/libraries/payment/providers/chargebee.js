@@ -1,4 +1,5 @@
 const fetchFailure = require('../fetch-failure.js');
+const fetchService = require('../fetch-service.js');
 const assertRefundLinkage = require('../refund-linkage.js');
 const { toProduct, productById, unresolvedProduct, resolveCharge, resolveSubscriptionCharge } = require('../products.js');
 const { envReader, instanceEnv } = require('../../env.js');
@@ -91,7 +92,7 @@ const Chargebee = {
       fetchOptions.body = options.body;
     }
 
-    const response = await fetch(`${config.baseUrl}${endpoint}`, fetchOptions);
+    const response = await fetchService(`${config.baseUrl}${endpoint}`, fetchOptions);
 
     // 204 No Content
     if (response.status === 204) {

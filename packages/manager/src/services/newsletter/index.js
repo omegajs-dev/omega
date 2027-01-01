@@ -7,7 +7,7 @@
  * offers to create segments by driving the dashboard (lib/segment-automation.js).
  * See docs/manager/newsletter.md.
  */
-const { emailProviderForRole } = require('@omega.js/config');
+const { emailProviderForRole, resolvedBrandHost } = require('@omega.js/config');
 const { emailRoleOn } = require('@omega.js/config/env-when');
 
 const { serviceInputSpec } = require('../../config.js');
@@ -25,7 +25,7 @@ module.exports.run = createServiceRunner({
       return { skip: true, reason: newsletterOn.offLine(context.brandConfig) };
     }
 
-    const domain = (context.brandConfig.brand?.url || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
+    const domain = resolvedBrandHost(context.brandConfig);
     if (!domain) {
       return { skip: true, reason: 'no brand.url configured' };
     }

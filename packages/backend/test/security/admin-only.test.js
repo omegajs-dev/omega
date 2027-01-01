@@ -10,6 +10,7 @@ const path = require('node:path');
 const assert = require('node:assert/strict');
 const { describe, test, writeTree } = require('@omega.js/backend/test');
 const { ADMIN, ownBackend } = require('../lib/_request-lines.js');
+const withoutTag = require('../lib/_without-tag.js');
 
 /** Each route, by its method and its path, with what a caller would send it. */
 const ROUTES = {
@@ -87,7 +88,7 @@ async function askAll(t, key) {
       ? { path: `/omega/${route}?${new URLSearchParams(input)}`, key }
       : { path: `/omega/${route}`, method, body: input, key });
 
-    answers[name] = `${status} ${text.replace(/ \([^()]*\)$/, '')}`;
+    answers[name] = `${status} ${withoutTag(text)}`;
   }
 
   return { answers, changed: await changed() };

@@ -2,7 +2,6 @@
 // Minimal mutable state -- everything else is derived by buildBindingsState()
 
 import { calculatePrices } from './pricing.js';
-import { brandMoney, productAmount } from '__main_assets__/js/libs/payment-config.js';
 import omega from '@omega.js/web/runtime';
 import { SUBSCRIPTION_CADENCES, annualSavingsPercent, daysFor, pricePerMonth, soldCadences } from '@omega.js/client/modules/payment-cadences.js';
 
@@ -128,7 +127,7 @@ export function offeredPaymentMethods(product, fullyDiscounted) {
 
 // A cadence's price, or null when the product does not sell it
 function availablePrice(product, available, frequency) {
-  return available.includes(frequency) ? productAmount(product, frequency) : null;
+  return available.includes(frequency) ? omega.payment.unitAmount(product, frequency) : null;
 }
 
 /**
@@ -201,7 +200,7 @@ export function buildBindingsState() {
   // (`@hide checkout.error.show`), the discount field included.
   const noMethodsLeft = fullyDiscounted && !Object.values(paymentMethods).some(Boolean);
   const blockedMessage = noMethodsLeft
-    ? `Discount code ${state.discountCode} covers the full price, and no payment method here can take a ${brandMoney(0)} charge. Remove the code to continue.`
+    ? `Discount code ${state.discountCode} covers the full price, and no payment method here can take a ${omega.payment.formatPrice(0)} charge. Remove the code to continue.`
     : '';
 
   return {
@@ -228,9 +227,9 @@ export function buildBindingsState() {
         // calculatePrices() prices the checkout's own cadence, or `once` for a
         // one-time buy, so its subtotal is the list price either way
         frequencyPaymentText: isSubscription
-          ? `${brandMoney(prices.subtotal)} ${frequencyLabels[cycle] || cycle}`
-          : `${brandMoney(prices.subtotal)} one-time`,
-        subtotal: brandMoney(prices.subtotal),
+          ? `${omega.payment.formatPrice(prices.subtotal)} ${frequencyLabels[cycle] || cycle}`
+          : `${omega.payment.formatPrice(prices.subtotal)} one-time`,
+        subtotal: omega.payment.formatPrice(prices.subtotal),
       },
       discount: {
         hasDiscount: hasDiscount,
@@ -238,7 +237,7 @@ export function buildBindingsState() {
         // a flat code names ITSELF, because "Discount ($10.00) −$10.00" says
         // the same number twice.
         label: state.discountPercent > 0 ? `${state.discountPercent}%` : (state.discountCode || ''),
-        amount: brandMoney(prices.discountAmount),
+        amount: omega.payment.formatPrice(prices.discountAmount),
         loading: state.discountUI.loading,
         // A code the server accepted, that this brand can then charge nobody
         // with, is not a success the buyer can act on — it reads as the
@@ -258,8 +257,8 @@ export function buildBindingsState() {
     // paint publishes `checkout` alone: every spot below keeps its skeleton until
     // trial eligibility has answered, so it is written exactly once.
     order: {
-      total: brandMoney(prices.total),
-      totalDueText: `${brandMoney(prices.total)} due today`,
+      total: omega.payment.formatPrice(prices.total),
+      totalDueText: `${omega.payment.formatPrice(prices.total)} due today`,
       showTerms: isSubscription,
       termsText: buildTermsText(product, cycle, hasFreeTrial, prices, hasDiscount),
       trial: {
@@ -269,7 +268,7 @@ export function buildBindingsState() {
         // trial the product doesn't sell fails `hasFreeTrial` and the sentence
         // never renders, so there is no number left to invent.
         message: hasFreeTrial ? `Start your ${product.trial.days}-day free trial today!` : '',
-        discountAmount: brandMoney(prices.trialDiscountAmount),
+        discountAmount: omega.payment.formatPrice(prices.trialDiscountAmount),
       },
     },
   };
@@ -277,7 +276,7 @@ export function buildBindingsState() {
 
 // What a cadence's tile reads, short as on the price card, null for one that is not sold
 function tilePrice(price) {
-  return price === null ? null : brandMoney(price, { isShort: true });
+  return price === null ? null : omega.payment.formatPrice(price, { isShort: true });
 }
 
 // Build subscription terms text
@@ -311,11 +310,11 @@ function buildTermsText(product, cycle, hasFreeTrial, prices, hasDiscount) {
     // and names the renewal price separately.
     const firstCharge = prices.trialDiscountAmount;
     const renewalNote = firstCharge !== prices.recurring
-      ? ` It renews at ${brandMoney(prices.recurring)} after that.`
+      ? ` It renews at ${omega.payment.formatPrice(prices.recurring)} after that.`
       : '';
 
-    return `You won't be charged for your free trial. On ${formatted}, your ${periodText} subscription will start and you'll be charged ${brandMoney(firstCharge)} plus applicable tax.${renewalNote} Cancel anytime before then.${discountNote}`;
+    return `You won't be charged for your free trial. On ${formatted}, your ${periodText} subscription will start and you'll be charged ${omega.payment.formatPrice(firstCharge)} plus applicable tax.${renewalNote} Cancel anytime before then.${discountNote}`;
   }
 
-  return `Your ${periodText} subscription will start today and renew on ${formatted} for ${brandMoney(prices.recurring)} plus applicable tax. Cancel anytime.${discountNote}`;
+  return `Your ${periodText} subscription will start today and renew on ${formatted} for ${omega.payment.formatPrice(prices.recurring)} plus applicable tax. Cancel anytime.${discountNote}`;
 }

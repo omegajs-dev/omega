@@ -16,7 +16,7 @@ const JSON5 = require('json5');
 
 // resolveBrandRoot lives in @omega.js/config: the hierarchy walk has ONE
 // home there, alongside findBrandRoot and the env cascade.
-const { loadConfig, resolveConfigPath, getEnabledTargets, resolveBrandRoot, resolveProjectType } = require('@omega.js/config');
+const { loadConfig, resolveConfigPath, getEnabledTargets, resolveBrandRoot, resolveProjectType, resolvedBrandHost } = require('@omega.js/config');
 const { isPlainObject } = require('@omega.js/config/merge');
 const { DEFAULTS, templateObject } = require('../config.js');
 const { customTargetNames } = require('./custom-target.js');
@@ -165,9 +165,8 @@ function loadBrand(brandRoot, options = {}) {
 
   let config = loaded ? loaded.config : { ...DEFAULTS, brand: { id: path.basename(brandRoot) } };
 
-  // Template `{ domain }` placeholders from brand.url (omega-manager parity)
-  const url = config.brand?.url || '';
-  const domain = url.replace(/^https?:\/\//, '');
+  // Fill the `{ domain }` placeholders with the brand's bare address
+  const domain = resolvedBrandHost(config);
   if (domain) {
     config = templateObject(config, {
       domain,

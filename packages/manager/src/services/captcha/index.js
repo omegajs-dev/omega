@@ -10,7 +10,7 @@
  * or skipped with guidance (docs/manager/captcha.md).
  */
 const chalk = require('chalk').default;
-const { defaultAddressReason } = require('@omega.js/config');
+const { defaultAddressReason, resolvedBrandHost } = require('@omega.js/config');
 const { SERVICE_SWITCHES } = require('@omega.js/config/env-when');
 
 const { serviceInputSpec } = require('../../config.js');
@@ -25,12 +25,12 @@ module.exports.run = createServiceRunner({
   enabled: SERVICE_SWITCHES.captcha,
   setup: async (context) => {
     // Read before the site-key ask: a brand with no domain has no key to register
-    const url = (context.brandConfig.brand?.url || '').replace(/^https?:\/\//, '');
-    if (!url) {
+    const domain = resolvedBrandHost(context.brandConfig);
+    if (!domain) {
       return { skip: true, reason: 'no brand.url configured' };
     }
 
-    const pagesReason = defaultAddressReason(url);
+    const pagesReason = defaultAddressReason(domain);
     if (pagesReason) return { skip: true, reason: pagesReason };
 
     // The site key's ONE home is config, so a missing one is ASKED for
@@ -73,7 +73,7 @@ module.exports.run = createServiceRunner({
     return {
       recaptchaApi: context.recaptchaApi || new RecaptchaAPI({ env }),
       siteKey,
-      domain: url,
+      domain,
     };
   },
 });

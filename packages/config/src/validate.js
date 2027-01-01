@@ -20,7 +20,7 @@ const { keyPath, itemPath, getAtPath, offAt } = require('./paths.js');
 const { CLIENT_FACT_KEYS } = require('./client-config.js');
 const { RESOLVED_COMPANY_KEYS } = require('./company.js');
 const { isPlainObject } = require('./merge.js');
-const { TARGET_NAME_PATTERN, TARGET_TYPES } = require('./targets.js');
+const { TARGET_NAME_PATTERN, TARGET_TYPES, brandHost } = require('./targets.js');
 const { REPO_PROVIDERS, HOSTING_PROVIDERS } = require('./repo.js');
 const { COLLECTIONS } = require('./records.js');
 const { isDemoProject } = require('./demo.js');
@@ -260,6 +260,20 @@ function validateRepo(config) {
 }
 
 /**
+ * An address nobody can read, such as one with a space in it, would count as none at all: the
+ * services step aside, and a password made from the brand's domain would be another one.
+ * @param {object} config - The resolved config object.
+ * @returns {string[]} One error per address; empty when each can be read.
+ */
+function validateAddresses(config) {
+  const targets = Object.entries(getAtPath(config, 'targets') || {}).map(([name, entry]) => [`targets.${name}.url`, entry?.url]);
+
+  return [...['brand.url', 'url'].map((place) => [place, getAtPath(config, place)]), ...targets]
+    .filter(([, url]) => typeof url === 'string' && url !== '' && !resolvedBrandHost({ url }))
+    .map(([place, url]) => `config.${place} "${url}" is no web address: write it whole, such as https://example.com`);
+}
+
+/**
  * authDomain must be the brand's OWN host. Firebase's default
  * `<project>.firebaseapp.com` is a third-party host: under browser storage
  * partitioning its redirect sign-in loses the session, which is why the web
@@ -281,9 +295,10 @@ function validateAuthDomain(config) {
     return [];
   }
 
-  const value = authDomain.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  // The reader that keeps a port, since no authDomain may name one
+  const host = brandHost(authDomain.trim());
 
-  if (FIREBASE_AUTH_DOMAIN.test(value)) {
+  if (FIREBASE_AUTH_DOMAIN.test(host)) {
     return [
       `config.cloud.config.authDomain "${authDomain}" is a firebaseapp.com domain, but it must be this brand's own host, `
       + `which self-hosts /__/auth/* so redirect sign-in survives browser storage partitioning `
@@ -291,15 +306,15 @@ function validateAuthDomain(config) {
     ];
   }
 
-  const brandHost = resolvedBrandHost(config);
+  const ownHost = resolvedBrandHost(config);
 
   // No URL anywhere: nothing to compare against, and brand.url is optional
-  if (!brandHost || value === brandHost) {
+  if (!ownHost || host === ownHost) {
     return [];
   }
 
   return [
-    `config.cloud.config.authDomain "${authDomain}" is not this brand's host "${brandHost}": `
+    `config.cloud.config.authDomain "${authDomain}" is not this brand's host "${ownHost}": `
     + `authDomain must be the host the site is served from, which self-hosts /__/auth/* `
     + `(docs/shared/config.md → "authDomain is the brand's own host")`,
   ];
@@ -737,6 +752,9 @@ function validateConfig(config, options) {
 
   // ─── the repo block, and where a web target is hosted ──────────────────
   validateRepo(config).forEach((error) => errors.push(error));
+
+  // ─── every address can be read ─────────────────────────────────────────
+  validateAddresses(config).forEach((error) => errors.push(error));
 
   // ─── authDomain is the brand's own host ────────────────────────────────
   validateAuthDomain(config).forEach((error) => errors.push(error));

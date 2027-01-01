@@ -233,13 +233,19 @@ describe('monitoring', () => {
     assert.match(written, /\/\/ stays single-quoted/);
   });
 
-  test('monitoring: the team of a brand with no address has the brand\'s name alone', async () => {
-    const api = fakeSentry(orgWith());
+  for (const [what, url, name] of [
+    ['on its GitHub Pages address has the path in its name', 'https://acme.github.io/acme-web', 'Acme (acme.github.io/acme-web)'],
+    ['whose address ends with a slash has the bare host in its name', 'https://example.com/', 'Acme (example.com)'],
+    ['with no address has the brand\'s name alone', null, 'Acme'],
+  ]) {
+    test(`monitoring: the team of a brand ${what}`, async () => {
+      const api = fakeSentry(orgWith());
 
-    await runService(brandConfig({ url: null, targets: { web: { type: 'web' } } }), { sentry: api });
+      await runService(brandConfig({ name: 'Acme', url, targets: { web: { type: 'web' } } }), { sentry: api });
 
-    assert.deepStrictEqual(api.callsTo('createTeam').map(({ args }) => args[1]), [{ slug: 'fixture-brand', name: 'Fixture Brand' }]);
-  });
+      assert.deepStrictEqual(api.callsTo('createTeam').map(({ args }) => args[1]), [{ slug: 'fixture-brand', name }]);
+    });
+  }
 
   test('monitoring: only enabled targets get projects', async () => {
     const api = fakeSentry(orgWith({ teams: [TEAM] }));

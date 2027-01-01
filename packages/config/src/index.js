@@ -29,7 +29,7 @@ const { WORKFLOW_OWNED_KEYS, deliveredName, deliveredKeys, workflowSecretKeys, e
 const { ENV_VERBS, SHIP_SERVICE, missingEnvKeys, baseMissingKeys, missingConfigKeys, serviceAskedKeys, namedServiceKeys } = require('./env-needs.js');
 const { connectionEnvKeys, isConnectionOn } = require('./connections.js');
 const { permissionNames, permissionIds, googleScopes, accessTitle, permissionById, permissionLine, noteMissing, refusedCall, missingPermissions, neededPermissions, cloudflareRefusal, googleApiIsOff } = require('./env-permissions.js');
-const { resolveCompany, resolveCompanyRoot, companyBrandId, companySection, companyDir, recordBrand, readRegistry, registryFile, COMPANY_DIR, COMPANY_RESOLVED_DIR, COMPANY_RESOLVED_FILE, COMPANY_SELF } = require('./company.js');
+const { resolveCompany, resolveCompanyRoot, companyCodeDir, companyCodePaths, companyBrandId, companySection, companyDir, recordBrand, readRegistry, registryFile, COMPANY_CODE_FOLDERS, COMPANY_DIR, COMPANY_RESOLVED_DIR, COMPANY_RESOLVED_FILE, COMPANY_SELF } = require('./company.js');
 const { MINT_ROOT, LOGO_SOURCES_DIR, BRANDMARK_SOURCE, FAVICON_DEST, BRANDMARK_SVG_DEST, BRANDMARK_PNG_DEST, SOCIAL_PNG_DEST } = require('./mint-bridge.js');
 const { applyConfigEdits, writeConfigValues, writeConfigFileValues, applyConfigRemovals, removeConfigValues, removeConfigFileValues } = require('./edit.js');
 const { schemaDefaults, planMerge, defaultsOver, setAtPath } = require('./defaults.js');
@@ -211,6 +211,11 @@ module.exports = {
   // A brand root in, its company's tree out (or null): the `companyRoot` a
   // caller resolves once and hands to each level lookup
   resolveCompanyRoot,
+  // The folders of backend code a company shares, and where they stand in its tree
+  // for one target of its brands
+  COMPANY_CODE_FOLDERS,
+  companyCodeDir,
+  companyCodePaths,
   // A config in, the `brand.id` of its company out, the brand's own with none
   companyBrandId,
   // The resolved `company` section picked from a resolveCompany() answer: the
@@ -433,9 +438,8 @@ module.exports = {
   pathSteps,
   spellSteps,
 
-  // The brand's own HOST, resolved from a target `url` or `brand.url`, the
-  // ONE derivation of it:
-  // authDomain validation, and every lane that composes a test persona's email
+  // The brand's own HOST, resolved from a target `url` or `brand.url`, the ONE derivation
+  // of it: whoever needs the bare domain asks here
   resolvedBrandHost,
 
   // The edge key's `.env` name alone: everything else about it is its own subpath (edge-key.js)

@@ -17,7 +17,7 @@ const COLLECTIONS = [
     describe: (data) => `owner=${data.owner}, done=${Object.keys(data.done || {}).join(',') || 'nothing'}`,
   },
   {
-    // One that DELETE /user stored and Google never told of waits here as `processing`
+    // One that the end of an account stored and Google never told of waits here as `processing`
     collection: DELETIONS,
     describe: (data) => `owner=${data.owner}`,
     // Between its two looks. A sign-in token of the person ends an hour after it was made

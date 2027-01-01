@@ -665,6 +665,15 @@ describe('account', () => {
       assert.deepStrictEqual(project.writes(), []);
     });
 
+    test('account: a brand.url with a path gives an admin the address and the password of the bare domain', async (t) => {
+      const { project, backend } = await stage(t);
+
+      await runService(brandConfig({ url: `https://${DOMAIN}/shop` }), { project });
+
+      assert.deepStrictEqual(backend.calls, [CONTACT], 'the account is found at its address, so none is made');
+      assert.deepStrictEqual(project.writes(), [], 'and its password is the one it has');
+    });
+
     test('account: admin set but wrong plan patches only the subscription leaf paths', async (t) => {
       const { project } = await stage(t, {
         doc: { roles: { admin: true, betaTester: true }, subscription: { product: { id: 'basic', name: 'Basic' }, trial: { days: 14 } } },

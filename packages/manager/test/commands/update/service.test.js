@@ -220,6 +220,21 @@ describe('update', () => {
     assert.strictEqual(buildCount(targetPath), 3);
   });
 
+  test('an edit of a company\'s backend code triggers the build again, an untouched rerun does not', async () => {
+    const { root, targetPath } = stageBrand();
+    const companyRoot = mkTmp('omega-update-company-code-');
+    const route = path.join(companyRoot, 'targets', 'backend', 'src', 'routes', 'articles', 'post.js');
+    jetpack.write(route, 'export default async () => {};\n');
+
+    await run(root, targetPath, { companyRoot });
+    await run(root, targetPath, { companyRoot });
+    assert.strictEqual(buildCount(targetPath), 1);
+
+    jetpack.write(route, 'export default async ({ ctx }) => ctx.respond({});\n');
+    await run(root, targetPath, { companyRoot });
+    assert.strictEqual(buildCount(targetPath), 2);
+  });
+
   test('an installed framework version bump triggers the build again', async () => {
     const { root, targetPath, frameworkPath } = stageBrand();
 

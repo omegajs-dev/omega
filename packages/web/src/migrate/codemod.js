@@ -7,84 +7,60 @@
  * - descriptors: every .json, assets included, with the exact-token rules only
  *   (JSON_RULES): a section descriptor declares client bindings as DATA, and
  *   skipping it leaves a half-rename.
- * Asset deletions and the scss package reference live in consumer-assets.js.
+ * The last two pass over HANDED_OUT, whose templates are pages like any other. Asset
+ * deletions and the scss package reference live in consumer-assets.js.
  */
 const fs = require('node:fs');
 const path = require('node:path');
+const { collectScriptFiles: collectFiles } = require('@omega.js/devkit/bare-requires');
 const { RULES, JS_RULES, JSON_RULES } = require('./rules.js');
+const { pageData, TEMPLATE_EXTENSIONS } = require('./page-data.js');
 
-const TEMPLATE_EXTENSIONS = ['.html', '.md', '.markdown', '.liquid', '.xml'];
-const SCRIPT_EXTENSIONS = ['.js'];
-const JSON_EXTENSIONS = ['.json'];
-const SKIP_DIRS = ['assets', 'node_modules', 'dist', '_site', '_legacy', '_backup', '.git'];
-// The script walk keeps `assets` — that IS the consumer's JS
-const SCRIPT_SKIP_DIRS = SKIP_DIRS.filter((dir) => dir !== 'assets');
+// The folders at the top of `src/` whose scripts and `.json` files the website hands out as they stand
+const HANDED_OUT = ['data'];
 
 /**
- * Collect the files under a dir with the given extensions, skipping the named
- * directories.
- * @param {string} dir
- * @param {string[]} extensions
- * @param {string[]} skipDirs
- * @returns {string[]} absolute paths
- */
-function collectFiles(dir, extensions, skipDirs) {
-  const files = [];
-  const walk = (current) => {
-    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
-      const full = path.join(current, entry.name);
-      if (entry.isDirectory()) {
-        if (skipDirs.includes(entry.name)) continue;
-        walk(full);
-        continue;
-      }
-      if (entry.isFile() && extensions.includes(path.extname(entry.name))) files.push(full);
-    }
-  };
-  if (fs.existsSync(dir)) walk(dir);
-  return files.sort();
-}
-
-/**
- * Collect the template files under a consumer's src/ dir.
+ * Collect the template files under a consumer's src/ dir, no `assets` folder's.
  * @param {string} srcDir
  * @returns {string[]} absolute paths
  */
 function collectTemplateFiles(srcDir) {
-  return collectFiles(srcDir, TEMPLATE_EXTENSIONS, SKIP_DIRS);
+  return collectFiles(srcDir, TEMPLATE_EXTENSIONS)
+    .filter((file) => !path.relative(srcDir, path.dirname(file)).split(path.sep).includes('assets'));
 }
 
 /**
- * Collect the consumer JS files under a consumer's src/ dir.
+ * Collect the consumer JS files under a consumer's src/ dir, its assets included.
  * @param {string} srcDir
  * @returns {string[]} absolute paths
  */
 function collectScriptFiles(srcDir) {
-  return collectFiles(srcDir, SCRIPT_EXTENSIONS, SCRIPT_SKIP_DIRS);
+  return collectFiles(srcDir, ['.js'], HANDED_OUT);
 }
 
 /**
- * Collect the JSON descriptors under a consumer's src/ dir.
+ * Collect the JSON descriptors under a consumer's src/ dir, its assets included.
  * @param {string} srcDir
  * @returns {string[]} absolute paths
  */
 function collectJsonFiles(srcDir) {
-  return collectFiles(srcDir, JSON_EXTENSIONS, SCRIPT_SKIP_DIRS);
+  return collectFiles(srcDir, ['.json'], HANDED_OUT);
 }
 
 /**
  * Run one rule table over a file's text.
  * @param {object[]} rules
  * @param {string} text
- * @param {string} filePath - for reporting
+ * @param {string} filePath - relative to the target, for the report and for `site`
+ * @param {object} [site] - pageData's answer. Without it a rule judges the text alone
  * @returns {{ text: string, edits: object[], findings: object[] }}
  */
-function applyRuleTable(rules, text, filePath) {
+function applyRuleTable(rules, text, filePath, site) {
   let current = text;
   const edits = [];
   const findings = [];
   for (const rule of rules) {
-    const result = rule.apply(current, { filePath });
+    const result = rule.apply(current, { filePath, ...site });
     current = result.text;
     edits.push(...result.edits);
     findings.push(...result.findings.map((finding) => ({ ...finding, file: filePath })));
@@ -95,31 +71,34 @@ function applyRuleTable(rules, text, filePath) {
 /**
  * Run every TEMPLATE rule over one file's text.
  * @param {string} text
- * @param {string} filePath - for reporting
+ * @param {string} filePath - as applyRuleTable takes it
+ * @param {object} [site] - as applyRuleTable takes it
  * @returns {{ text: string, edits: object[], findings: object[] }}
  */
-function applyRules(text, filePath) {
-  return applyRuleTable(RULES, text, filePath);
+function applyRules(text, filePath, site) {
+  return applyRuleTable(RULES, text, filePath, site);
 }
 
 /**
  * Run every consumer-JS rule over one file's text.
  * @param {string} text
- * @param {string} filePath - for reporting
+ * @param {string} filePath - as applyRuleTable takes it
+ * @param {object} [site] - as applyRuleTable takes it
  * @returns {{ text: string, edits: object[], findings: object[] }}
  */
-function applyJsRules(text, filePath) {
-  return applyRuleTable(JS_RULES, text, filePath);
+function applyJsRules(text, filePath, site) {
+  return applyRuleTable(JS_RULES, text, filePath, site);
 }
 
 /**
  * Run every JSON-descriptor rule over one file's text.
  * @param {string} text
- * @param {string} filePath - for reporting
+ * @param {string} filePath - as applyRuleTable takes it
+ * @param {object} [site] - as applyRuleTable takes it
  * @returns {{ text: string, edits: object[], findings: object[] }}
  */
-function applyJsonRules(text, filePath) {
-  return applyRuleTable(JSON_RULES, text, filePath);
+function applyJsonRules(text, filePath, site) {
+  return applyRuleTable(JSON_RULES, text, filePath, site);
 }
 
 /**
@@ -131,8 +110,13 @@ function applyJsonRules(text, filePath) {
  */
 function runCodemod(root, options = {}) {
   const srcDir = path.join(root, 'src');
+  // One look at the whole website, before the first write changes what a file says
+  const { broken, ...site } = pageData(srcDir);
   const results = [];
-  const findings = [];
+  const findings = broken.map((file) => ({
+    check: 'page-data', file, line: 1, severity: 'error',
+    message: 'this data file does not parse, so no read it may set the name of was changed: mend it, and run the command again once it reads',
+  }));
   let totalEdits = 0;
 
   const passes = [
@@ -144,7 +128,7 @@ function runCodemod(root, options = {}) {
   for (const [filePaths, apply] of passes) {
     for (const filePath of filePaths) {
       const original = fs.readFileSync(filePath, 'utf8');
-      const { text, edits, findings: fileFindings } = apply(original, path.relative(root, filePath));
+      const { text, edits, findings: fileFindings } = apply(original, path.relative(root, filePath), site);
       findings.push(...fileFindings);
       // The WRITE answers to the text, not to the bookkeeping: a rule that
       // changes a file and reports no edit still has to reach the disk, or the
@@ -159,4 +143,4 @@ function runCodemod(root, options = {}) {
   return { files: results, findings, totalEdits };
 }
 
-module.exports = { runCodemod, applyRules, applyJsRules, applyJsonRules, collectTemplateFiles, collectScriptFiles, TEMPLATE_EXTENSIONS };
+module.exports = { runCodemod, applyRules, applyJsRules, applyJsonRules, collectTemplateFiles, collectScriptFiles, HANDED_OUT };

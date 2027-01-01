@@ -4,7 +4,6 @@
 
 // Libraries
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
-import { moneyText } from '@omega.js/client/modules/price-text.js';
 import omega from '@omega.js/web/runtime';
 import { event } from '__main_assets__/js/libs/analytics.js';
 import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
@@ -170,7 +169,7 @@ function formatAmount(order) {
     return '';
   }
 
-  return ` (${moneyText(order.unitAmount, order.currency)})`;
+  return ` (${omega.payment.formatPrice(order.unitAmount, { currency: order.currency })})`;
 }
 
 // ─── Refund Form ────────────────────────────────────────────
@@ -220,7 +219,7 @@ function setupRefundForm() {
 
     // Build success message with refund details
     const refund = response.refund || {};
-    const amount = refund.unitAmount ? moneyText(refund.unitAmount, refund.currency) : '';
+    const amount = refund.unitAmount ? omega.payment.formatPrice(refund.unitAmount, { currency: refund.currency }) : '';
 
     // A one-time refund cancels NOTHING — the purchase is simply reversed. Only
     // a subscription refund ends a subscription, and saying otherwise on a

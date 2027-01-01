@@ -10,7 +10,7 @@ const bodyParser = require('body-parser');
 const Context = require('./context.js');
 const pipeline = require('./pipeline.js');
 const { instanceEnv } = require('./libraries/env.js');
-const { FRAMEWORK_ROUTES_DIR, FRAMEWORK_SCHEMAS_DIR } = require('./framework-dirs.js');
+const { FRAMEWORK_ROUTES_DIR, FRAMEWORK_SCHEMAS_DIR, isRouteFile, companyRouteOf, isBrandRoute } = require('./framework-dirs.js');
 
 /**
  * Build the app, register every route, and listen.
@@ -53,46 +53,52 @@ function start(omega, options) {
   const customRoutesPath = path.normalize(`${omega.cwd}/routes`);
   const customSchemasPath = path.normalize(`${omega.cwd}/schemas`);
 
-  // The route table. The framework's routes mount under `/omega/` and a
-  // consumer's at their own path, the same URL shape Firebase mode serves
-  // (`omega_api` at `/omega/*`, a consumer function at its own rewrite), so the
-  // two trees never collide and a consumer route never shadows the framework's.
+  // The route table, in the URL shape Firebase mode serves: the framework's routes mount
+  // under `/omega/`, the company's under `/omega/company/` and a brand's own at their own
+  // path, so no route ever shadows one of another tree.
   const routes = [];
+
+  // Where one route file answers. The company's files stand in the brand's own tree, so one
+  // folder there can be the company's route, the brand's, or both.
+  function _mountPaths(routeName, isFramework) {
+    // The framework's root route is `/omega`; a consumer's is `/`
+    if (isFramework) {
+      return [`/omega${routeName ? `/${routeName}` : ''}`];
+    }
+
+    const companyRoute = companyRouteOf(`company/${routeName}`, omega.cwd);
+
+    return [
+      ...(!companyRoute || isBrandRoute(companyRoute, omega.cwd) ? [`/${routeName}`] : []),
+      ...(companyRoute ? [`/omega/company/${companyRoute}`] : []),
+    ];
+  }
 
   function _push(dir, isFramework) {
     // Get all files (index.js and method-specific files like get.js, post.js)
     globSync('**/*.js', { cwd: dir })
     .forEach((file) => {
-      const fileName = path.basename(file, '.js');
-      const dirName = path.dirname(file);
-
-      // Determine method and route name
-      let method = 'all';
-      let routeName;
-
-      if (fileName === 'index') {
-        // routes/test/index.js -> test; routes/index.js -> '' (the root path)
-        routeName = dirName === '.' ? '' : dirName;
-      } else if (pipeline.METHOD_FILES.includes(fileName.toLowerCase())) {
-        // routes/restart/post.js -> restart (POST only)
-        method = fileName.toLowerCase();
-        routeName = dirName === '.' ? '' : dirName;
-      } else {
-        // Unknown pattern, skip
+      // A helper of the route answers nothing
+      if (!isRouteFile(path.basename(file))) {
         return;
       }
 
-      // The framework's root route is `/omega`; a consumer's is `/`
-      const mountPath = isFramework
-        ? `/omega${routeName ? `/${routeName}` : ''}`
-        : `/${routeName}`;
+      const fileName = path.basename(file, '.js');
+      const dirName = path.dirname(file);
 
-      routes.push({
-        name: routeName,
-        method: method,
-        mountPath: mountPath,
-        path: path.resolve(dir, file),
-        isFramework: isFramework,
+      // routes/test/index.js -> test, every method; routes/restart/post.js -> restart, POST only
+      const method = fileName === 'index' ? 'all' : fileName;
+      // routes/index.js -> '' (the root path)
+      const routeName = dirName === '.' ? '' : dirName;
+
+      _mountPaths(routeName, isFramework).forEach((mountPath) => {
+        routes.push({
+          name: routeName,
+          method: method,
+          mountPath: mountPath,
+          path: path.resolve(dir, file),
+          isFramework: isFramework,
+        });
       });
     });
   }

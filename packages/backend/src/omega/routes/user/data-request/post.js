@@ -4,8 +4,12 @@
  */
 import { v4 as uuidv4 } from 'uuid';
 import { stamp } from '@omega.js/client/modules/stamp.js';
-import { escapeMarkdown, mailName } from '../../../libraries/email/constants.js';
+import { escapeMarkdown } from '../../../libraries/email/constants.js';
+import { asksToEnd } from '../../../libraries/person/deletion-job.js';
+import { greetingOf, sendEmail } from '../../../libraries/person/send-email.js';
 import { latestRequest } from './_latest.js';
+
+const ACCOUNT_WAITS = 'Your account waits to be deleted, and a new copy would not be ready before that. Press "Keep my account" first, then ask for your copy.';
 
 export default async ({ ctx, omega, user, data }) => {
   const admin = omega.firebase.admin;
@@ -22,7 +26,12 @@ export default async ({ ctx, omega, user, data }) => {
 
   const uid = user.auth.uid;
 
-  // Sanitize reason — strip HTML tags and trim
+  // Said before anything about an older request
+  if (asksToEnd(user)) {
+    return ctx.respond(ACCOUNT_WAITS, { code: 409 });
+  }
+
+  // Sanitize reason: strip HTML tags and trim
   const reason = (data.reason || '').replace(/<[^>]*>/g, '').trim().substring(0, 500);
 
   const mostRecent = await latestRequest(omega, uid);
@@ -61,9 +70,22 @@ export default async ({ ctx, omega, user, data }) => {
     },
   };
 
-  await admin.firestore()
-    .doc(`data-requests/${requestId}`)
-    .set(docData, { merge: true });
+  // The deletion can be asked for at this same moment: this one is refused then, or cancelled with it
+  const isStored = await admin.firestore().runTransaction(async (transaction) => {
+    const record = (await transaction.get(admin.firestore().doc(`users/${uid}`))).data();
+
+    if (asksToEnd(record)) {
+      return false;
+    }
+
+    transaction.create(admin.firestore().doc(`data-requests/${requestId}`), docData);
+
+    return true;
+  });
+
+  if (!isStored) {
+    return ctx.respond(ACCOUNT_WAITS, { code: 409 });
+  }
 
   ctx.log(`Data request created: ${requestId} for user ${uid}`);
 
@@ -80,33 +102,23 @@ export default async ({ ctx, omega, user, data }) => {
  * Send data request confirmation email. It never rejects: the request stands without its mail.
  */
 function sendConfirmationEmail(ctx, user, requestId, reason) {
-  const mailer = ctx.email;
   const uid = user.auth.uid;
-  const firstName = mailName(user.personal?.name?.first);
-  const greeting = firstName ? `Hey ${firstName}, we've` : `We've`;
   const reasonLine = reason
     ? `\n\n**Reason provided:** ${escapeMarkdown(reason)}`
     : '';
 
-  return mailer.send({
+  return sendEmail(ctx, 'sendConfirmationEmail', user, {
     to: user,
-    sender: 'account',
     categories: ['account/data-request'],
     subject: `Your data request has been received #${requestId}`,
-    template: 'card',
-    copy: true,
-    data: {
-      email: {
-        preview: `We've received your data export request. Your data will be available for download within 14 business days.`,
-      },
-      content: {
-        title: 'Data Request Received',
-        message: `${greeting} received your request for a copy of your personal data.${reasonLine}
+    preview: `We've received your data export request. We mail you when your copy is ready.`,
+    title: 'Data Request Received',
+    message: `${greetingOf(user, "we've")} received your request for a copy of your personal data.${reasonLine}
 
 **What happens next:**
 
-- Your request is now being processed.
-- Processing takes up to **14 business days**.
+- This can take up to the longest time the law allows. We mail you when your copy is ready.
+- If you ask to delete your account before that, this request is cancelled.
 - Once ready, you must return to your **account page** to download your data. We will not send the data via email for security reasons.
 - Your data will be available as a JSON file download.
 - Only one request can be active at a time, and you may submit a new request once every 30 days.
@@ -115,13 +127,5 @@ If you did not make this request, please contact us immediately by replying to t
 
 - **Reference:** #${requestId}
 - **Account UID:** ${uid}`,
-      },
-    },
-  })
-    .then((result) => {
-      ctx.log(`sendConfirmationEmail(): Success, status=${result.status}`);
-    })
-    .catch((e) => {
-      ctx.error(`sendConfirmationEmail(): Failed: ${e.message}`);
-    });
+  });
 }

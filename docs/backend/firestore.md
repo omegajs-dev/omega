@@ -230,6 +230,7 @@ data.accessCode = '[REDACTED]';
 - Why the less obvious keys are on the list:
   - `owner` is [how a person's documents are found](#the-fields-every-document-shares), their own record too. A page that could write it could put the record under somebody else's name.
   - `auth` holds the mark of [an account that is turned off](common-operations.md#an-account-that-is-turned-off), `auth.disabled`, beside the person's id and address.
+  - `deletion` says that [the account waits to be deleted](personal-data.md#the-wait). A page that could write it could end the wait early, or an account nobody asked to delete.
   - `verifications` is a RESERVED name: nothing writes it, and a client planting one must never look like server truth.
   - `consent`, `trackingConsent` and `attribution` reach the user doc through `POST /omega/user/activity` ONLY (the client sends them in the payload, the server writes them), so a direct client write could only be a forged consent answer or a rewritten campaign credit, the two records nobody may edit after the fact.
   - `usage` covers `usage.overrides` too (the admin-granted extra credits a counted feature's limit resolves against), and `owns` names the documents a feature's counters mirror onto: a client writing either would grant itself quota or aim another account's counters.

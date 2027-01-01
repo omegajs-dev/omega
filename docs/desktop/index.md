@@ -79,6 +79,7 @@ omega.initialize().then(() => { const { logger, desktop } = omega; });
 - **renderer**: `@omega.js/client`'s base class (`omega.auth`, `omega.storage` the page store, `omega.bindings`, `omega.firestore`, ...) plus `omega.desktop`, the preload's bridge under main's names: `omega.desktop.{ipc,storage,theme,fontawesome,autoUpdater,analytics,context,usage,remoteConfig}`. `omega.desktop.storage` is the app store, async over IPC.
   - `omega.auth.signIn()` and `omega.auth.signOut()` sign the whole app in and out through main ([docs/desktop/auth.md](auth.md)).
   - `omega.jobs` starts and follows a [background job](../backend/background-jobs.md#on-the-page) of the backend. Main has no Firestore, so it has none: a window follows the job.
+  - `omega.payment` has the brand's [prices and plans](../client/modules.md#payment-paymentjs), `omega.payment.formatPrice(999)` say. Main has none.
   - The renderer carries the same auth click triggers as the extension's pages: `.omega-signin` and `.omega-signout` run those two, and `.omega-account` opens the website's `/account` page in the user's browser.
 
 ### Lib modules

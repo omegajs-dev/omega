@@ -1,5 +1,6 @@
 const { stamp } = require('@omega.js/client/modules/stamp.js');
 const fetchFailure = require('../fetch-failure.js');
+const fetchService = require('../fetch-service.js');
 const { productById, resolveCharge } = require('../products.js');
 const { envReader, instanceEnv } = require('../../env.js');
 const assertLicensedPayments = require('../license.js');
@@ -92,7 +93,7 @@ const Coinbase = {
       fetchOptions.body = typeof options.body === 'string' ? options.body : JSON.stringify(options.body);
     }
 
-    const response = await fetch(`${API_URL}${endpoint}`, fetchOptions);
+    const response = await fetchService(`${API_URL}${endpoint}`, fetchOptions);
 
     // 204 No Content
     if (response.status === 204) {

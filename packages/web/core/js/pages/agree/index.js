@@ -1,13 +1,14 @@
 // The /agree page: where the page guard (core/js/core/auth.js) sends a signed-in person who
 // has not agreed to the terms, whatever page they were on. They agree and go back to it, or
-// they leave: sign out, or delete the account.
+// they leave: sign out, or delete the account. While it waits to be deleted a notice stands in
+// the place of the terms (its markup's bindings), and "Keep my account" brings them back.
 
 // Libraries
 import { FormManager } from '@omega.js/client/modules/form-manager.js';
 import { PERSON_CHANGED, WAKEUP_ROUTE } from '@omega.js/client/modules/request.js';
 import omega from '@omega.js/web/runtime';
 import { event } from '__main_assets__/js/libs/analytics.js';
-import { isPlanRunning, setupDeleteForm } from '__main_assets__/js/libs/auth/delete-account.js';
+import { isPlanRunning, setupDeleteForm, setupKeepForm } from '__main_assets__/js/libs/auth/delete-account.js';
 import { followReturnUrl } from '__main_assets__/js/libs/auth/return-url.js';
 import { isStillHere } from '__main_assets__/js/libs/auth/somebody-else.js';
 import { clearConsentErrorOnChange, readTicks, validateConsent } from '__main_assets__/js/libs/auth/terms.js';
@@ -58,6 +59,10 @@ export default async function () {
     // The billing page, where a plan is cancelled, lies behind the terms: we do it for them
     onRefused: (error) => say(error.message, { contact: isPlanRunning(error) }),
   });
+  const keepForm = setupKeepForm({
+    $next: document.getElementById('consent-legal'),
+    onRefused: (error) => say(error.message),
+  });
 
   agreeForm.on('validation', validateConsent);
   agreeForm.on('submit', async ({ data }) => {
@@ -90,8 +95,13 @@ export default async function () {
     }
   });
 
-  // Runs once the form's own work, the account's deletion, is done
-  deleteForm.on('submit', () => trackTerms('delete'));
+  // Runs once the form's own work is done: the account is deleted, or waits for it. The person
+  // is still here then, so what an earlier press was refused for goes
+  deleteForm.on('submit', () => {
+    say('');
+    trackTerms('delete');
+  });
+  keepForm?.on('submit', () => say(''));
 
   clearConsentErrorOnChange();
 

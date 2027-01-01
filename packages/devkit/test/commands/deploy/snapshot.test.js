@@ -807,6 +807,77 @@ describe('deploy-snapshot', () => {
     assert.strictEqual(jetpack.exists(path.join(fixture.brandRoot, 'config', 'company-resolved')), false);
   });
 
+  // Whoever reads the brand's deploy branch reads what rides, so a key beside the code must stay home
+  test('of a company\'s backend code the four folders of the brand\'s own target ride, nothing that stands beside them does, and they are gone after the push', async () => {
+    const fixture = buildFixture();
+    jetpack.write(path.join(fixture.brandRoot, 'targets', 'backend', 'package.json'), '{ "name": "playground-backend" }\n');
+
+    await pushWithCompany(fixture, {
+      'targets/backend/src/routes/articles/post.js': 'export default async () => {};\n',
+      'targets/backend/src/schemas/articles/post.js': 'export default () => ({});\n',
+      'targets/backend/src/hooks/auth/on-signup.js': 'export default async () => {};\n',
+      'targets/backend/src/jobs/import-articles.js': 'export default async () => {};\n',
+      'targets/backend/src/index.js': 'module.exports = {};\n',
+      'targets/backend/src/events/items/on-create.js': 'export default async () => {};\n',
+      'targets/backend/src/.env': 'CARRIED_NOWHERE="1"\n',
+      'targets/backend/.env': 'CARRIED_NOWHERE="1"\n',
+      'targets/backend/service-account.json': '{ "client_email": "nobody@example.com" }\n',
+      'targets/backend/firestore.rules': 'match /articles/{id} { allow read: if true; }\n',
+      // The brand has no target of this name
+      'targets/api/src/routes/articles/post.js': 'export default async () => {};\n',
+    });
+
+    const carried = treeOf(fixture.bare, 'main').filter((file) => file.startsWith('config/company-resolved/'));
+    assert.deepStrictEqual(carried.sort(), [
+      'config/company-resolved/targets/backend/src/hooks/auth/on-signup.js',
+      'config/company-resolved/targets/backend/src/jobs/import-articles.js',
+      'config/company-resolved/targets/backend/src/routes/articles/post.js',
+      'config/company-resolved/targets/backend/src/schemas/articles/post.js',
+    ]);
+    assert.strictEqual(jetpack.exists(path.join(fixture.brandRoot, 'config', 'company-resolved')), false);
+  });
+
+  // The company's folders are added past every ignore rule, so git's own rule for a .env holds none of these back
+  test('an env file inside a folder the company shares stays home, in its backend code and in a theme alike', async () => {
+    const fixture = buildFixture();
+    jetpack.write(path.join(fixture.brandRoot, 'targets', 'backend', 'package.json'), '{ "name": "playground-backend" }\n');
+
+    await pushWithCompany(fixture, {
+      'targets/backend/src/routes/articles/post.js': 'export default async () => {};\n',
+      'targets/backend/src/routes/.env': 'CARRIED_NOWHERE="1"\n',
+      'targets/backend/src/routes/articles/.env.production': 'CARRIED_NOWHERE="1"\n',
+      'themes/acme/_theme.js': 'export default {};\n',
+      'themes/acme/.env': 'CARRIED_NOWHERE="1"\n',
+    });
+
+    const carried = treeOf(fixture.bare, 'main').filter((file) => file.startsWith('config/company-resolved/'));
+    assert.deepStrictEqual(carried.sort(), [
+      'config/company-resolved/targets/backend/src/routes/articles/post.js',
+      'config/company-resolved/themes/acme/_theme.js',
+    ]);
+  });
+
+  // Such a project has no targets/ folder: its build reads what the company keeps for `backend`
+  test('a backend used alone carries its company\'s code for the runner, and a website used alone carries none', async () => {
+    const carried = {};
+    for (const framework of ['@omega.js/backend', '@omega.js/web']) {
+      const fixture = buildFixture();
+      jetpack.write(path.join(fixture.brandRoot, 'package.json'), { name: 'playground', dependencies: { [framework]: '1.0.0' } });
+
+      await pushWithCompany(fixture, {
+        'targets/backend/src/routes/articles/post.js': 'export default async () => {};\n',
+        'targets/backend/service-account.json': '{ "client_email": "nobody@example.com" }\n',
+      });
+
+      carried[framework] = treeOf(fixture.bare, 'main').filter((file) => file.startsWith('config/company-resolved/'));
+    }
+
+    assert.deepStrictEqual(carried, {
+      '@omega.js/backend': ['config/company-resolved/targets/backend/src/routes/articles/post.js'],
+      '@omega.js/web': [],
+    });
+  });
+
   // A file nobody may read stops the copy after its first folder is written
   test('a company copy that fails halfway stops the push and leaves nothing in the brand\'s config folder', { skip: process.platform === 'win32' && 'no file mode refuses a read on Windows' }, async () => {
     const fixture = buildFixture();

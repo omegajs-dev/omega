@@ -1,7 +1,7 @@
 // The boot test the defaults scaffold ships to every consumer, run by the real
 // `omega test` in a scratch built target whose packaged manifest each case writes:
 // it fails when that manifest carries no brand origin, passes when it does, and
-// asserts nothing until the brand declares a url.
+// asserts nothing until the brand declares a url, or where it let no site in.
 
 const fs   = require('node:fs');
 const path = require('node:path');
@@ -50,6 +50,17 @@ describe('the scaffolded default boot test: externally_connectable', () => {
     const none = await runFrom(BRAND, { name: 'Staged' });
     assert.strictEqual(none.status, 1, none.output);
     assert.ok(marked(none.output, '✗', CASE), none.output);
+  }));
+
+  test('asserts nothing on a manifest whose key lets no site in', { timeout: VERB_TIMEOUT + VERB_CASE_TIMEOUT }, step(async () => {
+    const closed = await runFrom(BRAND, { externally_connectable: { ids: [], matches: [] } });
+    assert.strictEqual(closed.status, 0, closed.output);
+    assert.ok(marked(closed.output, '✓', CASE), closed.output);
+
+    // ...and on the key a brand wrote with `matches: null`
+    const idsAlone = await runFrom(BRAND, { externally_connectable: { ids: [] } });
+    assert.strictEqual(idsAlone.status, 0, idsAlone.output);
+    assert.ok(marked(idsAlone.output, '✓', CASE), idsAlone.output);
   }));
 
   test('asserts nothing until the brand declares a url', { timeout: VERB_CASE_TIMEOUT }, step(async () => {

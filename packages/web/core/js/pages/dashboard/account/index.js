@@ -14,7 +14,6 @@ import * as refundSection from './sections/refund.js';
 import * as ordersSection from './sections/orders.js';
 import omega from '@omega.js/web/runtime';
 import { WAKEUP_ROUTE } from '@omega.js/client/modules/request.js';
-import { getPaymentConfig } from '__main_assets__/js/libs/payment-config.js';
 import { event } from '__main_assets__/js/libs/analytics.js';
 
 // Module
@@ -43,9 +42,6 @@ export default () => {
 // Global state
 let $navLinks = null;
 let $sections = null;
-
-// Config from _config.yml (available instantly, no fetch needed)
-const paymentConfig = getPaymentConfig();
 
 // Section modules map
 const sectionModules = {
@@ -123,9 +119,8 @@ async function initializeAccount() {
 // the state heard before, null at the first: by it a section knows somebody else. `saved` says
 // that the server has yet to answer, and `stale` that it could not
 function loadAllSectionData({ user, saved, stale }, last) {
-  // What the brand decides, for the two sections that draw from it
+  // What the brand decides, for the section that draws from it
   const configs = {
-    billing: paymentConfig,
     connections: omega.config?.connections || {},
   };
 

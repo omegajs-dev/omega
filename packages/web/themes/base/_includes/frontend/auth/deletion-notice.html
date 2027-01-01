@@ -1,0 +1,19 @@
+{% comment %}
+  What a person reads while their account waits to be deleted, with the button that keeps it: on
+  the account page above its sections, and on /agree in the place of the terms. It follows their
+  record, and `held` there is the sentence of the backend. The button: libs/auth/delete-account.js.
+{% endcomment %}
+<div id="deletion-notice" class="alert alert-warning mb-4 text-start" data-omega-bind="@show auth.user.deletion.asked.timestampUNIX" hidden>
+  <h2 id="deletion-notice-title" class="h6 mb-1" tabindex="-1">
+    <span data-omega-bind="@hide auth.user.deletion.held">Your account waits to be deleted.</span>
+    <span data-omega-bind="@show auth.user.deletion.held" hidden>Your account has not been deleted yet.</span>
+  </h2>
+  <p class="mb-2 small" data-omega-bind="@hide auth.user.deletion.held">This can take up to the longest time the law allows. Until it is done, your account works as before and you can keep it.</p>
+  <p class="mb-2 small" data-omega-bind="@show auth.user.deletion.held" hidden><span data-omega-bind="@text auth.user.deletion.held"></span> Once that is over, the wait begins anew, and we mail you.</p>
+  <p class="mb-3 small">A data request that was still open is cancelled. You can ask for a new one once you keep your account.</p>
+  <form id="keep-account-form" novalidate data-form-state="initializing" onsubmit="return false">
+    <button type="submit" class="btn btn-adaptive btn-sm">
+      <span class="button-text">Keep my account</span>
+    </button>
+  </form>
+</div>

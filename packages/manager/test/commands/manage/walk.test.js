@@ -384,6 +384,17 @@ describe('manage', () => {
     assert.strictEqual(brand.config.brand.contact.email, 'support@fixture-brand.test');
   });
 
+  test('loadBrand: a slash at the end of brand.url stays out of { domain }', () => {
+    const root = stageBrand({
+      config: `{
+      brand: { id: 'fixture-brand', name: 'Fixture', url: 'https://example.com/', contact: { email: 'support@{ domain }' } },
+      targets: { web: { type: 'web' } },
+    }`,
+    });
+
+    assert.strictEqual(loadBrand(root).config.brand.contact.email, 'support@example.com');
+  });
+
   test('a brand whose targets sit under apps/ discovers none, and the walk stops at the structure check', async () => {
     const root = stageLegacyBrand();
     const before = snapshotTree(path.join(root, 'apps'));

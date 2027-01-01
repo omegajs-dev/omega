@@ -258,6 +258,25 @@ describe('admin-users-delete', () => {
       failures: told.filter((line) => /failed/i.test(line)),
     }, { listed: ['u-bob'], failures: [] }), wait);
   });
+
+  // The admin of the page is `u1`, the account its stand-in of Google signs in
+  test('an admin who deletes their own account keeps the row, and reads that the account waits', async (t) => {
+    const wait = { timeout: SPAWN_TIMEOUT };
+    const { call, page, told } = await startedPage({
+      'GET /omega/admin/users': { json: { users: ['u1', 'u-bob'].map((uid) => ({ uid, email: `${uid}@brand.test`, plan: 'basic' })) } },
+      'DELETE /omega/user': { json: { success: true, waiting: true } },
+    });
+    await page.waitForSelector('.btn-delete-user', wait);
+    // The first thing the page puts to the admin is its question, before anything is asked of the backend
+    const says = async () => [...told.slice(1), await call(() => document.body.innerText)].filter((text) => /\bwaits\b/.test(text));
+    assert.deepStrictEqual(await says(), [], 'the premise');
+
+    await call(() => { document.querySelector('.btn-delete-user').click(); });
+
+    await t.waitFor(async () => assert.notDeepStrictEqual(await says(), []), wait);
+    assert.deepStrictEqual(await call(() => [...document.querySelectorAll('#users-tbody .font-monospace')].map(($uid) => $uid.textContent)), ['u1', 'u-bob']);
+    assert.deepStrictEqual(told.filter((line) => /failed/i.test(line)), []);
+  });
 });
 
 describe('admin-users-load-more', () => {

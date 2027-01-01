@@ -1,8 +1,8 @@
 /**
  * Where the keyboard goes on once a form of the account page has taken itself away: a data
  * request sent or withdrawn, an account disconnected. The words that took the form's place get
- * the focus, or a keyboard starts again at the top of the page. And the one form that has the
- * browser save a file instead, the download of a person's data.
+ * the focus, or a keyboard starts again at the top of the page. What those words promise of a data
+ * request, and the one form that has the browser save a file instead, the download of the data.
  *
  * The real sections over their own markup, the backend's answers on the routes.
  */
@@ -81,6 +81,28 @@ describe('account-focus-after-form', () => {
     await page.waitForSelector('#data-request-form[data-form-state="submitted"]', wait);
     assert.strictEqual(await page.evaluate(() => document.activeElement.id), 'elsewhere');
   });
+
+  for (const [what, request, ask] of [
+    ['that waits', PENDING, async () => {}],
+    ['that was just sent', null, send],
+  ]) {
+    test(`a data request ${what} says when it was sent and that a mail comes, and names no day for the copy`, async (t) => {
+      const { page } = await dataRequest(request);
+
+      await ask(page);
+
+      const says = await t.waitFor(async () => {
+        const text = await page.$eval('#data-request-status-message', ($message) => $message.innerText.trim());
+        assert.notStrictEqual(text, '');
+
+        return text;
+      }, wait);
+      const [, day] = says.match(/^Your data request was submitted on (.+?)\. This can take up to the longest time the law allows\. We mail you when your copy is ready\.$/) ?? [];
+      assert.strictEqual(day, await page.evaluate((at) => new Date(at).toLocaleDateString(), PENDING.metadata.created.timestamp), says);
+      const notices = await page.$$eval('body > .alert', ($all) => $all.map(($one) => $one.textContent));
+      assert.deepStrictEqual(notices.filter((notice) => /\d/.test(notice.replace(day, ''))), []);
+    });
+  }
 
   test('a data request that was withdrawn: the focus is on the words that offer to make one', async (t) => {
     const { page } = await dataRequest(PENDING);

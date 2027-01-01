@@ -3,6 +3,7 @@
  * base URL the first auth resolved (live or sandbox). The PayPal library's init() keeps
  * it and its request() reads it.
  */
+const fetchService = require('./fetch-service.js');
 
 // PayPal API base URLs
 const LIVE_URL = 'https://api-m.paypal.com';
@@ -45,7 +46,7 @@ function keepToken(session, result) {
  */
 async function tryAuth(auth, baseUrl) {
   try {
-    const response = await fetch(`${baseUrl}/v1/oauth2/token`, {
+    const response = await fetchService(`${baseUrl}/v1/oauth2/token`, {
       method: 'POST',
       headers: {
         'Authorization': `Basic ${auth}`,

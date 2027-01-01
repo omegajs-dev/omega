@@ -22,8 +22,8 @@ const DELETE = '#agree-delete-form button';
 const CONTACT = 'a[href*="/contact"]';
 
 // The backend's no to a deletion, whose code says which one it is
-const PLAN_RUNS = 'Your plan Premium is still being charged. Cancel it on your billing page first, then delete the account. If it is not there, contact us.';
-const CHECKOUT_OPEN = 'A checkout you opened can still be paid until Thu, 31 Dec 2026 12:00:00 GMT. Try again after that.';
+const PLAN_RUNS = 'Your plan Premium is still being charged. Cancel it on your billing page, then your account can be deleted. If it is not there, contact us.';
+const CHECKOUT_OPEN = 'A checkout you opened can still be paid until Thu, 31 Dec 2026 12:00:00 GMT. Your account can be deleted after that.';
 
 // The pages a person may read before they have agreed.
 const OPEN = ['/terms', '/privacy', '/cookies', '/contact', '/portal/email-preferences'];
@@ -124,6 +124,86 @@ describe('auth-agree', () => {
       await t.waitFor(async () => assert.deepStrictEqual(await tab.counted('user_terms_action'), counted.map((action) => ({ action }))), wait);
     });
   }
+
+  // ---- An account that waits to be deleted -------------------------------------
+
+  // Somebody whose sign-up is finished and who is asked for the terms all the same, and that person once they asked for the deletion
+  const FINISHED = { ...NOT_AGREED, flags: { signupProcessed: true } };
+  const WAITS = { ...FINISHED, deletion: { asked: { timestamp: '2026-01-05T12:00:00.000Z', timestampUNIX: 1767614400 }, held: null } };
+
+  // What stands on the page, by its parts
+  const PARTS = { notice: '#deletion-notice', keeps: '#keep-account-form button', terms: '#auth-form', deletes: '#agree-delete-form', signsOut: '.omega-signout' };
+  const onScreen = async (tab) => Object.fromEntries(await Promise.all(Object.entries(PARTS).map(async ([part, selector]) => [part, await tab.shows(selector)])));
+  const THE_NOTICE = { notice: true, keeps: true, terms: false, deletes: false, signsOut: true };
+  const THE_TERMS = { notice: false, keeps: false, terms: true, deletes: true, signsOut: true };
+  const until = (t, tab, expected) => t.waitFor(async () => assert.deepStrictEqual(await onScreen(tab), expected), wait);
+
+  test('agree: a person whose account waits to be deleted reads that in the place of the terms and of "Delete my account", and has both back once they keep it', async (t) => {
+    let record = WAITS;
+    const { tab, requests } = await authSite(t, {
+      pages: PAGES,
+      account: () => record,
+      // The backend writes the record before it answers
+      routes: { 'DELETE /omega/user/deletion': async () => { record = FINISHED; await tab.accountChanged(); return { json: { success: true } }; } },
+    });
+    await signInTo(tab, '/dashboard');
+    await askedToAgree(t, tab, '/dashboard');
+    await until(t, tab, THE_NOTICE);
+
+    await tab.page.waitForSelector('#keep-account-form[data-form-state="ready"]', wait);
+    await tab.press(PARTS.keeps);
+
+    await until(t, tab, THE_TERMS);
+    assert.strictEqual(requests('DELETE /omega/user/deletion').length, 1);
+    assert.strictEqual(await tab.who(), PERSON);
+  });
+
+  test('agree: a person with a finished sign-up is asked about the wait and their data request, and is still there and signed in once they asked for the deletion, counted as that once', async (t) => {
+    let record = FINISHED;
+    const { tab } = await authSite(t, {
+      pages: PAGES,
+      account: () => record,
+      routes: { 'DELETE /omega/user': async () => { record = WAITS; await tab.accountChanged(); return { json: { success: true, waiting: true } }; } },
+    });
+    const asked = [];
+    tab.page.on('dialog', (dialog) => {
+      asked.push(dialog.message());
+
+      return dialog.accept('DELETE');
+    });
+    await signInTo(tab, '/dashboard');
+    await askedToAgree(t, tab, '/dashboard');
+
+    await deleteAccount(tab);
+
+    await until(t, tab, THE_NOTICE);
+    await t.waitFor(async () => assert.deepStrictEqual(await tab.counted('user_terms_action'), [{ action: 'delete' }]), wait);
+    assert.strictEqual(asked.length, 1);
+    for (const words of ['This can take up to the longest time the law allows', 'A data request that is still open is cancelled now']) {
+      assert.ok(asked[0].includes(words), `"${words}": ${asked[0]}`);
+    }
+    const goes = async () => assert.notDeepStrictEqual([await tab.who(), new URL(tab.page.url()).pathname], [PERSON, '/agree']);
+    assert.strictEqual(await happensWithin(t, goes, { timeout: 750, interval: 50 }), false);
+    assert.deepStrictEqual(await tab.counted('user_terms_action'), [{ action: 'delete' }]);
+  });
+
+  test('agree: a person who never finished the sign-up is told before the deletion that it runs at once', async (t) => {
+    const { tab, requests } = await authSite(t, { pages: PAGES, ...notAgreed() });
+    const asked = [];
+    tab.page.on('dialog', (dialog) => {
+      asked.push(dialog.message());
+
+      return dialog.dismiss();
+    });
+    await signInTo(tab, '/dashboard');
+    await askedToAgree(t, tab, '/dashboard');
+
+    await deleteAccount(tab);
+
+    await t.waitFor(() => assert.strictEqual(asked.length, 1), wait);
+    assert.ok(asked[0].includes('Your account will be deleted at once. This cannot be undone.'), asked[0]);
+    assert.deepStrictEqual(requests('DELETE /omega/user'), []);
+  });
 
   // ---- Another person on the open page ----------------------------------------
 

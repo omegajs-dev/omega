@@ -108,7 +108,7 @@ describe('what stands in the way of an account that ends: its plans', () => {
 
       assert.deepStrictEqual(await standing(docs), {
         code: 'plan-running',
-        message: 'Your plan Premium is still being charged. Cancel it on your billing page first, then delete the account. If it is not there, contact us.',
+        message: 'Your plan Premium is still being charged. Cancel it on your billing page, then your account can be deleted. If it is not there, contact us.',
       });
       assert.deepStrictEqual(await standing(docs, false), {
         code: 'plan-running',
@@ -197,7 +197,7 @@ describe('what stands in the way of an account that ends: a purchase that omega 
   // Bought at Stripe: neither the record nor an order holds the plan, and the checkout is closed
   const UNBOOKED = { ...FREE, ...checkoutOf({ status: 'failed', raw: { id: 'cs_9', expires_at: NOW + HOUR } }), ...eventOf() };
 
-  const TO_THE_PERSON = 'Your plan sub_1 is still being charged. Cancel it on your billing page first, then delete the account. If it is not there, contact us.';
+  const TO_THE_PERSON = 'Your plan sub_1 is still being charged. Cancel it on your billing page, then your account can be deleted. If it is not there, contact us.';
   const TO_AN_ADMIN = 'Stripe still charges this account for sub_1 (sub_1). Cancel that plan first: "Cancel plan" on the users page, or at Stripe itself.';
 
   for (const [who, isOwn, check, message] of [
@@ -264,7 +264,7 @@ describe('what stands in the way of an account that ends: its checkouts', () => 
 
       assert.deepStrictEqual(await standing(docs), {
         code: 'checkout-open',
-        message: `A checkout you opened can still be paid until ${said(end)}. Try again after that.`,
+        message: `A checkout you opened can still be paid until ${said(end)}. Your account can be deleted after that.`,
       });
       assert.deepStrictEqual(await standing(docs, false), {
         code: 'checkout-open',

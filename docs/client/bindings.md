@@ -91,6 +91,8 @@ auth.user.cancelling             # Boolean
 auth.user.everPaid               # Boolean
 auth.user.charged                # Boolean: a payment service will still take money for the plan
 auth.user.agreed                 # Boolean: agreed to the terms
+auth.user.deletion.asked.timestampUNIX # When they asked for the end of their account: 0 for nobody, so true while it waits
+auth.user.deletion.held          # The sentence that says what keeps it from being deleted, else null
 auth.user.roles.admin            # Boolean (any stored field reads by its path)
 auth.user.roles.betaTester       # Boolean
 auth.user.subscription.status    # The stored subscription fields
@@ -215,7 +217,7 @@ For composite text (e.g., "$0.00 due today"), do NOT mix static text with a bind
 // CORRECT: compose the text in JS, bind as single value
 omega.bindings.update({
   checkout: {
-    totalDueText: `${brandMoney(prices.total)} due today`,
+    totalDueText: `${omega.payment.formatPrice(prices.total)} due today`,
   },
 });
 ```

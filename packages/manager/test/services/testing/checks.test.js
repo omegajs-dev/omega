@@ -176,7 +176,8 @@ describe('testing', () => {
 
     const report = await runService(brandConfig(), { root, targets, fetch: () => fetch(closed), exec: fakeExec({ [GIT_CMD]: '' }) });
 
-    assert.deepStrictEqual(report.output.results.failed.map(({ error }) => error), [`${HOMEPAGE} → ECONNREFUSED`]);
+    // A computer that gives localhost one address says "connect ECONNREFUSED <address>"
+    assert.deepStrictEqual(report.output.results.failed.map(({ error }) => error.replace(/ → .*ECONNREFUSED.*$/, ' → refused')), [`${HOMEPAGE} → refused`]);
   });
 
   test('testing: homepage 500 then 200 — non-2xx retries and recovers', async (t) => {

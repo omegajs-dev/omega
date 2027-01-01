@@ -37,7 +37,7 @@ function stageWatchRoot(log) {
 /** The log watch-all writes: its pid header, the roster, then ready lines. */
 function watchLog({ pid, packages, reported }) {
   return `${[
-    `# omega log — ${new Date().toISOString()} — pid=${pid}`,
+    `# omega log - ${new Date().toISOString()} - pid=${pid}`,
     `Watching ${packages.length} packages (src→dist): ${packages.join(', ')}`,
     ...reported.map(readyLine),
   ].join('\n')}\n`;

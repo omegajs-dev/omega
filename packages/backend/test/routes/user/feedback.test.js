@@ -93,6 +93,7 @@ describe('Who is asked for a review after good feedback', () => {
   for (const [what, config, decision] of [
     ['a-brand-that-writes-no-reviews-asks-nobody', { brand: ACME }, NOBODY],
     ['a-brand-with-a-review-site-asks-for-one-there', { brand: ACME, ...SITES }, { promptReview: true, reviewURL: 'https://www.reviews.test/review/acme.test' }],
+    ['a-brand-whose-url-names-no-https-asks-for-one-there-too', { brand: { ...ACME, url: 'acme.test' }, ...SITES }, { promptReview: true, reviewURL: 'https://www.reviews.test/review/acme.test' }],
     ['a-brand-with-a-review-site-and-no-url-asks-nobody-and-still-saves-the-feedback', { brand: ACME_WITHOUT_URL, ...SITES }, NOBODY],
   ]) {
     test(what, async () => {
